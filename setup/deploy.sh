@@ -317,6 +317,10 @@ deploy_assistant() {
   local toolbox_url pseudonymization_version
   local -a traffic_args=(--tag=candidate)
   local budget_env="" key value
+  case "${ENABLE_CONTEXT_EMBEDDINGS:-false}" in
+    true|false) budget_env=",ENABLE_CONTEXT_EMBEDDINGS=${ENABLE_CONTEXT_EMBEDDINGS:-false}" ;;
+    *) echo "Invalid ENABLE_CONTEXT_EMBEDDINGS" >&2; return 1 ;;
+  esac
   for key in AGENT_MAX_MODEL_CALLS AGENT_MAX_ELAPSED_SECONDS AGENT_MAX_TOTAL_TOKENS \
       MODEL_INPUT_USD_PER_MILLION MODEL_OUTPUT_USD_PER_MILLION AGENT_MAX_COST_USD; do
     value="${!key:-}"

@@ -155,6 +155,7 @@ def main() -> None:
 
         replacements = {
             "__EMBEDDING_DIMENSIONS__": str(embedding_dimensions),
+            "__EMBEDDING_MODEL__": embedding_model,
             "__DEFAULT_TENANT_ID__": default_tenant_id,
             "__BOOTSTRAP_SUBJECT_ID__": bootstrap_subject_id,
             "__BOOTSTRAP_ISSUER__": bootstrap_issuer.replace("'", "''"),
