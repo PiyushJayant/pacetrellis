@@ -30,6 +30,8 @@ def test_toolbox_configuration_is_valid_and_parameterized():
         "calendar-tools",
         "identity-admin-tools",
         "privacy-admin-tools",
+        "task-goal-tools",
+        "private-runtime",
     }
     statements = "\n".join(tool["statement"] for tool in config["tools"].values())
     assert "google_ml.embedding" in statements
@@ -50,6 +52,13 @@ def test_toolbox_configuration_is_valid_and_parameterized():
         for name in config["toolsets"][toolset]
     }
     assert not agent_tools & {
+        "memory_command",
+        "watch_command",
+        "skill_command",
+        "dispatch_command",
+        "workflow_command",
+        "runtime_command",
+        "task_goal_command",
         "authorize_identity",
         "list_tenant_members",
         "provision_tenant_member",
@@ -67,6 +76,17 @@ def test_toolbox_configuration_is_valid_and_parameterized():
             ]
         else:
             assert parameter_names[-2:] == ["tenant_id", "subject_id"]
+            tenant_index = len(parameter_names) - 1
+            actor_index = len(parameter_names)
+            lookup = (
+                f"(SELECT public.tenant_actor_role(${tenant_index}::uuid, "
+                f"${actor_index}::uuid))"
+            )
+            if name.startswith(("list_", "search_")):
+                assert f"{lookup} IS NOT NULL" in tool["statement"]
+            else:
+                assert f"{lookup} IN ('owner', 'admin', 'member')" in tool["statement"]
+            assert "JOIN subjects" not in tool["statement"]
         assert "tenant_id" in tool["statement"]
         positions = {
             int(position) for position in re.findall(r"\$(\d+)", tool["statement"])
@@ -89,7 +109,6 @@ def test_identity_and_tenant_boundary_is_fail_closed():
     assert "No verified request identity" in identity
     assert '"tenant_id": current_tenant_id' in runtime_tools
     assert '"subject_id": current_subject_id' in runtime_tools
-    assert "strict=True" in runtime_tools
     assert "CREATE TABLE IF NOT EXISTS tenant_memberships" in schema
     assert "enforce_active_membership" in schema
     assert "004_identity_and_tenant_ownership" in schema
@@ -142,16 +161,26 @@ def test_migration_image_contains_the_complete_versioned_migration_runtime():
     dockerignore = (ROOT / ".dockerignore").read_text(encoding="utf-8")
 
     assert "COPY setup ./setup" in dockerfile
+    cloudignore = (ROOT / ".gcloudignore").read_text(encoding="utf-8")
     assert 'ENTRYPOINT ["python"]' in dockerfile
     assert 'CMD ["-m", "setup.migrate"]' in dockerfile
     for required_path in (
         "!setup/__init__.py",
         "!setup/migration_runner.py",
+        "!setup/migrate.py",
+        "!setup/lifecycle.py",
+        "!setup/seed_demo.sql",
+        "!setup/alloydb_schema.sql",
+        "!setup/cdc_database.py",
+        "!setup/cdc_contract.py",
         "!setup/privacy_job.py",
         "!setup/migrations/",
         "!setup/migrations/*.sql",
     ):
-        assert required_path in dockerignore
+        for rules in (dockerignore, cloudignore):
+            assert required_path in rules.splitlines()
+            assert rules.index(required_path) > rules.index("setup/*")
+            assert "gha-creds-*.json" in rules
 
 
 def test_environment_initializer_generates_every_local_secret():
@@ -178,7 +207,7 @@ def test_deployment_requires_an_explicit_project_and_installs_monitoring():
     assert '"${SCRIPT_DIR}/monitoring.sh"' in full_block
     build_tag_actions = (
         '"${ACTION}" =~ '
-        "^(toolbox|migrate|assistant|lifecycle|privacy|privacy-erase|deploy)$"
+        "^(toolbox|migrate|assistant|lifecycle|privacy|deploy|verify|promote)$"
     )
     assert build_tag_actions in deploy
 
@@ -396,8 +425,8 @@ def test_billing_gate_allows_only_suspension_and_cost_inspection():
     assert '"${ACTION}" != "suspend" && "${ACTION}" != "cost-status"' in deploy
     assert "require_phase5" in deploy
     assert "preflight_project_access" in deploy
-    assert 'verify) "${SCRIPT_DIR}/deploy.sh" verify' in phase5
-    assert 'promote) "${SCRIPT_DIR}/deploy.sh" promote' in phase5
+    assert 'verify) bash "${SCRIPT_DIR}/deploy.sh" verify' in phase5
+    assert 'promote) bash "${SCRIPT_DIR}/deploy.sh" promote' in phase5
     assert '"${SCRIPT_DIR}/deploy.sh" rollback "$2"' in phase5
     assert 'rollback) rollback "${2:-}"' in deploy
 

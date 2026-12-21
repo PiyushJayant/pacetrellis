@@ -1,6 +1,9 @@
+from dataclasses import replace
+
 from fastapi.testclient import TestClient
 
 import main
+from productivity_intelligence import identity
 from productivity_intelligence.status import capabilities
 
 
@@ -16,3 +19,16 @@ def test_readiness_returns_503_for_missing_agents():
     response = TestClient(main.app).get("/readyz")
     assert response.status_code == 503
     assert response.json()["missing_agents"] == ["required_test_agent"]
+
+
+def test_hosted_health_fallback_is_public_but_other_adk_routes_require_auth(monkeypatch):
+    monkeypatch.setattr(
+        identity, "settings", replace(identity.settings, auth_mode="identity_platform")
+    )
+    client = TestClient(main.app)
+    for path in ("/health", "/healthz"):
+        response = client.get(path)
+        assert response.status_code == 200
+        assert response.json() == {"status": "ok"}
+    assert client.get("/version").status_code == 401
+    assert client.post("/health").status_code == 401
