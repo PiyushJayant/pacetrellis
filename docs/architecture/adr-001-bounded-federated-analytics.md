@@ -30,9 +30,18 @@ The procedure:
 - applies time boundaries inside AlloyDB before aggregation;
 - returns a fixed v2 result contract.
 
-ADR-002 removes the unscoped compatibility views and adds a trusted tenant
-parameter to the v2 routine. The application tool keeps its model-visible
-signature; tenant identity comes from verified backend request context.
+ADR-002 removes the unscoped compatibility views and adds server-bound tenant
+and subject parameters to the v2 routine. The application tool keeps its
+model-visible signature. [The personal reporting contract](../../productivity_intelligence/analytics_contract.py)
+checks the reporting timezone, raw retention window and result projection.
+
+### Pre-submission controls
+
+[The shared guard](../../productivity_intelligence/analytics_contract.py) enforces 1–730 inclusive reporting days, a 1–300 second timeout and a per-job ceiling from 1 byte through 10 GiB. Operators may narrow each setting. The deadline and byte limits constrain individual jobs. A CDC comparison runs two jobs.
+
+Set `ANALYTICS_SCAN_BYTES_PER_DAY` to a positive integer when a reviewed workload measurement supports a conservative admission policy. The assistant and reconciliation command multiply that allowance by the inclusive number of reporting days, even for monthly grouping. They reject a product above `ANALYTICS_MAX_BYTES_BILLED` before creating a client. With the optional value blank, the scan size remains unknown and the configured job ceiling still applies. No extra estimate or dry-run query is submitted. Review actual billed bytes, remote database work and latency under separate approval before relying on this policy.
+
+[The application](../../productivity_intelligence/analytics_tools.py) submits a job once. It can retry transient reads of the same job and disables SDK replacement jobs. After an ambiguous submission the operator must reconcile the original operation before rerunning it. [CDC evidence](../../setup/cdc_reconcile.py) binds the actor, deployment, query limits and scan allowance. Recollect evidence under authorization if these change. An empty comparison blocks native cutover.
 
 ## Options considered
 

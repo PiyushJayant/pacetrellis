@@ -98,12 +98,17 @@ ANALYTICS_RESPONSE_CONTRACT = f"""
 
 Analytics presentation:
 - Start with `### Productivity analytics`.
-- State the requested date range or comparison period.
+- State the requested date range and reporting timezone. Report only the
+  current user's own activity. Flag periods outside raw activity retention.
 - Use a compact Markdown table for multiple rows and bullets for one summary.
-- Format completion rates as percentages rather than decimal fractions.
-- Calculate aggregate completion rates from total completed and total task
-  counts, never by averaging per-group percentages.
-- Clearly identify periods with no activity and never fabricate missing values.
+- The tasks_completed count tracks completion events, including tasks created
+  in earlier periods. Never divide it by tasks_created.
+- When task_cohorts_available is true, completion_rate describes tasks created
+  in the bucket and done by the report end. Format it as a percentage. For
+  aggregate rates divide summed completed_tasks by summed total_tasks.
+- If task_cohorts_available is false or the cohort is empty, report completion
+  rates as unavailable. Never infer task status from event counts.
+- Identify periods without recorded activity and never fabricate missing values.
 """.strip()
 
 __all__ = ["validate_visible_response"]

@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import os
+from uuid import uuid4
+
 import pytest
 from google.api_core.exceptions import NotFound
+from test_release_postgres import OWNER, TENANT, operational_database
 
 from setup import bigquery_setup
 
@@ -59,8 +63,66 @@ def test_bounded_tenant_procedure_retires_unscoped_views(monkeypatch):
     assert "p_tenant_id STRING" in procedure
     assert "p_subject_id STRING" in procedure
     assert "e.tenant_id = '%s'::uuid" in procedure
+    assert "e.subject_id = '%s'::uuid" in procedure
+    assert "m.subject_id = e.subject_id" in procedure
+    assert "INTERVAL 90 DAY" in procedure
+    assert procedure.count("FROM activity_events") == 1
     assert "m.status = 'active'" in procedure
     assert '"SELECT * FROM EXTERNAL_QUERY(%T, %T)"' in procedure
+
+
+@pytest.mark.skipif(not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL")
+def test_federated_payload_is_private_and_distinguishes_cohorts_from_activity(monkeypatch):
+    FakeClient.queries.clear()
+    monkeypatch.setattr(bigquery_setup.bigquery, "Client", FakeClient)
+    bigquery_setup.create_analytics_contracts(
+        "test-project", "us-central1", "analytics", "alloydb", "report", "Asia/Kolkata", 730
+    )
+    procedure = FakeClient.queries[-1][0]
+    template = procedure.split('SET remote_sql = FORMAT("""')[1].split('"""')[0]
+    period = procedure.split("SET period_expression =", 1)[1].split('"')[1]
+    peer, other = str(uuid4()), str(uuid4())
+    with operational_database() as connection:
+        cursor = connection.cursor()
+        cursor.execute(
+            "SELECT * FROM provision_tenant_member(%s,%s,%s,'test','peer','member')",
+            (TENANT, OWNER, peer),
+        )
+        cursor.execute("INSERT INTO tenants(id,name) VALUES(%s,'other')", (other,))
+        cursor.execute(
+            "INSERT INTO tenant_memberships(tenant_id,subject_id,role) VALUES(%s,%s,'owner')",
+            (other, OWNER),
+        )
+        for task, kind, instant, tenant, actor, synthetic in (
+            (1, "task_created", "2026-06-30 18:30Z", TENANT, OWNER, False),
+            (2, "task_created", "2026-06-30 18:29Z", TENANT, OWNER, False),
+            (2, "task_completed", "2026-07-01 04:00Z", TENANT, OWNER, False),
+            (1, "task_completed", "2026-07-01 18:30Z", TENANT, OWNER, False),
+            (3, "task_created", "2026-07-01 15:00Z", TENANT, peer, False),
+            (4, "task_created", "2026-07-01 15:00Z", other, OWNER, False),
+            (5, "task_created", "2026-07-01 15:00Z", TENANT, OWNER, True),
+        ):
+            cursor.execute(
+                "INSERT INTO activity_events(entity_type,entity_id,event_type,occurred_at,"
+                "tenant_id,subject_id,is_synthetic,topic_id) "
+                "VALUES('task', %s, %s, %s, %s, %s, %s, 'uncategorized')",
+                (task, kind, instant, tenant, actor, synthetic),
+            )
+        cursor.execute("SET LOCAL ROLE productivity_analytics")
+        query = template % ("2026-07-01", "2026-07-02", period, TENANT, OWNER, "YYYY-MM-DD")
+        cursor.execute(query)
+        rows = cursor.fetchall()
+        assert len(rows) == 1
+        # One new task still pending at local day end. Another older task completed.
+        assert tuple(rows[0]) == (
+            "2026-07-01", 1, 0, 1, 0, 0.0, 1, 1, 0, 0, "personal_v1:Asia/Kolkata",
+        )
+        cursor.execute("RESET ROLE")
+        cursor.execute("UPDATE tenant_memberships SET status = 'revoked' WHERE tenant_id=%s",
+                       (TENANT,))
+        cursor.execute("SET LOCAL ROLE productivity_analytics")
+        cursor.execute(query)
+        assert not cursor.fetchall()
 
 
 def test_existing_dataset_cmek_is_reconciled(monkeypatch):

@@ -12,6 +12,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dotenv import load_dotenv
 
+from productivity_intelligence.analytics_contract import (
+    parse_scan_bytes_per_day,
+    require_query_budget,
+)
+
 VALID_APP_MODES = {"full", "prototype"}
 VALID_AUTH_MODES = {"disabled", "identity_platform"}
 VALID_ANALYTICS_BACKENDS = {"federated", "native"}
@@ -152,6 +157,7 @@ class Settings:
     analytics_max_range_days: int
     analytics_query_timeout_seconds: int
     analytics_max_bytes_billed: int
+    analytics_scan_bytes_per_day: int | None
     agent_context_max_events: int
     model_temperature: float
     default_timezone: str
@@ -220,6 +226,14 @@ class Settings:
                 "ANALYTICS_BACKEND must be federated or native"
             )
 
+        max_days = _positive_integer("ANALYTICS_MAX_RANGE_DAYS")
+        timeout = _positive_integer("ANALYTICS_QUERY_TIMEOUT_SECONDS")
+        max_bytes = _positive_integer("ANALYTICS_MAX_BYTES_BILLED")
+        scan_bytes = parse_scan_bytes_per_day(os.getenv("ANALYTICS_SCAN_BYTES_PER_DAY"))
+        require_query_budget(
+            1, max_days=max_days, timeout_seconds=timeout, max_bytes=max_bytes,
+            scan_bytes_per_day=scan_bytes,
+        )
         cost = _amount("AGENT_MAX_COST_USD")
         input_rate = _amount("MODEL_INPUT_USD_PER_MILLION")
         output_rate = _amount("MODEL_OUTPUT_USD_PER_MILLION")
@@ -244,15 +258,10 @@ class Settings:
             specialist_thinking_budget=_integer("SPECIALIST_THINKING_BUDGET"),
             analytics_max_output_tokens=_integer("ANALYTICS_MAX_OUTPUT_TOKENS"),
             analytics_thinking_budget=_integer("ANALYTICS_THINKING_BUDGET"),
-            analytics_max_range_days=_positive_integer(
-                "ANALYTICS_MAX_RANGE_DAYS"
-            ),
-            analytics_query_timeout_seconds=_positive_integer(
-                "ANALYTICS_QUERY_TIMEOUT_SECONDS"
-            ),
-            analytics_max_bytes_billed=_positive_integer(
-                "ANALYTICS_MAX_BYTES_BILLED"
-            ),
+            analytics_max_range_days=max_days,
+            analytics_query_timeout_seconds=timeout,
+            analytics_max_bytes_billed=max_bytes,
+            analytics_scan_bytes_per_day=scan_bytes,
             agent_context_max_events=_positive_integer("AGENT_CONTEXT_MAX_EVENTS"),
             agent_max_model_calls=_budget_limit("AGENT_MAX_MODEL_CALLS", 12),
             agent_max_elapsed_seconds=_budget_limit("AGENT_MAX_ELAPSED_SECONDS", 120),

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from google.cloud import bigquery
 
@@ -70,6 +71,16 @@ def native_tvf_sql(
     tvf: str,
     max_range_days: int,
 ) -> str:
+    # CDC intentionally omits entity IDs. Completion events can include tasks
+    # created outside a bucket, so a cohort completion rate is unavailable.
+    timezone = required("DEFAULT_TIMEZONE")
+    try:
+        ZoneInfo(timezone)
+    except ZoneInfoNotFoundError as error:
+        raise ValueError("DEFAULT_TIMEZONE must be a valid IANA timezone") from error
+    retention_days = int(required("PRIVACY_RETENTION_DAYS"))
+    if max_range_days < 1 or retention_days < 1:
+        raise ValueError("analytics range and retention must be positive")
     return f"""
     CREATE OR REPLACE TABLE FUNCTION `{project}.{dataset}.{tvf}`(
       p_start_date DATE,
@@ -84,20 +95,27 @@ def native_tvf_sql(
              ERROR('end_date must not be before start_date')) AS dates_valid,
           IF(DATE_DIFF(p_end_date, p_start_date, DAY) + 1 <= {max_range_days},
              true, ERROR('requested period exceeds configured maximum')) AS range_valid,
+          IF(TIMESTAMP(p_start_date, '{timezone}') >=
+             TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {retention_days} DAY),
+             true, ERROR('requested period exceeds raw activity retention')) AS retained,
           IF(p_grain IN ('day', 'month'), true,
              ERROR('grain must be day or month')) AS grain_valid
       ),
       scoped AS (
         SELECT
-          IF(p_grain = 'day', FORMAT_DATE('%F', DATE(occurred_at)),
-             FORMAT_DATE('%Y-%m', DATE(occurred_at))) AS period,
+          IF(p_grain = 'day', FORMAT_DATE('%F', DATE(occurred_at, '{timezone}')),
+             FORMAT_DATE('%Y-%m', DATE(occurred_at, '{timezone}'))) AS period,
           event_type
         FROM `{project}.{dataset}.{table}`, validated
-        WHERE DATE(occurred_at) BETWEEN p_start_date AND p_end_date
+        WHERE occurred_at >= TIMESTAMP(p_start_date, '{timezone}')
+          AND occurred_at < TIMESTAMP(DATE_ADD(p_end_date, INTERVAL 1 DAY), '{timezone}')
           AND tenant_token = p_tenant_token
           AND subject_token = p_subject_token
           AND NOT is_synthetic
-          AND dates_valid AND range_valid AND grain_valid
+          AND event_type IN (
+            'task_created', 'task_completed', 'note_created', 'event_scheduled'
+          )
+          AND dates_valid AND range_valid AND retained AND grain_valid
       )
       SELECT
         period,
@@ -105,10 +123,7 @@ def native_tvf_sql(
         COUNTIF(event_type = 'task_completed') AS tasks_completed,
         COUNTIF(event_type = 'note_created') AS notes_created,
         COUNTIF(event_type = 'event_scheduled') AS events_scheduled,
-        SAFE_DIVIDE(
-          COUNTIF(event_type = 'task_completed'),
-          COUNTIF(event_type = 'task_created')
-        ) AS completion_rate
+        'personal_v1:{timezone}' AS reporting_contract
       FROM scoped
       GROUP BY period
       ORDER BY period
@@ -124,6 +139,7 @@ def create_native_contracts(
     tvf: str,
     max_range_days: int,
 ) -> None:
+    sql = native_tvf_sql(project, dataset, table, tvf, max_range_days)
     client = bigquery.Client(project=project)
     table_ref = client.get_table(f"{project}.{dataset}.{table}")
     validate_native_table(table_ref, require_partition_filter=False)
@@ -131,10 +147,7 @@ def create_native_contracts(
         table_ref.require_partition_filter = True
         table_ref = client.update_table(table_ref, ["require_partition_filter"])
     validate_native_table(table_ref)
-    client.query(
-        native_tvf_sql(project, dataset, table, tvf, max_range_days),
-        location=region,
-    ).result()
+    client.query(sql, location=region).result()
 
 
 def main() -> None:

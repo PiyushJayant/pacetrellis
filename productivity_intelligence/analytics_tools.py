@@ -9,14 +9,20 @@ from datetime import date
 from google.api_core.exceptions import (
     DeadlineExceeded,
     GatewayTimeout,
-    GoogleAPICallError,
+    GoogleAPIError,
     InternalServerError,
     ResourceExhausted,
     ServiceUnavailable,
     TooManyRequests,
 )
+from google.auth.exceptions import GoogleAuthError
 from google.cloud import bigquery
 
+from productivity_intelligence.analytics_contract import (
+    require_query_budget,
+    require_retained_start,
+    validate_rows,
+)
 from productivity_intelligence.config import settings
 from productivity_intelligence.identity import (
     current_subject_id,
@@ -45,8 +51,11 @@ class AnalyticsUnavailableError(RuntimeError):
 
 def _iso_date(value: str, field: str) -> date:
     try:
-        return date.fromisoformat(value)
-    except ValueError as error:
+        parsed = date.fromisoformat(value)
+        if parsed.isoformat() != value:
+            raise ValueError
+        return parsed
+    except (TypeError, ValueError) as error:
         raise ValueError(f"{field} must use YYYY-MM-DD format") from error
 
 
@@ -55,11 +64,11 @@ def get_productivity_trends(
     end_date: str,
     grain: str,
 ) -> str:
-    """Return live task and activity trends from the approved BigQuery views.
+    """Return personal activity by day or month within raw activity retention.
 
-    This is the only analytics query exposed to the model. It uses fixed,
-    parameterized, read-only SQL and computes an aggregate completion rate from
-    summed counts rather than averaging percentages.
+    Both backends count events. Only federated reports include the status at
+    the reporting end of tasks created in each period. Never divide completion
+    events by creation events to infer a task completion rate.
 
     Args:
         start_date: Inclusive reporting start date in YYYY-MM-DD format.
@@ -75,13 +84,15 @@ def get_productivity_trends(
     if end < start:
         raise ValueError("end_date must not be before start_date")
     range_days = (end - start).days + 1
-    if range_days > settings.analytics_max_range_days:
-        raise ValueError(
-            "requested period exceeds the configured maximum of "
-            f"{settings.analytics_max_range_days} days"
-        )
+    require_query_budget(
+        range_days, max_days=settings.analytics_max_range_days,
+        timeout_seconds=settings.analytics_query_timeout_seconds,
+        max_bytes=settings.analytics_max_bytes_billed,
+        scan_bytes_per_day=settings.analytics_scan_bytes_per_day,
+    )
     if grain not in VALID_GRAINS:
         raise ValueError(f"grain must be one of {sorted(VALID_GRAINS)}")
+    require_retained_start(start, settings.default_timezone, settings.privacy_retention_days)
 
     dataset = f"{settings.google_cloud_project}.{settings.bigquery_dataset}"
     if settings.analytics_backend == "federated":
@@ -118,6 +129,7 @@ def get_productivity_trends(
     )
     job_config.job_timeout_ms = settings.analytics_query_timeout_seconds * 1000
     job_config.maximum_bytes_billed = settings.analytics_max_bytes_billed
+    job_config.use_query_cache = False
     job_config.labels = {
         "application": "productivity-intelligence",
         "component": "analytics-agent",
@@ -126,56 +138,54 @@ def get_productivity_trends(
             "v2" if settings.analytics_backend == "federated" else "v3"
         ),
     }
-    client = bigquery.Client(project=settings.google_cloud_project)
-    job = None
     try:
-        def execute_query():
-            nonlocal job
-            if job is None:
-                job = client.query(
-                    query,
-                    job_config=job_config,
-                    location=settings.region,
-                )
+        client = bigquery.Client(project=settings.google_cloud_project)
+        # A timed-out submission might have committed. Retry reads of this
+        # job only and disable SDK replacement jobs.
+        job = client.query(query, job_config=job_config, location=settings.region, job_retry=None)
+
+        def read_job():
             return job.result(
                 timeout=settings.analytics_query_timeout_seconds,
                 max_results=range_days + 1,
             )
 
         result = retry_with_backoff(
-            execute_query,
+            read_job,
             attempts=settings.analytics_retry_attempts,
             base_seconds=settings.analytics_retry_base_seconds,
             max_seconds=settings.analytics_retry_max_seconds,
             retryable=TRANSIENT_BIGQUERY_ERRORS,
         )
-        rows = [
-            {
-                key: (round(value, 4) if isinstance(value, float) else value)
-                for key, value in dict(row.items()).items()
-            }
-            for row in result
-        ]
-        if len(rows) > range_days:
+        try:
+            rows = validate_rows(
+                result, start, end, grain, backend=settings.analytics_backend,
+                timezone=settings.default_timezone,
+            )
+        except (ValueError, TypeError, OverflowError, AttributeError):
             raise AnalyticsUnavailableError(
                 "Productivity analytics returned an invalid result shape."
-            )
+            ) from None
     except AnalyticsUnavailableError:
         raise
-    except (GoogleAPICallError, TimeoutError) as error:
+    except (GoogleAPIError, GoogleAuthError, TimeoutError):
         LOGGER.warning(
             "Bounded productivity analytics query failed",
             extra={"analytics_backend": settings.analytics_backend},
         )
         raise AnalyticsUnavailableError(
             "Productivity analytics is temporarily unavailable. Please retry shortly."
-        ) from error
+        ) from None
     return json.dumps(
         {
             "contract_version": (
                 "v2" if settings.analytics_backend == "federated" else "v3"
             ),
             "backend": settings.analytics_backend,
+            "scope": "own_activity",
+            "reporting_timezone": settings.default_timezone,
+            "raw_retention_days": settings.privacy_retention_days,
+            "task_cohorts_available": settings.analytics_backend == "federated",
             "start_date": start.isoformat(),
             "end_date": end.isoformat(),
             "grain": grain,

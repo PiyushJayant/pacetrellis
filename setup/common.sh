@@ -171,6 +171,22 @@ validate_config() {
     echo "Error: ANALYTICS_BACKEND must be federated or native." >&2
     exit 1
   }
+  [[ "${ANALYTICS_MAX_RANGE_DAYS}" =~ ^[1-9][0-9]{0,2}$ &&
+     "${ANALYTICS_MAX_RANGE_DAYS}" -le 730 &&
+     "${ANALYTICS_QUERY_TIMEOUT_SECONDS}" =~ ^[1-9][0-9]{0,2}$ &&
+     "${ANALYTICS_QUERY_TIMEOUT_SECONDS}" -le 300 &&
+     "${ANALYTICS_MAX_BYTES_BILLED}" =~ ^[1-9][0-9]{0,10}$ &&
+     "${ANALYTICS_MAX_BYTES_BILLED}" -le 10737418240 ]] || {
+    echo "Error: analytics limits exceed the supported query bounds." >&2
+    exit 1
+  }
+  if [[ -n "${ANALYTICS_SCAN_BYTES_PER_DAY:-}" ]]; then
+    [[ "${ANALYTICS_SCAN_BYTES_PER_DAY}" =~ ^[1-9][0-9]{0,10}$ &&
+       "${ANALYTICS_SCAN_BYTES_PER_DAY}" -le "${ANALYTICS_MAX_BYTES_BILLED}" ]] || {
+      echo "Error: invalid ANALYTICS_SCAN_BYTES_PER_DAY allowance." >&2
+      exit 1
+    }
+  fi
   if [[ "${ANALYTICS_BACKEND}" == "native" &&
         "${ENABLE_DATASTREAM}" != "true" ]]; then
     echo "Error: native analytics requires ENABLE_DATASTREAM=true." >&2

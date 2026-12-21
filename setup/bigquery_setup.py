@@ -48,6 +48,7 @@ def create_analytics_contracts(
         raise ValueError("BIGQUERY_ANALYTICS_PROCEDURE must be a SQL identifier")
     if max_range_days < 1:
         raise ValueError("ANALYTICS_MAX_RANGE_DAYS must be greater than zero")
+    retention_days = positive_int_env("PRIVACY_RETENTION_DAYS")
 
     client = bigquery.Client(project=project_id)
     dataset_ref = bigquery.Dataset(f"{project_id}.{dataset_id}")
@@ -79,8 +80,8 @@ def create_analytics_contracts(
             )
 
     connection = f"{project_id}.{region}.{connection_id}"
-    # Date bounds and the trusted tenant ID are embedded in the PostgreSQL
-    # statement so filtering is deterministic and happens before aggregation.
+    # Restrict the ledger to the requesting subject before both the creation
+    # cohort and event counts are calculated. Never query anonymous rollups here.
     procedure_sql = f'''
     CREATE OR REPLACE PROCEDURE
       `{project_id}.{dataset_id}.{procedure_id}`(
@@ -100,13 +101,13 @@ def create_analytics_contracts(
       IF p_start_date IS NULL OR p_end_date IS NULL THEN
         RAISE USING MESSAGE = 'start_date and end_date are required';
       END IF;
-      IF NOT REGEXP_CONTAINS(
+      IF p_tenant_id IS NULL OR NOT REGEXP_CONTAINS(
         p_tenant_id,
         r'^[0-9a-f]{{8}}-[0-9a-f]{{4}}-[1-5][0-9a-f]{{3}}-[89ab][0-9a-f]{{3}}-[0-9a-f]{{12}}$'
       ) THEN
         RAISE USING MESSAGE = 'tenant identity is invalid';
       END IF;
-      IF NOT REGEXP_CONTAINS(
+      IF p_subject_id IS NULL OR NOT REGEXP_CONTAINS(
         p_subject_id,
         r'^[0-9a-f]{{8}}-[0-9a-f]{{4}}-[1-5][0-9a-f]{{3}}-[89ab][0-9a-f]{{3}}-[0-9a-f]{{12}}$'
       ) THEN
@@ -118,6 +119,10 @@ def create_analytics_contracts(
       IF DATE_DIFF(p_end_date, p_start_date, DAY) + 1 > {max_range_days} THEN
         RAISE USING MESSAGE =
           'requested analytics period exceeds the configured maximum';
+      END IF;
+      IF TIMESTAMP(p_start_date, '{timezone}') <
+          TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL {retention_days} DAY) THEN
+        RAISE USING MESSAGE = 'requested period exceeds raw activity retention';
       END IF;
       IF p_grain = 'day' THEN
         SET period_expression =
@@ -141,29 +146,31 @@ def create_analytics_contracts(
         ),
         scoped_events AS (
           SELECT
+            e.id,
+            e.occurred_at,
             e.entity_type,
             e.entity_id,
             e.event_type,
-            e.priority,
             %s AS period
           FROM activity_events AS e
           CROSS JOIN bounds AS b
           WHERE e.occurred_at >= b.start_at
             AND e.occurred_at < b.end_at
             AND e.tenant_id = '%s'::uuid
+            AND e.subject_id = '%s'::uuid
             AND EXISTS (
               SELECT 1
               FROM tenant_memberships AS m
               JOIN tenants AS t ON t.id = m.tenant_id
               WHERE m.tenant_id = e.tenant_id
-                AND m.subject_id = '%s'::uuid
+                AND m.subject_id = e.subject_id
                 AND t.status = 'active'
                 AND m.status = 'active'
             )
             AND NOT e.is_synthetic
         ),
         created AS (
-          SELECT entity_id, priority, period
+          SELECT entity_id, period
           FROM scoped_events
           WHERE entity_type = 'task' AND event_type = 'task_created'
         ),
@@ -176,14 +183,8 @@ def create_analytics_contracts(
               WHEN 'task_in_progress' THEN 'in_progress'
               WHEN 'task_completed' THEN 'done'
             END AS status
-          FROM activity_events AS e
-          JOIN (SELECT DISTINCT entity_id FROM created) AS c
-            ON c.entity_id = e.entity_id
-          CROSS JOIN bounds AS b
+          FROM scoped_events AS e
           WHERE e.entity_type = 'task'
-            AND e.tenant_id = '%s'::uuid
-            AND NOT e.is_synthetic
-            AND e.occurred_at < b.end_at
             AND e.event_type IN (
               'task_created', 'task_pending', 'task_in_progress',
               'task_completed'
@@ -233,7 +234,8 @@ def create_analytics_contracts(
           COALESCE(a.tasks_created, 0)::bigint AS tasks_created,
           COALESCE(a.tasks_completed, 0)::bigint AS tasks_completed,
           COALESCE(a.notes_created, 0)::bigint AS notes_created,
-          COALESCE(a.events_scheduled, 0)::bigint AS events_scheduled
+          COALESCE(a.events_scheduled, 0)::bigint AS events_scheduled,
+          'personal_v1:{timezone}'::text AS reporting_contract
         FROM task AS t
         FULL OUTER JOIN activity AS a USING (period)
         ORDER BY COALESCE(t.period, a.period)
@@ -243,7 +245,6 @@ def create_analytics_contracts(
         period_expression,
         p_tenant_id,
         p_subject_id,
-        p_tenant_id,
         period_format
       );
 
@@ -268,7 +269,7 @@ def create_analytics_contracts(
     ).result()
     client.query(procedure_sql, location=region).result()
     print(
-        "[OK] Live analytics views and bounded procedure created in "
+        "[OK] Private activity and task cohort procedure created in "
         f"{project_id}.{dataset_id}"
     )
 
