@@ -178,6 +178,39 @@ def test_queued_self_erasure_cannot_remove_a_newly_sole_owner():
         assert cursor.fetchone()[0] is None
 
 
+def test_revoked_pending_self_erasure_requires_live_privileged_reconfirmation():
+    with operational_database() as connection:
+        cursor = app_cursor(connection)
+        cursor.execute(REQUEST, (TENANT, MEMBER, MEMBER))
+        request = cursor.fetchone()[0]
+        cursor.execute(REVOKE, (TENANT, OWNER, MEMBER))
+        rejected(cursor, REQUEST, (TENANT, MEMBER, MEMBER))
+        cursor.execute("SET LOCAL ROLE productivity_privacy")
+        rejected(cursor, ERASE, (request,))
+        cursor.execute("SET LOCAL ROLE productivity_app")
+        cursor.execute(REQUEST, (TENANT, ADMIN, MEMBER))
+        assert cursor.fetchone()[0] == request
+        cursor.execute(REVOKE, (TENANT, OWNER, ADMIN))
+        cursor.execute("SET LOCAL ROLE productivity_privacy")
+        rejected(cursor, ERASE, (request,))
+        cursor.execute("SET LOCAL ROLE productivity_app")
+        cursor.execute(REQUEST, (TENANT, OWNER, MEMBER))
+        assert cursor.fetchone()[0] == request
+        cursor.execute("SELECT tenant_actor_role(%s,%s)", (TENANT, MEMBER))
+        assert cursor.fetchone()[0] is None
+        cursor.execute("SET LOCAL ROLE productivity_privacy")
+        cursor.execute(ERASE, (request,))
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT original_requester_id::text, requested_by_subject_id::text, "
+            "reconfirmed_at IS NOT NULL, status FROM privacy_erasure_requests WHERE id=%s",
+            (request,),
+        )
+        assert tuple(cursor.fetchone()) == (MEMBER, OWNER, True, "completed")
+        cursor.execute("SELECT count(*) FROM tenant_memberships WHERE subject_id=%s", (MEMBER,))
+        assert cursor.fetchone()[0] == 0
+
+
 def test_concurrent_demotion_and_revocation_cannot_remove_both_owners():
     with operational_database() as first:
         actor = app_cursor(first)

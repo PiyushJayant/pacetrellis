@@ -52,6 +52,8 @@ def test_dispatch_group_has_only_its_private_entry_point(db):
         ("productivity_dispatch", "SELECT invitation_command('accept','{}')"),
         ("productivity_dispatch", "SELECT create_command(NULL,NULL,'create_batch','{}')"),
         ("productivity_dispatch", "SELECT learning_command(NULL,NULL,'learning_inputs','{}')"),
+        ("productivity_dispatch", "SELECT purge_expired_state(1)"),
+        ("productivity_app", "SELECT purge_expired_state(1)"),
     ):
         db.cursor().execute(f"SET LOCAL ROLE {role}")
         with pytest.raises(pg8000.dbapi.DatabaseError) as denied:

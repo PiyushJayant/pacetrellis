@@ -51,7 +51,7 @@ def upgrade(database):
     baseline = migrations[:MERGED_COUNT]
     assert migration_manifest_sha256(baseline) == MERGED_MANIFEST
     pending = [item.version for item in migrations[MERGED_COUNT:]]
-    assert pending[-1] == "0032_bulk_creates"
+    assert pending[-1] == "0033_privacy_maintenance"
     with closing(connect(database)) as deployer:
         deployer.autocommit = True
         cursor = deployer.cursor()
@@ -103,6 +103,7 @@ def test_upgrade_from_merged_release_preserves_data_and_pending_actions():
         assert overview(db, op="console_tasks")["tasks"][0]["task_id"] == task_id
         assert inputs(db, graph)["busy"] == busy
         assert workflow(db, "start", graph) == run
+        # 0033 pins action serialization to UTC. The instant must survive unchanged.
         inbox = invoke(db, "list", {})
         returned, = inbox["approvals"]
         assert datetime.fromisoformat(returned["expires_at"]) == datetime.fromisoformat(

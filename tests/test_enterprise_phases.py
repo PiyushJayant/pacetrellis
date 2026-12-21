@@ -45,6 +45,7 @@ def test_migrations_are_ordered_unique_and_checksummed():
         "0030_membership_invitations",
         "0031_tenant_quotas",
         "0032_bulk_creates",
+        "0033_privacy_maintenance",
     ]
     assert all(len(item.checksum) == 64 for item in migrations)
 

@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import uuid
+from contextlib import closing
 from typing import Any, cast
 
 from google.cloud.alloydb.connector import Connector, IPTypes
@@ -42,7 +43,7 @@ def _connect(connector: Connector):
 
 
 def run_retention(connection: Any) -> dict[str, int]:
-    """Limit purge and export independently so neither backlog starves the other."""
+    """Give activity purge, export and expired state their own batch budgets."""
     batch_size = bounded_integer("PRIVACY_BATCH_SIZE", 1, 10_000)
     max_batches = bounded_integer("PRIVACY_MAX_BATCHES", 1, 1_000)
     retention_days = bounded_integer("PRIVACY_RETENTION_DAYS", 1, 3_650)
@@ -50,6 +51,9 @@ def run_retention(connection: Any) -> dict[str, int]:
     purged = 0
     exported = 0
     batches = 0
+    expired_state = 0
+    state_batches = 0
+    saturated = False
     cursor = connection.cursor()
     try:
         for _ in range(max_batches):
@@ -88,28 +92,46 @@ def run_retention(connection: Any) -> dict[str, int]:
             batches += 1
             if len(rows) < batch_size:
                 break
+
+        for _ in range(max_batches):
+            cursor.execute("SELECT purge_expired_state(%s)", (batch_size,))
+            counts = cursor.fetchone()[0]
+            if not isinstance(counts, dict) or not counts or any(
+                type(n) is not int or not 0 <= n <= batch_size for n in counts.values()
+            ):
+                raise RuntimeError("invalid state cleanup result")
+            connection.commit()
+            expired_state += sum(counts.values())
+            state_batches += 1
+            saturated = max(counts.values()) == batch_size
+            if not saturated:
+                break
     except Exception:
         connection.rollback()
         raise
     finally:
         cursor.close()
-    return {"exported": exported, "purged": purged, "batches": batches}
+    return {
+        "exported": exported, "purged": purged, "batches": batches,
+        "expired_state": expired_state, "state_batches": state_batches,
+        "state_limit_reached": int(saturated),
+    }
 
 
 def run_erasure(connection: Any, request_id: str) -> dict[str, str]:
     normalized_id = str(uuid.UUID(request_id))
     try:
-        cursor = connection.cursor()
-        cursor.execute("SELECT erase_subject_data(%s)", (normalized_id,))
+        with closing(connection.cursor()) as cursor:
+            cursor.execute("SELECT erase_subject_data(%s)", (normalized_id,))
         connection.commit()
     except Exception:
         connection.rollback()
         try:
-            cursor = connection.cursor()
-            cursor.execute(
-                "SELECT mark_erasure_request_failed(%s, %s)",
-                (normalized_id, "execution_failed"),
-            )
+            with closing(connection.cursor()) as cursor:
+                cursor.execute(
+                    "SELECT mark_erasure_request_failed(%s, %s)",
+                    (normalized_id, "execution_failed"),
+                )
             connection.commit()
         except Exception:
             connection.rollback()

@@ -15,7 +15,7 @@ pytestmark = pytest.mark.skipif(
 
 PURGE = "SELECT rollup_and_purge_activity(%s, %s)"
 PENDING = "SELECT * FROM list_pending_analytics_export(%s, %s)"
-NO_EXPIRED_STATE = {}
+NO_EXPIRED_STATE = {"expired_state": 0, "state_batches": 1, "state_limit_reached": 0}
 
 
 def seed(cursor, count):
