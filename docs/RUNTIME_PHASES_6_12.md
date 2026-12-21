@@ -1,6 +1,6 @@
 # Persistent runtime phases 6–12
 
-The [runtime guide](PERSISTENT_RUNTIME.md) describes the API and deployment topology. The [enterprise Phase 5 boundary](IMPLEMENTATION_PHASES.md) still controls billable execution. The numbers below track the next increments of the persistent agent project.
+The table retains the original runtime numbering. The [current plan](IMPLEMENTATION_PHASES.md) starts at Phase 0. This runbook covers candidate verification and recovery through migration 0034.
 
 ## What changed
 
@@ -11,18 +11,18 @@ The [runtime guide](PERSISTENT_RUNTIME.md) describes the API and deployment topo
 | 8 · Note context | 0019 adds lexical retrieval and optional embedding search. Note excerpts remain untrusted evidence. | Scope, result limits, malformed responses and opt-in tests. | Review provider data handling, retrieval quality, query cost and latency before enabling embeddings. |
 | 9 · Learning plans | 0020 reads a single goal snapshot. The scheduler allocates free study time and reports missing work or insufficient capacity. | Overlapping events, daylight saving changes, daily caps, blocked goals and tight deadlines. | Compare previews with a synthetic calendar and working hours in representative time zones. |
 | 10 · Console | 0021 returns a bounded overview for the signed-in member. The same-origin console reads goals, opens reviews, previews schedules and handles decisions. | API and SQL isolation tests plus simulated browser interactions. | Exercise the real identity provider and target browser, keyboard navigation, sign-out and expired credentials. |
-| 11 · Candidate checks | `setup.runtime_probe` checks the pinned candidate before and after three authenticated reads. | Offline plan, simulated transports, malformed payloads, slow responses, revision drift and redaction tests. | Collect real observations and a separate sustained load sample on the approved revision. |
+| 11 · Candidate checks | `setup.runtime_probe` checks the pinned candidate before and after five authenticated reads. | Offline plan, simulated transports, malformed payloads, slow responses, revision drift and redaction tests. | Collect real observations and a separate sustained load sample on the approved revision. |
 | 12 · Promotion and recovery | `setup.runtime_release` validates two evidence files offline. The explicit `runtime-promote` action repeats smoke and revision checks. | Evidence freshness, wrong commit, wrong manifest, recovery targets, smoke failure and traffic handoff tests. | Review artifact origin and recovery reconciliation, authorize the change, watch the canary and record the outcome. |
 
 ## Try one synthetic goal
 
-Use full mode with Identity Platform authentication and an active owner, admin or member. Open `/console` on the trusted service origin. The static shell contains no user data. Use a short-lived test ID token and sign out when finished. The page holds the token in memory. An upstream Cloud Run IAM restriction may also require access to the service.
+Use full mode with Identity Platform authentication and an active owner, admin or member. Open `/console` on the trusted service origin. The static shell contains no user data. Use [provider sign-in](IDENTITY.md) with a synthetic account and sign out when finished. Tokens remain in page memory. Use synthetic browser fixtures for offline work. An upstream Cloud Run IAM restriction may also require access to the service.
 
-1. Create a [task goal](PERSISTENT_TASKS.md) from two owned lesson tasks. Keep one incomplete. Open the goal in the console.
+1. Create a [task goal](PERSISTENT_TASKS.md) from two owned lesson tasks selected with **Browse open tasks** or by ID. Keep one incomplete. Open the goal in the console.
 2. Request a review. API clients start with `POST /api/reviews` and a UUID `Idempotency-Key`, then call `POST /api/reviews/{review_id}/advance`. Both branches must record observations before a recommendation is published. Read the review after an uncertain response.
-3. Preview a study plan. `POST /api/learning/plan` accepts `goal_id`, `minutes_per_task` (15–180) and `daily_limit` (1–8). The horizon ends at the earlier of the deadline and the 30-day local window. No calendar event is booked.
-4. Request a specialist task status change. Check the exact target IDs in `GET /api/approvals`. Approve or decline the proposal once with a fresh key. Reuse the same key for a lost response. Specialist deletions and status changes use this flow. Direct creation, the goal-specific completion protocol and demo mode retain their own behavior.
-5. Search notes through `POST /api/context/search`. Lexical search is the default. Semantic search needs both `semantic=true` in the request and `ENABLE_CONTEXT_EMBEDDINGS=true` on the service. Model-facing search uses lexical matches only. Excerpts included in ADK events may persist until history expires or is erased.
+3. Preview a study plan. `POST /api/learning/plan` accepts `goal_id`, `minutes_per_task` (15–180) and `daily_limit` (1–8). The horizon ends at the earlier of the deadline and the 30-day local window. The preview makes no calendar write. Select **Propose this slot**. Check the UTC instant, displayed timezone, duration and title in the inbox. Use **Book event** to approve or **Decline** to discard. A changed calendar or expired proposal requires a new preview.
+4. Request a specialist task status change. Check the exact target IDs in `GET /api/approvals`. Approve or decline the proposal once with a fresh key. Reuse the same key for a lost response. Specialist deletions and status changes use this flow. The [booking API](../productivity_intelligence/booking_api.py) handles calendar creates. Authenticated task and note creation supports a single effect per explicit UUID request key. Goal completion has its own decision protocol.
+5. Search notes through `POST /api/context/search`. Lexical search is the default. Semantic search needs both `semantic=true` in the request and `ENABLE_CONTEXT_EMBEDDINGS=true` on the service. The supervisor evidence tool uses lexical matches. The Notes specialist also exposes semantic search and embeds notes at creation. Excerpts included in ADK events may persist until history expires or is erased.
 
 ## Validate offline
 
@@ -32,12 +32,13 @@ Use an isolated local PostgreSQL instance as described in the [task runbook](PER
 python -m ruff check .
 python -m mypy main.py productivity_intelligence setup
 python -m pip check
+python -m setup.verify_environment
 python -m pytest
 python -m setup.phase3_validate
 python -m setup.runtime_probe
 ```
 
-The probe plan reports `mode=plan`, `cloud_accessed=false` and `passed=false`. It cannot satisfy the promotion gate. The release validator reads files locally, requires a full commit SHA and a specific revision, and exits nonzero on any rejected input.
+The probe plan reports `mode=plan`, `cloud_accessed=false` and `passed=false`. It cannot satisfy the promotion gate. Run the offline release validator only with the exact approved repository-root `release-manifest.txt`, the two schema 2 reports, a full commit SHA, and the expected revision. Export the reviewed nonsecret configuration for `GOOGLE_CLOUD_PROJECT`, `REGION`, `AR_REPO`, `ASSISTANT_SERVICE_NAME`, `TOOLBOX_SERVICE_NAME`, `MIGRATION_JOB_NAME`, `ALLOYDB_CLUSTER`, `ALLOYDB_INSTANCE`, `DR_RESTORE_CLUSTER`, `DR_RESTORE_INSTANCE` and any stricter latency or recovery limits. The release validator rejects missing or mismatched inputs. [runtime_release.py](../setup/runtime_release.py) performs no network requests.
 
 ```bash
 python -m setup.runtime_release --probe runtime-probe.json --restore runtime-restore.json \
@@ -46,13 +47,23 @@ python -m setup.runtime_release --probe runtime-probe.json --restore runtime-res
 
 ## Operator release sequence
 
-These steps require separate authorization for cloud access and for traffic changes. Do not commit credentials, operation reports or release manifests. Keep evidence in an access-controlled artifact store. Check the exact source commit, project, operation log and artifact provenance independently. The files contain operator-supplied measurements. The restore schema carries no cluster or commit identity.
+These steps require explicit cloud and change approval. Preserve the release manifest and reports in access-controlled storage. Validate operation logs and artifact provenance independently. The validator checks values and scope but cannot attest to the origin of operator measurements.
 
-1. Rehearse migrations 0001–0022 on an empty database and an upgraded copy. Match the approved manifest and require a no-op second pass. Quarantine legacy sessions of uncertain ownership. Keep dispatch off and both triggers paused. Review the [separate service plan](PERSISTENT_RUNTIME.md) and pin the dispatch image independently of the three-image application release manifest.
-2. Complete an approved out-of-place point-in-time restore. Reconcile ownership, erasures, revoked access, approvals, job generations and receipts before reconnecting any worker. Record the actual operation ID, measured recovery time and data loss interval. Export a verified `pitr_restore` result using `python -m setup.dr_contract --result --evidence runtime-restore.json` with the drill settings. The maximum age is 30 days. The time and data loss targets cannot exceed 900 and 300 seconds respectively. Stricter configured limits apply.
-3. After approval, use `bash setup/phase5.sh runtime-probe runtime-probe.json` from a clean checkout with the pinned release manifest, full mode, the production environment and production cost profile and a fresh synthetic user token. The probe checks the console overview, approvals and watches in order. Each must return HTTP 200, bounded JSON and the expected shape within the configured latency limit (default 2,000 ms, maximum 5,000 ms). Three individual reads cannot establish p95 latency or load capacity.
-4. Validate both evidence files offline. Require a passing executed probe from the last hour, matching the commit, revision and ordered migration checksum. Review load tests, alerts, IAM, recovery records and the previous revision independently. Stop on stale evidence or an unexplained mismatch.
-5. Only after change approval, use `bash setup/phase5.sh runtime-promote runtime-probe.json runtime-restore.json`. This path revalidates the build and evidence, runs a fresh synthetic smoke check and compares the candidate again before moving **100%** of traffic. The GitHub cloud workflow does not expose this operator command. Existing `promote` and `full` actions retain their original smoke-only behavior. Restrict access to those actions when the runtime evidence policy is required.
+1. **Prepare a compatible baseline.** Use a clean checkout, the production environment and cost profile, full mode and Identity Platform. The production deploy path requires one existing revision serving 100% and preserves ingress IAM. Initial bootstrap needs a separately approved baseline. Keep workflow dispatch disabled and both triggers paused. Run [the upgrade rehearsal](../tests/test_upgrade_postgres.py) and review all 29 migrations. The five-line release manifest contains the commit, assistant, application Toolbox, migration job and dispatch Toolbox in order. The separate worker plan still needs dedicated IAM and a pinned password.
+2. **Stage the candidate.** After authorization, the deployment runs migrations, updates the shared application Toolbox and reporting routines and tags the assistant with zero new traffic. A production `full` action stops after verification. Do not assume the old assistant is isolated from these shared changes. Confirm compatibility first and stop if the old revision cannot serve traffic.
+3. **Rehearse recovery.** Perform an out-of-place point-in-time restore. Verify the operation identifier, measured RTO, lost-write interval and recovery marker. Reconcile ownership, erasures, revocation, queue generations, leases, decision keys, bookings and receipts. Keep the worker disconnected. With the approved drill settings in place, use `bash setup/dr_drill.sh evidence "$(git rev-parse HEAD)"` with `DR_EVIDENCE_PATH` set to a protected file. The report must name the same project, region, source and restore instances and clusters. Maximum age is 30 days. RTO and RPO ceilings are 900 and 300 seconds, subject to stricter configuration.
+4. **Collect candidate evidence.** Use a fresh protected synthetic `SMOKE_ID_TOKEN` and `bash setup/phase5.sh runtime-probe runtime-probe.json`. The probe checks the approved four-image manifest and the candidate before and after the reads below. It records status, validation and latency without response bodies. Each read needs HTTP 200, bounded JSON and the expected shape within the configured ceiling, normally 2,000 ms and at most 5,000 ms.
+5. **Review and authorize traffic.** Validate the reports offline. The probe must have executed in the last hour and match the approved commit, exact manifest bytes, migration checksum and revision. Verify IAM denials, real alert delivery, provider traces, sustained load and recovery evidence independently. The five reads provide no throughput or percentile measurement.
+6. **Promote or stop.** With explicit change authorization, use `bash setup/phase5.sh runtime-promote runtime-probe.json runtime-restore.json`. The shell repeats synthetic smoke and verifies the candidate again. The manual [workflow](../.github/workflows/phase5-cloud-validation.yml) accepts the approved build run ID, protected `RUNTIME_RESTORE_JSON` and smoke token for its `promote` action. It runs a fresh probe first. Production rejects the plain shell `promote` action. A successful runtime promotion tags the prior serving baseline as `rollback` and moves **100%** of assistant traffic. The [offline rollout plan](ROLLOUT.md) verifies individual steps. The full-traffic shell action cannot apply a partial step.
+7. **Recover deliberately.** The production `rollback REVISION` command accepts only the exact tagged baseline and rejects the candidate. Pause workers, preserve migration history, and reconcile shared Toolbox, analytics and database changes separately. If the old service predates tag support, verify the recovery target independently before authorizing any tag assignment.
+
+| Authenticated read | Expected projection |
+|---|---|
+| `GET /api/console/overview` | Up to 100 scoped goals and an update timestamp |
+| `GET /api/approvals` | Up to 50 pending status or deletion proposals |
+| `GET /api/watches` | At most two source subscriptions |
+| `GET /api/bookings` | Up to 50 pending calendar proposals |
+| `GET /api/console/tasks` | Up to 20 open tasks and a nullable cursor |
 
 ## Observe and improve
 

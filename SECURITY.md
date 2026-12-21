@@ -23,6 +23,18 @@ runtime advisory scan with no ignored findings. A failed scan blocks release.
   after five minutes. Invalidate outstanding approvals during any restore.
   A rewritten target may require a new proposal even if its text is unchanged.
 
+### Provider and session boundaries
+
+[Invitation acceptance](docs/IDENTITY.md) requires a verified account, fresh matching claims and a live grant. Review provider lookup and claim-writing permissions separately. Keep the claim writer exclusive. Restrict credential endpoints at ingress. Sign-out clears local state. Revoke provider sessions separately when credentials may have been compromised. Inspect [telemetry controls](docs/TELEMETRY.md) before enabling any exporter.
+
+### Personal scope and consent
+
+The application Toolbox binds tenant and creator on personal reads and mutations. Tenant administration does not grant access to another member's personal records. Authenticated calendar creates require a five-minute proposal and an HTTP decision. A changed calendar invalidates a pending approval. A prior approved booking can be replayed with its original operation key without another insert. Review [the booking contract](docs/ARCHITECTURE.md#b-plan-and-book-a-study-slot) before changing callbacks or grants.
+
+A UUID creation key on `/run` or `/run_sse` covers one task or note per tenant and subject. The receipt contains a fingerprint and original ID. The same key namespace covers one ordered batch at `POST /api/creations`. An explicit key reused for different input is rejected while retained. Reconcile the original effect after the [720-hour retry window](docs/PRIVACY_MAINTENANCE.md). Require an explicit source zone and offset before interpreting a legacy calendar entry. Do not put user content, identity tokens or pseudonymization secrets in diagnostics.
+
+The billing gate, four-image release manifest, runtime probe and recovery result protect different boundaries. Require all four for a production rollout. [The runbook](docs/RUNTIME_PHASES_6_12.md) describes the remaining provenance and rollback checks.
+
 ## Local configuration secret boundary
 
 The git-ignored `.env` is intentionally the single deployment source of truth and

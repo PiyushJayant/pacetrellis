@@ -1,57 +1,33 @@
 # Productivity Intelligence Platform
 
-> Cloud resources are suspended by default. Development phases 0–4 and the
-> separately billing-gated Phase 5 workflow are documented in
-> [docs/IMPLEMENTATION_PHASES.md](docs/IMPLEMENTATION_PHASES.md).
+Use the assistant to organize personal tasks, notes and calendar events. The authenticated console turns owned tasks into a goal, checks progress and proposes study slots for approval. Reports summarize personal activity within the retained history.
 
-A configurable Google ADK work-orchestration platform for synthetic tasks, semantic
-notes, calendar events, and live productivity analytics on Google Cloud.
-
-The [persistent agent design](docs/architecture/persistent-agents.md) compares the
-six patterns with the current implementation. The [task workflow runbook](docs/PERSISTENT_TASKS.md)
-covers the first authenticated API, migrations 0008–0009, restart and replay
-tests, and open release checks. [Persistent runtime operations](docs/PERSISTENT_RUNTIME.md)
-covers migrations 0010-0022, tenant-scoped ADK storage, workflows, skills, preferences,
-watches and the optional private worker. Scheduled execution is off by default.
-[Runtime phases 6–12](docs/RUNTIME_PHASES_6_12.md) cover approval decisions,
-parallel reviews, note search, study planning, the console and release checks.
-
-> This is a public demonstration application. Do not enter personal, confidential,
-> regulated, or production data. The assistant is public for judging; its MCP
-> Toolbox data plane is protected by Cloud Run IAM.
+**Start with [the architecture](docs/ARCHITECTURE.md), [the implementation plan from Phase 0](docs/IMPLEMENTATION_PHASES.md) and [the verification record](docs/RELEASE_READINESS.md).** The local implementation builds on merged commit `a6ac79e` and adds migrations 0023–0034. Live rollout remains approval-gated. Use synthetic data for testing.
 
 ## Architecture
 
-```text
-Public user
-   |
-   v
-Cloud Run: productivity-intelligence
-   |-- task / notes / calendar agents
-   |      |  refreshable Cloud Run ID token
-   |      v
-   |   Cloud Run: productivity-toolbox (IAM protected)
-   |      |  Direct VPC egress
-   |      v
-   |   AlloyDB: tasks, notes, events, vector embeddings
-   |
-   +-- analytics agent -> deterministic, parameterized BigQuery tool
-                              |
-                              v
-                         BigQuery live views
-                              |
-                              v
-                         EXTERNAL_QUERY -> AlloyDB
+```mermaid
+flowchart TD
+    User["Console or chat"] --> API["FastAPI and identity"]
+    API --> Agents["ADK supervisor and specialists"]
+    API --> Commands["Personal commands and approvals"]
+    Agents --> Commands
+    Commands --> Tools["Private Toolbox"]
+    Tools --> DB[("AlloyDB")]
+    Agents --> Analytics["Personal analytics"]
+    Analytics --> BQ["BigQuery federation"]
+    BQ --> DB
+    DB --> Queue["Durable work and receipts"]
+    Worker["Optional private worker"] --> Queue
+    Worker --> Tasks["Cloud Tasks"]
+    Tasks --> Worker
 ```
 
-The assistant, Toolbox, migration job, lifecycle jobs, and scheduler have
-separate service accounts. The
-git-ignored `.env` is the single source of truth for every operator-controlled
-application, infrastructure, cost, monitoring, and secret value. Provisioning
-mirrors the three database passwords into Secret Manager. Cloud Run receives only
-numerically pinned secret references, never plaintext password variables.
+[main.py](main.py) starts the assistant. [dispatch.py](productivity_intelligence/dispatch.py) is a separately deployed worker with an isolated Toolbox role. [The goal API](docs/PERSISTENT_TASKS.md) and [persistent runtime guide](docs/PERSISTENT_RUNTIME.md) explain the state transitions. [The release runbook](docs/RUNTIME_PHASES_6_12.md) covers candidate checks, promotion and recovery.
 
-## Prerequisites
+Development and CI do not need a cloud project for the offline suite. See [local validation](#local-validation) and use a disposable PostgreSQL cluster to exercise the SQL tests. The settings below apply to a separately approved cloud deployment.
+
+## Cloud prerequisites
 
 - A billing-enabled Google Cloud project.
 - Permissions to administer IAM, AlloyDB, Cloud Run, networking, Secret Manager,
@@ -99,20 +75,24 @@ python3.11 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements-dev.txt
 
-ruff check .
-mypy main.py productivity_intelligence setup/bigquery_setup.py setup/migrate.py \
-  setup/init_env.py setup/lifecycle.py setup/evaluate_contracts.py setup/smoke_test.py
-pytest
+python -m pip check
+python -m setup.verify_environment
+python -m ruff check .
+python -m mypy main.py productivity_intelligence setup
+python -m pytest -ra
 python setup/evaluate_contracts.py
 python -m setup.phase3_validate
 pip-audit -r requirements.txt
 ```
 
-Container validation:
+Use the [disposable database instructions](docs/IMPLEMENTATION_PHASES.md#local-acceptance-sequence) for the PostgreSQL tests. Set `TEST_CHROMIUM` to a headless Chrome executable to include the two browser scenarios. Unit tests disable dotenv loading. Provider transports and embedding functions are simulated locally.
+
+Container validation
 
 ```bash
 docker build -t productivity-intelligence:test .
 docker build -f Dockerfile.toolbox -t productivity-toolbox:test .
+docker build -f Dockerfile.dispatch-toolbox -t productivity-dispatch-toolbox:test .
 docker build -f Dockerfile.migrate -t productivity-migrate:test .
 ```
 
@@ -125,7 +105,9 @@ Phase 5 deployment requires Google Cloud Identity Platform. Create the first use
 that user's Identity Platform UID in `BOOTSTRAP_IDP_SUBJECT` before
 provisioning. Production must use `AUTH_MODE=identity_platform`;
 `AUTH_MODE=disabled` is restricted to local/demo development and is rejected
-for `ENVIRONMENT=production`.
+for either `ENVIRONMENT=production` or `COST_PROFILE=production`.
+
+The console uses [provider sign-in and invitation acceptance](docs/IDENTITY.md). Each protected request checks the active provider account and current role, grant and authentication time. See the [console guide](docs/PERSISTENT_RUNTIME.md) for refresh, streaming, consent and legacy calendar review. [Shared quotas](docs/QUOTAS.md) apply across replicas. Authenticated clients can submit a single ordered, atomic batch of up to 32 tasks and notes to `POST /api/creations` with a UUID `Idempotency-Key`. The [write contract](docs/ARCHITECTURE.md) explains retries.
 
 Clients send `Authorization: Bearer <Identity Platform ID token>`. The assistant
 verifies the token and resolves an active AlloyDB membership before application
@@ -149,7 +131,7 @@ build manifest at the same commit. The manual workflow takes its build run ID.
 Identity Platform verify, promote and full runs need a fresh, protected
 `SMOKE_ID_TOKEN` matching the configured bootstrap user and tenant. Supply it
 only to the authorized run. Never put it in the repository, logs or arguments.
-Standalone promotion repeats synthetic smoke and checks the revision and digest.
+The manifest binds four image digests to a clean release commit. Production needs an existing serving baseline. Promotion checks a schema 2 probe and out-of-place recovery report before repeating smoke and confirming the candidate. See [the release sequence](docs/RUNTIME_PHASES_6_12.md#operator-release-sequence) before running any of these actions.
 
 Run phases independently during an approved cloud window.
 
@@ -161,7 +143,9 @@ bash ./setup/phase5.sh build
 bash ./setup/phase5.sh migrate
 bash ./setup/phase5.sh deploy
 bash ./setup/phase5.sh verify
-bash ./setup/phase5.sh promote
+# Only with an approved recovery drill and explicit traffic authorization
+bash ./setup/phase5.sh runtime-probe runtime-probe.json
+bash ./setup/phase5.sh runtime-promote runtime-probe.json runtime-restore.json
 bash ./setup/deploy.sh cost-status
 ```
 
@@ -184,13 +168,13 @@ Run the load contract once with `LOAD_TEST_FIXTURE_EVENTS=1000000` and again
 with `10000000`. HA and PITR are separate evidence records; PITR always restores
 to the configured `-dr-restore` cluster and never overwrites the source.
 
-Or run the complete workflow:
+The combined workflow prepares and verifies a production candidate. Production promotion remains separate.
 
 ```bash
 bash ./setup/phase5.sh full
 ```
 
-Set `SEED_DEMO=true` in `.env` for idempotent shared synthetic records. Shell
+Set `SEED_DEMO=true` in `.env` for idempotent synthetic records for the bootstrap subject. Shell
 overrides are intentionally unsupported because `.env` is the SOT.
 
 Federated analytics is bounded by `ANALYTICS_MAX_RANGE_DAYS`,
@@ -216,10 +200,9 @@ The full workflow:
 10. Optionally deploys IAM-protected lifecycle jobs and Cloud Scheduler triggers.
 11. Verifies IAM, liveness, mode-specific readiness, and a synthetic end-to-end
     CRUD, semantic-search, calendar, analytics, and final-response smoke suite.
-12. Applies monitoring and log exclusions, rechecks the candidate, and promotes
-    the specific verified assistant revision.
+12. Applies configured monitoring and log exclusions. Production stops for evidence and authorization. Nonproduction can promote the verified revision.
 
-Rollback requires an explicit prior revision:
+Production rollback accepts only the previous serving revision marked with the `rollback` tag. It changes assistant traffic alone.
 
 ```bash
 bash ./setup/phase5.sh rollback productivity-intelligence-00001-abc
@@ -241,16 +224,14 @@ stops AlloyDB instance compute. The cluster, backups, container images, logs,
 secrets, and BigQuery metadata remain retained and may incur storage charges;
 use complete cleanup when a literal zero-resource project is required.
 
-Resume restores the configured scaling, public invocation, schedulers, monitoring,
-and AlloyDB before testing or judging:
+A new deployment resumes AlloyDB and stages the configured services. Production ingress requires a separate IAM review.
 
 ```bash
 bash ./setup/phase5.sh deploy
 bash ./setup/phase5.sh verify
 ```
 
-`AUTO_SUSPEND_AFTER_DEPLOY=true` verifies and promotes a full deployment before
-suspending AlloyDB. Leave it `false` when the application must remain immediately
+`AUTO_SUSPEND_AFTER_DEPLOY=true` suspends AlloyDB after the full workflow. In production this can leave the candidate suspended before promotion. Leave it `false` when the application must remain immediately
 usable. Suspending a production profile requires typing the exact project ID.
 
 Optional scheduled lifecycle automation is controlled entirely by `.env`:
@@ -292,17 +273,17 @@ automation is rejected for the `production` cost profile.
 - Agents retry transient Vertex AI 429 and 5xx responses with bounded backoff.
 - A shared presentation contract requires a final user-visible response after
   every tool call and rejects exposed ADK event, trace, and function-call metadata.
-- A deterministic pre-tool guard blocks task, note, and event deletion until the
-  current conversation confirms the exact IDs; prompt compliance alone is not
-  treated as an authorization boundary.
+- The authenticated assistant requests an explicit owner decision for status changes, deletions and calendar bookings. An event proposal expires in five minutes. Chat confirmation alone has no effect.
+- A UUID `Idempotency-Key` on an authenticated chat request protects one task or note create across retries. Without it, identical calls are deduplicated within that request.
+- The console can select up to 32 open tasks, preview slots and send one slot to the booking inbox. Approvals recheck calendar changes and ownership. The worker observes task state with no model calls.
+- Request policy permits up to 24 tools and two identical recognized reads. Model-call, time, token and optional cost budgets also apply.
 - Multi-record updates and deletes use atomic bulk tools instead of repeated
   model/tool round trips.
 - Responses use consistent Markdown headings and tables across every specialist.
 - `/healthz` reports process liveness without dependency details.
 - `/readyz` reports expected, loaded, and missing agents and returns 503 until
   required capabilities are available.
-- Structured model-usage telemetry records only agent names and token counts; it
-  never logs prompt or response bodies.
+- Structured usage telemetry includes agent, token and tool counts. Keep prompt and response bodies out of operational logs.
 
 The hosted uptime check uses ADK's `GET /health`. Candidate verification
 also uses this endpoint if the frontend responds with 404 on `/healthz`.
@@ -346,9 +327,9 @@ Synthetic deployment checks are excluded from user analytics.
 
 BigQuery dataset, connection, and procedure names come from `.env`. Unscoped
 `task_summary` and `daily_activity` views are removed during setup. Runtime
-analytics calls the versioned, tenant-scoped `get_productivity_trends_v2`
+analytics calls the versioned, tenant-and-subject-scoped `get_productivity_trends_v2`
 procedure. It validates the requested range, embeds canonical date and
-server-injected tenant boundaries in the PostgreSQL statement, filters the
+server-injected tenant and subject boundaries in the PostgreSQL statement, filters the
 activity ledger before aggregation, and returns only bounded results through
 `EXTERNAL_QUERY`. Day boundaries use
 `DEFAULT_TIMEZONE`; `ANALYTICS_MAX_RANGE_DAYS` and
@@ -369,8 +350,7 @@ requires fresh, checksum-verified performance evidence. The CDC password is a
 numeric Secret Manager version reference and is never passed as plaintext.
 Resource existence alone never activates CDC.
 After an approved backfill, `setup/phase5.sh cdc-reconcile START END OUTPUT`
-must produce a current non-empty exact-match artifact. Native analytics remains
-configuration-blocked until its path and SHA-256 are recorded in `.env`.
+must produce a current nonempty match for the four personal daily event counts. Native analytics cannot compute task cohorts. Activation requires the evidence path, SHA-256 and explicit `CDC_ACCEPT_COUNTS_ONLY=true`. Both backends enforce the raw retention window and the reporting timezone.
 
 ## Security and operations
 
@@ -380,9 +360,8 @@ configuration-blocked until its path and SHA-256 are recorded in `.env`.
 - Secret values originate in the local SOT and are synchronized to Secret Manager;
   deployments resolve numeric versions.
 - Runtime identities have no Cloud Build or Artifact Registry administration.
-- Delete requests require explicit conversational confirmation.
-- Delete confirmation is revalidated immediately before tool execution against
-  recent real user messages and the exact requested IDs.
+- Authenticated specialist deletion requires an unexpired decision bound to the exact record revisions. Demo mode uses conversational ID confirmation.
+- Demo identity cannot read or request privacy operations. An active authorized administrator can request erasure of a revoked member without restoring their access.
 - Successful health requests can be excluded from stored logs.
 - Request logs are structured JSON with a configurable correlation header,
   method, path, status, and latency. Bodies, query strings, credentials, and

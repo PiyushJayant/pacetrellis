@@ -1,5 +1,7 @@
 # Persistent task workflows
 
+> Historical intake design. Use [the current architecture](../ARCHITECTURE.md) and [active phase plan](../IMPLEMENTATION_PHASES.md) for implementation and release decisions.
+
 ## Scope and evidence
 
 Audit of b8cffee plus the existing working tree on 21 December 2026. The tree already contained 29 changed and four untracked files, including migration 0007 and three test modules. No repository AGENTS.md was present on disk. The supplied project instructions apply. This document records the design before implementation. See [validation and operations](../PERSISTENT_TASKS.md) for actual results. Phase numbers below refer to the agent roadmap, independent of the existing [enterprise release phases](../IMPLEMENTATION_PHASES.md). The existing Phase 5 approval boundary applies throughout.

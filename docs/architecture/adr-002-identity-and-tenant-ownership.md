@@ -29,8 +29,13 @@ memberships; every application row and activity fact is tenant scoped.
 Database constraints, active-membership checks, and composite indexes enforce
 the boundary even when agent routing is wrong.
 
-BigQuery analytics accepts a tenant parameter supplied only by the backend. The
-unparameterized compatibility views are removed because they cannot provide
+The current [personal data contract](../ARCHITECTURE.md#3-identity-ownership-and-policy)
+requires both an active membership and record ownership for personal operations.
+Owners and administrators manage membership without an implicit right to read a
+peer's tasks, notes or calendar. [The Toolbox inventory](../../mcp_toolbox/tools.yaml)
+enforces creator filters within the authorized tenant. The server supplies both
+tenant and subject to federated analytics and their HMAC tokens to native reports.
+The unparameterized compatibility views are removed because they cannot provide
 request-level tenant isolation.
 
 ## Consequences

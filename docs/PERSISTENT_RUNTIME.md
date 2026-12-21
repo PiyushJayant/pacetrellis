@@ -1,6 +1,6 @@
 # Persistent runtime implementation and operations
 
-Updated 21 December 2026. See the [original audit](architecture/persistent-agents.md), [goal API](PERSISTENT_TASKS.md), [Phases 6–12](RUNTIME_PHASES_6_12.md) and [release evidence](RELEASE_READINESS.md). Cloud execution remains disabled. The [enterprise release gates](IMPLEMENTATION_PHASES.md) still apply.
+Updated 22 December 2026. Start with the [current architecture](ARCHITECTURE.md) and [restarted delivery plan](IMPLEMENTATION_PHASES.md). See the [original audit](architecture/persistent-agents.md), [goal API](PERSISTENT_TASKS.md), [Phases 6–12](RUNTIME_PHASES_6_12.md) and [release evidence](RELEASE_READINESS.md). Cloud execution remains disabled. The [enterprise release gates](IMPLEMENTATION_PHASES.md) still apply.
 
 ## What a learner can do
 
@@ -10,7 +10,7 @@ A scheduled workflow child has one capability, `task_agent.observe_task_status`.
 
 ## Phase ledger
 
-The current manifest runs through 0022. Rehearse the ordered manifest on a clean database and an upgraded copy before release.
+The phase ledger below describes the original runtime through 0022. The current manifest runs through 0034. See the [upgrade regression](../tests/test_upgrade_postgres.py) for the populated-database rehearsal.
 
 | Phase | Implementation | Compatibility and local exit | Recovery |
 |---|---|---|---|
@@ -25,6 +25,20 @@ The current manifest runs through 0022. Rehearse the ordered manifest on a clean
 | 8 | 0019, `context_api.py`, `context_policy.py`. | Check note ownership, result limits and the optional embedding gate. | Disable context embeddings and retain lexical search. |
 | 9 | 0020, `learning_api.py`. | Check deadlines, calendar conflicts, daylight saving transitions and partial capacity. | Withdraw previews without changing calendar entries. |
 | 10 | 0021, `console_api.py`, `console/`. | Verify the data-free shell and bearer-protected overview separately. | Withdraw the console and keep the individual API routes available. |
+
+## Current extensions
+
+| Change | Contract |
+|---|---|
+| 0023–0025 | Queue delivery respects manual leases. Privileged erasure can target revoked memberships. Maintenance processes locked batches and adds to UTC daily totals. |
+| 0026–0027 | The session service reads 16-event pages. `GET /api/console/tasks` pages 20 open owned tasks using `before_id`. |
+| 0028 | An explicit UUID `Idempotency-Key` binds one authenticated task or note creation to a replay receipt. |
+| 0029 | `POST /api/bookings/study` rechecks a previewed slot. Calendar chat creates a proposal. Read `GET /api/bookings`, then approve or decline one proposal with a fresh UUID key. [Exact booking protocol](ARCHITECTURE.md#b-plan-and-book-a-study-slot) |
+| 0030 | [Invitations and sessions](IDENTITY.md) require live account, claim and membership checks. Interrupted issuance grants no access. |
+| 0031 | [Tenant allowances](QUOTAS.md) serialize model and tool admission and reconcile late usage against the original day. |
+| 0032 | `POST /api/creations` commits 1–32 task and note creates in order under a single UUID key. A changed request conflicts. |
+| 0033 | [Maintenance](PRIVACY_MAINTENANCE.md) purges expired state in bounded transactions. Pending self-erasure after revocation requires a new authorized confirmation. |
+| 0034 | [Calendar provenance](ARCHITECTURE.md#b-plan-and-book-a-study-slot) requires an explicit source zone and valid offset for legacy times. Recheck stale tasks and calendars before deciding. |
 
 ## Runtime and trust boundaries
 
@@ -98,11 +112,17 @@ An index enforces one queued delivery per goal. A scan requests 1–20 envelopes
 
 ## Decisions, reviews and study planning
 
-In authenticated full mode, open `/console` on a trusted origin. The console shell and its two assets contain no user data and load without an application token. All console data requests require authentication. Cloud Run ingress and IAM restrictions still apply. Use a short-lived Identity Platform ID token. The console holds it in memory until sign-out or page unload. `GET /api/console/overview` returns at most 100 owner-scoped goals.
+In authenticated full mode, open `/console` over HTTPS or on loopback. The shell and its two static assets contain no user data. Cloud Run ingress and IAM restrictions still apply. Sign in with your Identity Platform email and password. A new member supplies their invitation ID once. The same-origin `POST /auth/sign-in` exchange requires server-side configuration of `IDENTITY_PLATFORM_WEB_API_KEY`. Leave that setting empty for local work and use the synthetic browser fixtures.
+
+The console holds both tokens in page memory. Within 30 seconds of expiry, the next request first rotates the credentials through `POST /auth/refresh` and checks the tenant and subject. Idle expiry, failed refresh, access denial, sign-out and page unload clear the workspace and abort pending requests. Sign-out ends this browser session locally. Account revocation is an independent administrative operation. An aborted request may already have committed, so inspect the workspace before repeating a change. `GET /api/console/overview` returns at most 100 owner-scoped goals.
+
+Use **Send** or **Ctrl/⌘ + Enter** to ask the assistant. On first use the browser creates a session under the verified ADK user path. It sends each turn to `POST /run_sse` with a UUID operation key, displays progress, and renders only the final model text. An interrupted turn keeps its key for an identical retry in the same page. This key protects supported creation receipts. It does not guarantee that the model executes only once. The stream has a 120-second timeout and a 1 MiB limit. The browser refreshes the inbox after a complete answer. Booking still requires a separate decision on the exact slot.
 
 | Endpoint | Request and effect |
 |---|---|
-| `GET /api/approvals` | Inspect pending specialist proposals for task status changes or deletion of tasks, notes and calendar events. Direct creation retains its existing behavior. The workflow's goal command approval is separate. |
+| `GET /api/approvals` | Inspect pending specialist proposals for task status changes or deletion of tasks, notes and calendar events. A separate booking decision is required for calendar creation. Authenticated task and note creation uses receipts. The workflow's goal command approval is separate. |
+| `GET /api/bookings/legacy` | Select **Review missing time zones** in the Approvals sidebar to load your unzoned events. Older pages use `before_id`. Opening the workspace does not request this list. |
+| `POST /api/bookings/legacy/{event_id}/resolve` | Enter the event's original IANA zone and explicit UTC offset. Review the unchanged wall time, offset and UTC instant before confirming. For repeated hours, the offset selects the occurrence. Leave an unknown zone or nonexistent time unresolved. The console sends `timezone`, `start` and `confirmation` set to `CONFIRM_TIMEZONE`. Preview schedules again after resolving an event. |
 | `POST /api/approvals/{approval_id}/approve` or `/decline` | Supply a UUID `Idempotency-Key` and the corresponding `{"confirmation":"APPROVE"}` or `{"confirmation":"DECLINE"}`. A five-minute proposal binds exact target versions. An edited target invalidates approval. A chat reply cannot execute a proposal. |
 | `POST /api/reviews` | Send `{"goal_id":"<uuid>"}` with a UUID `Idempotency-Key`. Read the result at `GET /api/reviews/{review_id}`. |
 | `POST /api/reviews/{review_id}/advance` or `/cancel` | Send an empty body. Advance requests task and calendar observations under a 30-second lease. Three attempts are available. Inspect state after a timeout. Start a fresh review if the result is stale. |
@@ -145,7 +165,7 @@ The 18 routing and tool cases validate a manifest. Real model outputs require a 
 3. **Check identities.** Require separate Scheduler and Tasks callers with worker invocation rights. Both use the worker origin as audience. Only Scheduler may POST `/internal/scan`, and only Tasks may POST `/internal/work`. The worker runtime must invoke only the dispatch Toolbox, enqueue on one queue and act as the Tasks caller. Verify service agents, token issuance and forwarding through Cloud Run on an isolated canary. Confirm denial on swapped identities, expired tokens and public endpoints.
 4. **Canary.** After approval, enable dispatch only on the private worker. Exercise a synthetic goal and a duplicate job before broad traffic. Begin with the reviewed five-minute UTC schedule, two deliveries per second and four concurrent dispatches. Validate queue age, failures, duplicate counts, p95 latency and inbox contents. Pause on unexpected access, duplicate effects, unbounded backlog or lost receipts.
 5. **Observe.** Review `setup.runtime_monitoring` JSON before creating metrics and a dashboard. `setup/runtime_metrics.sql` is a read-only query for an authorized operator. It reports current counts, queue age, reissues, delivery-to-result and approval p95 and notice volume. Null percentiles indicate absent samples. Use request IDs, operation, agent, job status and elapsed time. Keep names, content, approval data, job IDs and credentials out of metric labels. Distributed tracing through deployed providers and alert delivery require separate verification.
-6. **Budget.** Interactive defaults are 12 model calls, 120 seconds and 65,536 reported tokens per request shared across the supervisor and specialists. Configure both `MODEL_INPUT_USD_PER_MILLION` and `MODEL_OUTPUT_USD_PER_MILLION` to estimate cost. `AGENT_MAX_COST_USD` is optional. Limits stop the next call. In-flight calls, retries or missing usage data can cause overshoot. These settings do not cap the cloud bill.
+6. **Budget.** Interactive limits include 24 tool reservations and two identical recognized reads. Defaults are 12 model calls, 120 seconds and 65,536 reported tokens per request shared across the supervisor and specialists. Configure both `MODEL_INPUT_USD_PER_MILLION` and `MODEL_OUTPUT_USD_PER_MILLION` to estimate cost. `AGENT_MAX_COST_USD` is optional. Limits stop the next call. In-flight calls, retries or missing usage data can cause overshoot. These settings do not cap the cloud bill.
 7. **Suspend or roll back.** Pause Scheduler, pause the queue and wait for in-flight work. Disable the worker before suspending its database. Revert assistant, worker and Toolbox independently to compatible revisions. Keep additive tables. Never replay a migration using an older manifest or edit an applied checksum. Pause affected goals and inspect receipts on uncertain outcomes.
 8. **Recover.** Follow the gated `setup/dr_drill.sh` process. Capture a recovery point and restore in isolation. Keep triggers disabled. Compare membership, revocations, erasures, goal versions, approvals, job states, task facts and pending notices against the recovery point. Reapply approved revocations and erasures before access. Invalidate uncertain approvals and reconcile post-backup actions before redelivery. Run a synthetic scenario with fresh identities. Compare actual recovery time and lost-write interval to the 900-second RTO and 300-second RPO targets. Obtain cutover approval. Resume worker, queue and then Scheduler while monitoring replay.
 

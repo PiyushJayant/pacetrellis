@@ -1,179 +1,94 @@
-# Enterprise implementation phases
+# Production implementation plan from Phase 0
 
-This repository contains the implementation path and offline scaffolding for
-Phases 0–4. A phase is not considered production-validated until its listed
-Phase 5 integration checks pass. Phase 5 is the only execution boundary for
-operations that require billing.
+Updated 22 December 2026. Use this sequence for new work. [Architecture](ARCHITECTURE.md) describes the system through migration 0034. [Release readiness](RELEASE_READINESS.md) records measurements. The [review handoff](IMPLEMENTATION_HANDOFF.md) maps the changes to regression evidence and proposed commits. The merged baseline is [a6ac79e](https://github.com/PiyushJayant/productivity-intelligence-platform/commit/a6ac79e08ef1b05afdc2ec389eeaa35f93ba1bdc).
 
-The [persistent-agent roadmap](architecture/persistent-agents.md) has its own
-sequence. Its first [task workflow](PERSISTENT_TASKS.md) uses authenticated,
-owner-scoped requests and never wakes cloud resources during local validation.
-The [runtime implementation and operations guide](PERSISTENT_RUNTIME.md) tracks
-the subsequent local phases and the remaining approval-gated release checks.
-See [runtime phases 6–12](RUNTIME_PHASES_6_12.md) for the new console,
-dispatch isolation, candidate evidence and explicit promotion procedure.
+The reboot keeps the existing platform, the versioned database history and the Phase 5 authorization boundary. The earlier [runtime ledger](PERSISTENT_RUNTIME.md) and [runtime runbook](RUNTIME_PHASES_6_12.md) retain their original phase numbers for historical reference. The previous planning estimates numbered 13–22 map to the rows below. Proposed migration numbers from that estimate have been superseded by the ordered files in [setup/migrations](../setup/migrations).
 
-## Phase 0 release baseline
+## Execution order and acceptance
 
-- Reconcile and commit the complete local implementation.
-- Run lint, type, unit, evaluation, dependency, secret, YAML, shell, and image
-  build checks.
-- Confirm the assistant image contains one ADK application and the migration
-  image contains every ordered migration.
-- Record validation evidence in `docs/RELEASE_READINESS.md`.
+Read rows in order. The Phase 5 row defines a gate used by every phase. Complete subsequent offline work before requesting any live action. “Local” means that implementation and a regression exist in this working tree. It conveys no release approval.
 
-### Release handoff
+| Phase | Earlier plan | Local implementation | Outstanding exit criteria | Evidence |
+|---|---|---|---|---|
+| 0 · Reproducible baseline | 13 | Match the four requirements files, reject migration gaps, preserve the 22-version prefix, build a clean commit archive and pin four image digests. | Review and commit on the current upstream branch with authorization. Require green CI, image inspection, secret scan, shell checks and advisory scan on that exact SHA. | [verify_environment.py](../setup/verify_environment.py), [migration_runner.py](../setup/migration_runner.py), [test_release_baseline.py](../tests/test_release_baseline.py), [test_phase0_release.py](../tests/test_phase0_release.py) |
+| 1 · Identity and ownership | 14 | Scope all specialist reads and changes to the creator, enforce live membership, deny demo privacy operations and permit privileged erasure after revocation. [Invitation acceptance](IDENTITY.md) requires verified claims and a live grant. | Test account disablement, revoked sessions and outstanding erasures with the provider. Review raw SQL grants. | [tools.yaml](../mcp_toolbox/tools.yaml), [0024](../setup/migrations/0024_revoked_erasure.sql), [test_membership_postgres.py](../tests/test_membership_postgres.py) |
+| 2 · Model and tool controls | 17 | Share model, cost and time controls across a turn. Stop a third identical recognized read. Limit tools to 24 reservations per request. [Daily tenant quotas](QUOTAS.md) serialize competing workers and settle late usage. | Review defaults and collect labeled model outcomes for routing, evidence, ambiguity and injection attempts. | [context_policy.py](../productivity_intelligence/context_policy.py), [test_model_budget.py](../tests/test_model_budget.py), [test_runtime_evaluations.py](../tests/test_runtime_evaluations.py) |
+| 3 · Workflow recovery | 16 | Defer queued delivery while a manual batch uses the last check. Preserve retry timing, progress receipts, restart and stale-job checks. | Verify real Cloud Tasks retries, private IAM and queue recovery. Measure saturation and stalled work. | [0023](../setup/migrations/0023_workflow_dispatch.sql), [test_runtime_acceptance.py](../tests/test_runtime_acceptance.py), [test_dispatch_postgres.py](../tests/test_dispatch_postgres.py) |
+| 4A · Privacy maintenance | 18 | Purge and export in independently committed batches. Add UTC daily counts from deleted nonsynthetic facts and cascade export deletions. [0033 maintenance](PRIVACY_MAINTENANCE.md) also drains expired receipts and requires reconfirmation after access loss. | Measure backlog and work per run. Review historical rollups, receipt retention, physical deletion of expired state and recovery after erasure. | [0025](../setup/migrations/0025_bounded_retention.sql), [privacy_job.py](../setup/privacy_job.py), [test_retention_postgres.py](../tests/test_retention_postgres.py) |
+| 4B · Reporting | 18 | Personal federated cohorts, local budget validation, fixed query parameters, same-job polling, common daily counts and bound CDC evidence. | Keep federation as the default. Validate authorized subject boundaries, latency and nonempty reconciliation against real data before any optional CDC rollout. | [analytics_contract.py](../productivity_intelligence/analytics_contract.py), [cdc_reconcile.py](../setup/cdc_reconcile.py), [test_bigquery_setup.py](../tests/test_bigquery_setup.py) |
+| 5 · Cloud authorization | 22 | The billing and project gate remains closed. All local work uses synthetic inputs and isolated dependencies. | A separately approved window is required before each billable operation. Complete the checks below first. | [phase5.sh](../setup/phase5.sh), [common.sh](../setup/common.sh), [.env.example](../.env.example) |
+| 6 · Durable conversation and writes | 15, 17 | Read ADK sessions in 16-event pages with revision checks. Use owner-bound create receipts for authenticated task and note writes. Atomic ordered batches share the key namespace. The sparse-history test reads across 4,096 rows. | Benchmark representative histories. Rehearse lost responses through the deployed SDK. | [0026](../setup/migrations/0026_session_pages.sql), [0028](../setup/migrations/0028_create_receipts.sql), [test_session_postgres.py](../tests/test_session_postgres.py), [test_create_receipts_postgres.py](../tests/test_create_receipts_postgres.py) |
+| 7 · Calendar consent | 15 | Save a five-minute proposal from chat or an exact study slot. Recheck current authority, calendar revision, preferences, task and deadline. Commit a single event and decision receipt. [0034](../setup/migrations/0034_calendar_provenance.sql) requires explicit source zones and offsets for legacy times. | Review legacy rows with owners and validate timezones in the target environment. | [booking_api.py](../productivity_intelligence/booking_api.py), [0029](../setup/migrations/0029_calendar_bookings.sql), [test_booking_api.py](../tests/test_booking_api.py), [test_booking_postgres.py](../tests/test_booking_postgres.py) |
+| 8 · Console | 19 | Add a bounded open-task picker and booking decisions. Retain editable task IDs. Headless browser tests cover provider sign-in, rotation, expiry, sign-out, streaming, keyboard submission and legacy dates. | Validate actual provider access and accessibility in supported browsers. | [0027](../setup/migrations/0027_console_tasks.sql), [console.js](../productivity_intelligence/console/console.js), [test_console_browser.py](../tests/test_console_browser.py) |
+| 9 · Monitoring and performance | 20 | Match warning and private 503 events, chart tool counts and budget stops. [Redact telemetry](TELEMETRY.md) and reject incomplete, invalid or incorrectly sized load observations. | Verify real data scale, sustained p95/p99, alert delivery, any external trace exporter and actual model spend. | [runtime_monitoring.py](../setup/runtime_monitoring.py), [monitoring.sh](../setup/monitoring.sh), [load_test.py](../setup/load_test.py) |
+| 10 · Release and recovery | 21 | Rehearse populated upgrades, require a serving baseline, bind five reads and restore evidence to the release, remove smoke-only production promotion and restrict rollback to the tagged baseline. | Approve bootstrap and least-privilege access. Verify independent rollback and the [offline stage plan](ROLLOUT.md) against the approved live control plane. Protect evidence origins and implement live staged execution only after approval. | [test_upgrade_postgres.py](../tests/test_upgrade_postgres.py), [runtime_release.py](../setup/runtime_release.py), [deploy.sh](../setup/deploy.sh), [cloud workflow](../.github/workflows/phase5-cloud-validation.yml) |
+| 11 · Controlled validation | 22 under Phase 5 | Offline contracts and entry points only. | Run the approved environment checklist, record observations, explicitly approve traffic or return the environment to suspension. | [Candidate and recovery runbook](RUNTIME_PHASES_6_12.md), [operations](PERSISTENT_RUNTIME.md) |
 
-During an approved Phase 5 window, run the build against the release commit.
-The build writes `release-manifest.txt` with the commit and three registry
-image digests. Keep that file for migrate, deploy, verify and promote actions.
-The earlier local build tag alone is insufficient. Run setup scripts with Bash.
+## Local acceptance sequence
 
-In GitHub Actions, select the same commit and provide the approved build's
-workflow run ID as `build_run_id` for migrate, deploy, verify and promote. The job
-downloads the matching artifact and checks the registry digests before
-resuming AlloyDB. A missing or mismatched manifest stops the action. A full
-run builds and consumes the manifest in one job. For rollback, supply the
-exact prior assistant revision in `revision`. Rollback only changes traffic.
-Identity Platform smoke requires a fresh protected `SMOKE_ID_TOKEN` for the
-bootstrap subject and tenant. A separate promotion repeats smoke. Verification
-and promotion use the same candidate revision and approved image digest.
+Use Python 3.11 or later and a clean virtual environment. Use a disposable PowerShell process, check each exit code and close it when done to discard its environment. Invoke the virtual environment's interpreter directly. The commands below do not source a deployment file.
 
-## Phase 1 — Identity and tenant ownership
+```powershell
+$env:PYTHON_DOTENV_DISABLED = '1'
+$env:ENABLE_BILLABLE_PHASE = 'false'
+$env:BILLING_ACK = 'NOT_ACKNOWLEDGED'
+$env:ALLOYDB_ACTIVATION_POLICY = 'NEVER'
+$venv = Join-Path $env:TEMP ("pip-verify-" + [guid]::NewGuid().ToString("N"))
+py -3.11 -m venv $venv
+$python = Join-Path $venv "Scripts\python.exe"
+& $python -m pip install -r requirements-dev.txt
+& $python -m pip check
+& $python -m setup.verify_environment
+& $python -m ruff check .
+& $python -m mypy main.py productivity_intelligence setup
+& {
+    $previous = $env:TEST_CHROMIUM
+    try {
+        # Select an installed Chromium or Chrome headless shell.
+        $env:TEST_CHROMIUM = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+        if (!(Test-Path -LiteralPath $env:TEST_CHROMIUM -PathType Leaf)) { throw 'Browser missing' }
+        $base = Join-Path ([IO.Path]::GetTempPath()) ('pip-suite-' + [guid]::NewGuid().ToString('N'))
+        if (Test-Path -LiteralPath $base) { throw 'Choose a new temporary directory' }
+        & $python -m pytest -ra --basetemp $base
+        if ($LASTEXITCODE) { throw "pytest exited with $LASTEXITCODE" }
+    } finally {
+        $env:TEST_CHROMIUM = $previous
+    }
+}
+& $python -m setup.evaluate_contracts
+& $python -m setup.phase3_validate
+& $python -m setup.runtime_probe
+```
 
-- Identity Platform JWTs are verified for issuer, audience, signature, expiry,
-  tenant claim, and subject. Token roles are not trusted for authorization.
-- The server derives internal tenant/subject UUIDs; model-visible tools cannot
-  provide them.
-- AlloyDB membership is checked on every protected request. Revoked, disabled,
-  mismatched, or unavailable memberships fail closed before agent execution.
-- Owner/admin membership APIs support listing, provisioning, role updates, and
-  explicit-confirmation soft revocation. Database functions enforce privileged
-  role boundaries and prevent removing the final owner.
-- Authorization and administration SQL tools use a private Toolbox toolset that
-  is never loaded into an LLM agent. Model-visible CRUD tools independently
-  require active membership as defense in depth.
-- `setup/identity_setup.py` configures email/password authentication, disables
-  duplicate identities, enforces a password policy, validates the bootstrap
-  UID, and installs tenant bootstrap claims. Controlled registration is only
-  reported as active when a `beforeCreate` blocking-function URL is configured.
+For database acceptance, supply `TEST_POSTGRES_HOST`, `TEST_POSTGRES_PORT`, `TEST_POSTGRES_DATABASE`, `TEST_POSTGRES_USER` and `TEST_POSTGRES_PASSWORD` for a private disposable PostgreSQL instance. Tests create and drop databases and fixed role names. Avoid concurrent suites on the same cluster. [The SQL fixture](../tests/test_release_postgres.py) substitutes only vector and embedding dependencies. Set `TEST_CHROMIUM` to the test browser executable for the console scenarios. Inspect skip reasons. The offline runtime probe intentionally emits `passed=false`.
 
-## Phase 2 — Federation, security, and AI guardrails
+Pytest can delete the directory supplied to `--basetemp`. Generate a new child on every run. This also avoids scanning inaccessible shared pytest history on Windows. To run the browser checks alone, append `-p no:cacheprovider -o addopts=-q tests/test_console_browser.py` to the pytest line. Leave sandboxing enabled. The harness waits for the console's busy indicator to clear and fails on timeout.
 
-- `get_productivity_trends_v2` embeds validated date, tenant, and subject
-  boundaries inside PostgreSQL SQL executed by `EXTERNAL_QUERY`.
-- Analytics has a fixed two-year maximum, strict date/grain validation, safe
-  errors, database and BigQuery timeouts, a maximum-bytes-billed ceiling,
-  transient-only bounded retry, result-cardinality checks, job labels, and no
-  model-authored SQL.
-- The analytics role is database-enforced read-only, has statement and idle
-  transaction timeouts, and receives query-path indexes for bounded periods and
-  latest task status.
-- An optional AlloyDB read pool isolates analytical cache/CPU pressure. Routing,
-  manual suspension, and scheduled lifecycle automation manage the primary and
-  read pool as one configured unit.
-- Optional CMEK and VPC Service Controls are implemented by
-  `setup/security_setup.sh`; disabled by default. VPC-SC begins in dry-run mode
-  and enforcement requires a separate lockout-risk acknowledgement.
+## Immediate backlog in dependency order
 
-## Phase 3 — Delivery, resilience, and evidence
+| Order | Concrete next change | Proof before closing |
+|---|---|---|
+| 1 | Establish an authorized clean branch based on the merged SHA, review all local changes and reproduce the local acceptance sequence in [CI](../.github/workflows/ci.yml). | Clean checkout, migrated and upgraded fixture, browser run, four verified images, SDK signatures, no unexplained skips or audit exceptions. |
+| 2 | Verify the [invitation flow](IDENTITY.md) in the approved provider realm, including recovery of orphaned claims. | A new member can sign in only after both membership and claim exist. Revocation denies new requests, pending decisions and stale sessions. |
+| 3 | Review [shared quota defaults](QUOTAS.md) and exercise ordered batch keys through the deployed SDK. | Two workers with one remaining unit can admit one new operation. Cancellation, redelivery and a lost final response preserve the bound and receipt. |
+| 4 | Review the [720-hour receipt window](PRIVACY_MAINTENANCE.md), confirm legacy event zones with owners and rehearse privileged erasure reconfirmation. | No duplicate effects inside the supported retry window, no ambiguous time conversion and no restoration of access to erase data. |
+| 5 | Validate independent worker and Toolbox rollout and reversal. Test the candidate against an isolated copy of the reporting routines. | Cross-service invocation is denied. Worker replay, reporting rollback and data recovery are demonstrated under the approved identity. |
+| 6 | Rehearse [evidence validation](ROLLOUT.md) using independently approved inputs before any live traffic change. | Verified input scale and service metrics, independently traceable drill, operator-approved canary and working rollback for every shared component. |
 
-- `setup/migration_runner.py` provides ordered checksummed migrations, an
-  advisory lock, immutable-history and database-ahead-of-image detection,
-  per-migration atomic transactions, idempotent re-entry, and a manifest hash.
-- Migration jobs emit versioned JSON evidence containing the before/after
-  migration state without credentials or database contents.
-- Offline CI runs linting, types, unit tests, security scans, YAML checks,
-  ShellCheck, all container builds, and `python -m setup.phase3_validate`. CI retains
-  the resulting delivery-evidence artifact.
-- Authenticated load and DR tooling live in `setup/load_test.py` and
-  `setup/dr_drill.sh`. Load tests enforce bounded concurrency, duration, error,
-  p95, and p99 contracts. DR separates HA failover from out-of-place PITR and
-  refuses source-cluster overwrite. Live actions require the Phase 5 gate.
-- `setup/observability_contract.py` validates health endpoints, alert policies,
-  log metrics, and thresholds offline. Monitoring covers Cloud Run 5xx/latency,
-  AlloyDB connections/read-pool CPU, startup failures, Toolbox authorization,
-  MCP failures, and BigQuery errors.
-- The manual cloud workflow uses an approval-protected GitHub environment and
-  Workload Identity Federation, not a downloaded service-account key.
+## Phase 5 operator boundary
 
-## Phase 4A — Semantic enrichment and privacy
+Use the [operator checklist](OPERATOR_CHECKLIST.md) for the Phase 5 and 11 evidence, stop conditions and shutdown sequence.
 
-- Migrations `0002_privacy_taxonomy.sql` and `0005_privacy_operations.sql`
-  create a versioned, non-identifying taxonomy and classify tasks, notes, and
-  events at ingestion time. Ledger events inherit the classified topic.
-- `POST /api/privacy/erasure-requests` is authenticated, tenant-scoped, and
-  requires the exact `ERASE_SUBJECT_DATA` confirmation. Tenant identity always
-  comes from verified request context, never request or model parameters.
-- A dedicated `productivity_privacy` database role can execute only fixed
-  security-definer maintenance functions. It cannot select operational tables.
-- The bounded privacy job generates tenant-scoped HMAC subject tokens, rolls up
-  anonymous daily metrics, and purges expired raw ledger events. Its scheduler
-  is disabled by default and is paused whenever the application is suspended.
-- Erasure removes the subject's tenant data, membership, and raw ledger facts;
-  the external identity is irreversibly scrubbed only after its final tenant
-  membership is removed. The final tenant owner cannot be erased.
-- The migration has a PostgreSQL integration contract that applies it twice and
-  validates classification, ledger propagation, erasure, and identifier scrub.
-- Raw text and embeddings remain in AlloyDB; they are not part of the native
-  warehouse contract.
+Default values remain `ENABLE_BILLABLE_PHASE=false`, `BILLING_ACK=NOT_ACKNOWLEDGED` and `ALLOYDB_ACTIVATION_POLICY=NEVER`. Keep minimum instances at zero, dispatch off, and automatic lifecycle and privacy scheduling disabled. Do not treat a merged commit, successful tests or a generated plan as permission to spend.
 
-## Phase 4B — CDC and native BigQuery
+| Stage | Conditional action after approval | Stop condition |
+|---|---|---|
+| Access | Review project, Identity Platform, secrets, IAM, baseline and cost controls. Use the protected environment and Workload Identity Federation. `phase5.sh` checks the billing acknowledgement, provider billing state and selected project. | Project mismatch, missing identity claims, unreviewed public access or absent baseline. |
+| Build | Build from a clean reviewed commit. Preserve the exact five-line `release-manifest.txt` with the SHA and four image digests. | Untracked source, staged changes, digest mismatch or inconsistent registry. |
+| Data | Rehearse 0001–0034, replay and a 0022 upgrade. Verify revocation, HMAC rotation policy, erasure, read grants and embedding permissions. Apply SQL before the matching Toolbox, reporting routines and assistant. | Unknown history, checksum mismatch, drift, unauthorized reads or no tested recovery path. |
+| Candidate | Keep current assistant traffic on the baseline. Exercise real synthetic-user smoke, five authenticated reads, sustained load, alerts and a controlled queue replay. | Any private record leak, duplicate effect, unexplained 5xx or unbounded cost. |
+| Restore | Restore out of place. Reconcile memberships, erasures, decisions, revisions, tasks, queue generations and receipts before enabling writers. | Evidence over 30 days old, wrong source or target, wrong release, RTO over 900 seconds or RPO over 300 seconds. Stricter configured objectives apply. |
+| Decision | Review provenance and [the promotion runbook](RUNTIME_PHASES_6_12.md). A production `full` action stops at verification. `runtime-promote` currently moves 100% after the checks. | Missing approval or load/canary evidence. No automatic partial rollout exists. |
+| Shutdown | If the environment must remain suspended, pause queue and scheduler, drain workers and confirm AlloyDB suspension, service minima and retained resources. | Unresolved redelivery, active writes, failed suspension or an unmonitored replication slot. |
 
-- Migration `0006_cdc_export_contract.sql` creates a dedicated export table
-  containing HMAC tenant/subject tokens and non-identifying event dimensions.
-  Raw IDs, operational text, entity IDs, and embeddings are excluded.
-- `productivity_cdc` has replication and read access only to that table. The
-  ordinary migration creates neither a publication nor a logical replication
-  slot, preventing dormant slots from retaining WAL.
-- `setup/datastream_setup.sh plan` renders the one-table merge-mode contract
-  offline. `provision` creates only private connectivity and Secret Manager
-  authentication. It cannot create a stream or backfill.
-- `start` is a distinct charged change. It requires the global Phase 5 gate,
-  `ENABLE_DATASTREAM=true`, a CDC-specific acknowledgement, and current
-  SHA-256-verified measurement evidence containing a sustained hard threshold.
-- Datastream creates the native table with daily partitioning and clustering by
-  tenant token, subject token, and event type. Native setup validates its schema,
-  enforces a required partition filter, and installs the v3 TVF.
-- Runtime `ANALYTICS_BACKEND=federated|native` swaps the implementation without
-  changing the model tool signature. The native path receives only server-derived
-  HMAC tokens; the model cannot supply identifiers or tokens.
-- `setup/evaluate_cdc_trigger.py` evaluates approved latency, CPU, CRUD, and
-  concurrency thresholds. Evidence expires after 24 hours, has a minimum sample
-  count, and never performs a cloud change. Resource existence is not evidence.
-
-Activation remains a manual change-management decision. A paused stream can
-retain PostgreSQL WAL and must be monitored or deliberately removed. Cutover to
-`ANALYTICS_BACKEND=native` happens only after backfill reconciliation and a
-separate deployment; it is never switched implicitly. `cdc-reconcile` compares
-bounded v2/v3 results and emits checksum-verifiable evidence. Native mode is
-rejected unless that evidence is current, non-empty, and an exact match.
-
-## Phase 5 — Billing-enabled cloud execution
-
-All cloud provisioning, builds, database migrations, deployments, authenticated
-smoke tests, load tests, DR drills, Identity Platform mutations, and CDC setup
-belong here. Execute only after change approval:
-
-1. Keep the checked-in/default configuration at:
-   `ENABLE_BILLABLE_PHASE=false` and `BILLING_ACK=NOT_ACKNOWLEDGED`.
-2. Populate the git-ignored `.env` SOT with reviewed production values.
-3. Enable billing and set the explicit acknowledgement:
-   `ENABLE_BILLABLE_PHASE=true` and
-   `BILLING_ACK=I_ACKNOWLEDGE_GCP_CHARGES`.
-4. Use `setup/phase5.sh plan`.
-5. Use the smallest approved action, or trigger the manual
-   `Phase 5 - Billing-gated cloud validation` workflow.
-6. Return AlloyDB activation to `NEVER` and Cloud Run minimum instances to zero
-   after validation when the environment must remain suspended.
-
-`setup/provision.sh`, `setup/deploy.sh`, native setup, security setup, and CDC
-setup all reject direct execution unless the Phase 5 gate is active.
-
-## Current suspension contract
-
-The repository does not enable billing, start AlloyDB, deploy revisions, execute
-migrations, or run authenticated cloud tests during ordinary development or CI.
-The local SOT must retain `ALLOYDB_ACTIVATION_POLICY=NEVER`, service minimum
-instances of zero, scheduled lifecycle disabled, and the Phase 5 gate disabled
-until an operator explicitly approves a charged validation window.
+CDC is optional. [datastream_setup.sh](../setup/datastream_setup.sh) separates connectivity, stream activation and cutover. Starting a stream requires the Phase 5 gate, an explicit CDC acknowledgement and current threshold evidence. A paused slot can retain WAL. [security_setup.sh](../setup/security_setup.sh) keeps optional VPC Service Controls in dry-run mode until separately acknowledged.

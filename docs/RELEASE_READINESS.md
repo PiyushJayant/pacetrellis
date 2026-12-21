@@ -1,6 +1,42 @@
 # Release readiness
 
-## Runtime release candidate through migration 0022
+## Working tree through 0034 · 22 December 2026
+
+**Hold production.** `feature/production-readiness` and the inspected GitHub default branch shared `a6ac79e08ef1b05afdc2ec389eeaa35f93ba1bdc`. The working tree contains local changes. The index remains empty. [PR 1](https://github.com/PiyushJayant/productivity-intelligence-platform/pull/1) and its upstream checks cover the merged baseline through 0022. Follow the [phase evidence, commands and draft PR](IMPLEMENTATION_HANDOFF.md), [architecture](ARCHITECTURE.md) and [operator checklist](OPERATOR_CHECKLIST.md).
+
+| Check | Local result | Remaining boundary |
+|---|---|---|
+| Environment | Python 3.12.16, ADK 1.40.0, OpenTelemetry API 1.45.2. A separate fresh installation of the development requirements also passed pip consistency and direct pin verification. | Existing checkout environment was stale and remains unchanged. CI uses Python 3.11. |
+| Browser | Reproduced two Windows setup errors scanning the existing pytest temp directory. A fresh, nonexistent GUID child on each run bypassed that failure. Both tests then surfaced a one-millisecond timing assumption. [The harness](../tests/test_console_browser.py) now observes busy state with a timeout. Both original tests passed repeatedly. All seven scenarios passed in installed Chrome in 40.62 seconds and in Chromium headless shell. | Synthetic endpoints, sandbox enabled. Verify live provider and device accessibility separately. |
+| SQL | Private loopback PostgreSQL 18. Fresh setup and [populated 0022 upgrade](../tests/test_upgrade_postgres.py) passed through 0034. The second application returned an empty list. Role denials, session history, pending workflow, approval and replay survived the upgrade. | Embedding provider and vector type substituted. Rehearse actual AlloyDB grants, extension behavior and recovery before use. |
+| Regression | **1,007 passed, zero failed, zero errors, zero skipped, 15 warnings in 351.99 seconds.** Statement coverage was **92%** of 3,714 statements with 298 missed. The earlier 1,000-test run preceded seven additional load consistency regressions. All seven failed before the fix and passed in a 200-test subset. | Coverage is scoped to `main` and `productivity_intelligence`. SQL, setup and JavaScript are outside the percentage. Warnings concerned a deprecated Starlette test client transport, local HTTP transport and experimental ADK credential services. |
+| Delivery | Ruff, mypy on 74 files, 18 deterministic routing cases, offline delivery validation, Node syntax, eight YAML files, nine Bash scripts, ShellCheck, links across 19 Markdown files and Git whitespace checks passed. Git reported four line-ending conversion warnings. Both runtime and migration requirements passed pip-audit. Gitleaks found no leaks in the nonignored source snapshot. | Repeat checks on the authorized commit including history, signed build provenance and registry evidence. |
+| Images | All four local builds passed. Network-disabled inspections matched 52 assistant files, 45 migration files and both Toolbox manifests to the checkout. Python images passed pip consistency. Migration imports and the 0034 manifest matched. | Local tags only. Rebuild and attest on the reviewed commit. No services were started against cloud dependencies. |
+| Operations | Plan-mode probe reported `passed=false` and `cloud_accessed=false`. Stage and component rollback checks used synthetic evidence. | External auth, IAM, queue recovery, real load, model spend, alerting, optional CDC, restore, controlled traffic and shutdown need separately approved verification. |
+
+The ordered template SHA-256 through 0034 is `a0611e7737ff03082ba6004868e6e268b8b2f163a8a0799196830057cf991517`. The prefix through 0022 remains `a37f6777ab0e555ae2a632292ec7dd14b8eaece121c71239eb076d96f1b48709`. Neither fingerprint establishes live schema state.
+
+## Historical local run through 0029 · 22 December 2026
+
+These observations predate the Windows browser fix and the 0030–0034 continuation. They describe a separate run.
+
+| Check | Observed evidence | Limit |
+|---|---|---|
+| Baseline | GitHub [master at a6ac79e](https://github.com/PiyushJayant/productivity-intelligence-platform/commit/a6ac79e08ef1b05afdc2ec389eeaa35f93ba1bdc) contained the original 22 migrations. [CI run 50867552068](https://github.com/PiyushJayant/productivity-intelligence-platform/actions/runs/50867552068) reported 641 passing tests on that upstream snapshot. | The earlier ledger cited `b8cffee`. At continuation intake the local branch pointed at `a6ac79e`. Upstream CI covered the merged tree only. |
+| Interpreter | Windows, isolated Python 3.12.16, ADK 1.40.0, OpenTelemetry API 1.45.2, PostgreSQL 18.3. `python -m setup.verify_environment` and `python -m pip check` passed. | The pre-existing checkout virtual environment has older ADK and telemetry versions. Use an interpreter that passes both checks. |
+| Regression | **817 passed, two skipped, 11 warnings** in the final full local run. Python statement coverage was **91%** across 3,235 statements with 276 missed. | [pyproject.toml](../pyproject.toml) measures `main` and `productivity_intelligence`. SQL, setup scripts and browser code are outside this percentage. Warnings came from test HTTP transport, Starlette test-client deprecation and experimental ADK credentials. |
+| Upgrade and persistence | [test_upgrade_postgres.py](../tests/test_upgrade_postgres.py) passed for populated 0022 to 0029 and a second no-op pass. The runtime acceptance, erasure, workflow overlap, booking replay, session paging and retention tests ran against the disposable instance. | [test_release_postgres.py](../tests/test_release_postgres.py) substitutes the vector type and embedding provider. No production instance was contacted. |
+| Console | JavaScript syntax passed. The picker and booking scenarios passed with a temporary Node DOM simulation. [test_console_browser.py](../tests/test_console_browser.py) contains both browser cases. | Windows blocked the headless Chrome process. Those two real-browser tests were skipped locally. [CI](../.github/workflows/ci.yml) now requests Chrome explicitly. |
+| Static and operational | Ruff, mypy on 70 source files, syntax checks for nine shell scripts and parsing eight YAML files passed. All 18 deterministic routing cases validated. The offline delivery contract passed. | No live model ran. Docker engine access was denied. Local ShellCheck and Gitleaks were unavailable. New image builds, dependency audit, secret scans and CI remain open. |
+| Release and recovery | [test_runtime_probe.py](../tests/test_runtime_probe.py) and [test_runtime_release.py](../tests/test_runtime_release.py) exercise a four-image manifest, five reads, digest drift, stale evidence, target binding and recovery limits. | The plan-mode probe correctly reported `cloud_accessed=false` and `passed=false`. Operator-supplied recovery measurements still require verification. |
+
+The ordered template manifest SHA-256 through 0029 is `cb8b819f3f7960a02b060c6e502e63f27698b55b1a33110e61fb7aef0072f17c`. The immutable 0022 prefix remains `a37f6777ab0e555ae2a632292ec7dd14b8eaece121c71239eb076d96f1b48709`. These fingerprints cover the migration templates. They do not attest to a deployed database.
+
+### Release decision
+
+Keep scheduled execution, CDC and billing disabled until approved. Confirm the clean commit, browser and container checks, Identity Platform claim flow, independent service permissions, alert delivery, real fixture size, measured sustained load, contention across replicas, and isolated recovery before activating production. A production traffic change still moves 100% of the assistant. Reversing assistant traffic leaves shared schema, reporting and Toolbox changes in place.
+
+## Historical evidence through migration 0022
 
 The [phase 6–12 runbook](RUNTIME_PHASES_6_12.md) describes the new behavior, validation steps and rollback procedure. The earlier measurements below are retained as baselines.
 
