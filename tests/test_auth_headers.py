@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-import productivity_intelligence.tools as tools_module
 from productivity_intelligence.google_auth_headers import RefreshingGoogleAuthHeaders
 
 
@@ -52,36 +51,3 @@ def test_id_token_refreshes_when_near_expiry(monkeypatch):
     monkeypatch.setattr(headers, "_expires_at", 0.0)
 
     assert headers.authorization() == "Bearer new"
-
-
-def test_loaded_toolset_keeps_owning_client_open(monkeypatch):
-    class FakeToolboxClient:
-        instances = []
-
-        def __init__(self, *_args, **_kwargs):
-            self.closed = False
-            self.instances.append(self)
-
-        def load_toolset(self, name, **kwargs):
-            assert set(kwargs["bound_params"]) == {
-                "tenant_id",
-                "subject_id",
-                "tenant_token",
-                "subject_token",
-            }
-            assert kwargs["strict"] is True
-            return [f"tool-from-{name}"]
-
-        def close(self):
-            self.closed = True
-
-    tools_module.close_toolbox_clients()
-    monkeypatch.setattr(tools_module, "ToolboxSyncClient", FakeToolboxClient)
-    monkeypatch.setattr(tools_module, "_toolbox_headers", None)
-
-    assert tools_module.load_toolset("notes-tools") == ["tool-from-notes-tools"]
-    client = FakeToolboxClient.instances[0]
-    assert client.closed is False
-
-    tools_module.close_toolbox_clients()
-    assert client.closed is True

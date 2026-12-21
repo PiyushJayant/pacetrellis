@@ -8,6 +8,7 @@ arguments.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import re
 import uuid
@@ -33,6 +34,16 @@ from productivity_intelligence.tokenization import subject_token, tenant_token
 
 LOGGER = logging.getLogger(__name__)
 SUBJECT_NAMESPACE = uuid.UUID("2ea7b872-6bc4-4a37-9a58-75fd18d94086")
+_ADK_APP = "productivity_intelligence"
+_ADK_ALIASES = {
+    "appName": "app_name",
+    "userId": "user_id",
+    "sessionId": "session_id",
+    "newMessage": "new_message",
+    "stateDelta": "state_delta",
+    "functionCallEventId": "function_call_event_id",
+    "invocationId": "invocation_id",
+}
 
 
 @dataclass(frozen=True)
@@ -195,10 +206,99 @@ def _membership_unavailable() -> JSONResponse:
     )
 
 
+def _adk_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Reject ambiguous JSON before ADK can resolve aliases differently."""
+    fields: dict[str, Any] = {}
+    for key, value in pairs:
+        key = _ADK_ALIASES.get(key, key)
+        if key in fields:
+            raise ValueError("duplicate ADK field")
+        fields[key] = value
+    return fields
+
+
+def _is_user_message(message: Any) -> bool:
+    if not isinstance(message, dict) or message.get("role") not in (None, "user"):
+        return False
+    parts = message.get("parts")
+    if not isinstance(parts, list) or not parts:
+        return False
+    # A user may submit data. Function calls, responses, thoughts and execution
+    # results must originate inside the runner, even in a mixed multipart turn.
+    data_fields = {"text", "inlineData", "inline_data", "fileData", "file_data"}
+    allowed = data_fields | {
+        "id",
+        "videoMetadata",
+        "video_metadata",
+        "mediaResolution",
+        "media_resolution",
+    }
+    for part in parts:
+        if not isinstance(part, dict):
+            return False
+        supplied = {key for key, value in part.items() if value is not None}
+        if not supplied <= allowed or not supplied.intersection(data_fields):
+            return False
+    return True
+
+
+async def _adk_input_allowed(request: Request, identity: RequestIdentity) -> bool:
+    """Protect ADK's public chat contract without allowing client-authored history."""
+    path = request.scope["path"]
+    if path.startswith("/apps/") and path.split("/", 3)[2] != _ADK_APP:
+        return False
+    user_match = re.search(r"/users/([^/]+)(?:/|$)", path)
+    if user_match and user_match.group(1) != str(identity.subject_id):
+        return False
+
+    session = re.fullmatch(r"/apps/[^/]+/users/[^/]+/sessions(?:/([^/]+))?", path)
+    if session and session[1] and not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", session[1]):
+        return False
+    if request.method == "PATCH" and (session or (user_match and path.endswith("/memory"))):
+        return False
+    run = path in {"/run", "/run_sse"}
+    if not run and not (session and request.method == "POST"):
+        return True
+    body = await request.body()
+    if session and not body:
+        return True
+    try:
+        payload = json.loads(body, object_pairs_hook=_adk_fields)
+    except (ValueError, RecursionError):
+        return False
+    if isinstance(payload, dict) and payload.get("session_id") is not None:
+        sid = payload["session_id"]
+        if not isinstance(sid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", sid):
+            return False
+    if session:
+        # The legacy POST ending in a session ID treats the entire body as state.
+        if payload is None or payload == {}:
+            return True
+        return (
+            session.group(1) is None
+            and isinstance(payload, dict)
+            and payload.keys() <= {"session_id", "state", "events"}
+            and payload.get("state") in (None, {})
+            and payload.get("events") in (None, [])
+        )
+    if not isinstance(payload, dict):
+        return False
+    return (
+        payload.get("user_id") == str(identity.subject_id)
+        and payload.get("app_name") == _ADK_APP
+        and payload.get("state_delta") in (None, {})
+        and all(
+            payload.get(key) is None
+            for key in ("events", "state", "invocation_id", "function_call_event_id")
+        )
+        and _is_user_message(payload.get("new_message"))
+    )
+
+
 async def identity_middleware(request: Request, call_next):
     """Authenticate protected routes and install their trusted tenant context."""
 
-    if request.url.path in {"/healthz", "/readyz"}:
+    if request.method == "GET" and request.scope["path"] in {"/health", "/healthz", "/readyz"}:
         return await call_next(request)
 
     if settings.auth_mode == "disabled":
@@ -209,7 +309,7 @@ async def identity_middleware(request: Request, call_next):
         if scheme.lower() != "bearer" or not credential:
             return _unauthorized()
         try:
-            identity = _verifier.verify(credential)
+            identity = await run_in_threadpool(_verifier.verify, credential)
         except (GoogleAuthError, ValueError, TypeError):
             # Never expose token contents or verification internals.
             LOGGER.info(
@@ -251,18 +351,10 @@ async def identity_middleware(request: Request, call_next):
     context_token = _current_identity.set(identity)
     try:
         request.state.identity = identity
-        if settings.auth_mode == "identity_platform":
-            user_match = re.search(r"/users/([^/]+)(?:/|$)", request.url.path)
-            if user_match and user_match.group(1) != str(identity.subject_id):
-                return _forbidden("The requested user scope is not authorized.")
-            if request.url.path in {"/run", "/run_sse"}:
-                try:
-                    payload = await request.json()
-                except ValueError:
-                    return _forbidden("A valid request body is required.")
-                requested_user = payload.get("user_id", payload.get("userId"))
-                if requested_user != str(identity.subject_id):
-                    return _forbidden("The requested user scope is not authorized.")
+        if settings.auth_mode == "identity_platform" and not await _adk_input_allowed(
+            request, identity
+        ):
+            return _forbidden("The requested application, user scope or input is not authorized.")
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         return response

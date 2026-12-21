@@ -10,7 +10,6 @@ TEST_ENV = {
     "REGION": "us-central1",
     "TOOLBOX_URL": "http://127.0.0.1:5000",
     "TOOLBOX_AUDIENCE": "http://127.0.0.1:5000",
-    "BIGQUERY_MCP_URL": "https://bigquery.googleapis.com/mcp",
     "BIGQUERY_DATASET": "productivity_analytics",
     "BIGQUERY_ANALYTICS_PROCEDURE": "get_productivity_trends_v2",
     "ANALYTICS_BACKEND": "federated",
