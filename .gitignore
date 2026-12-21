@@ -20,6 +20,8 @@ toolbox-*
 .DS_Store
 Thumbs.db
 .deploy-build-tag
+release-manifest.txt
+gha-creds-*.json
 .coverage
 .mypy_cache/
 .pytest_cache/

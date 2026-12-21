@@ -36,7 +36,7 @@ fi
 REQUIRED_CONFIG=(
   GOOGLE_CLOUD_PROJECT GOOGLE_CLOUD_LOCATION REGION GOOGLE_GENAI_USE_VERTEXAI
   MODEL EMBEDDING_MODEL EMBEDDING_DIMENSIONS APP_MODE COST_PROFILE
-  ENVIRONMENT RESOURCE_LABELS BIGQUERY_MCP_URL
+  ENVIRONMENT RESOURCE_LABELS
   AUTH_MODE IDENTITY_PLATFORM_PROJECT_ID IDENTITY_TENANT_CLAIM
   IDENTITY_ROLE_CLAIM DEFAULT_TENANT_ID DEMO_SUBJECT_ID
   AUTH_CLOCK_SKEW_SECONDS BOOTSTRAP_IDP_SUBJECT
@@ -203,6 +203,10 @@ validate_config() {
   fi
   [[ "${AUTH_MODE}" == "identity_platform" || "${AUTH_MODE}" == "disabled" ]] || {
     echo "Error: AUTH_MODE must be identity_platform or disabled." >&2
+    return 1
+  }
+  [[ "${TAXONOMY_VERSION}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || {
+    echo "Error: TAXONOMY_VERSION must be a valid SQL identifier." >&2
     return 1
   }
   if [[ "${ENVIRONMENT}" == "production" && "${AUTH_MODE}" != "identity_platform" ]]; then

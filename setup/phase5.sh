@@ -62,7 +62,7 @@ Usage: setup/phase5.sh ACTION
   dr-ha      execute an approved HA failover drill
   dr-pitr    execute an approved out-of-place PITR drill
   dr-cleanup delete the explicitly named PITR restore cluster
-  full       identity, provision, build, migrate, deploy and verify
+  full       provision, configure identity, build, migrate, deploy, verify and promote
 
 All cloud-changing or authenticated actions can incur GCP charges and require both:
   ENABLE_BILLABLE_PHASE=true
@@ -76,45 +76,45 @@ EOF
     echo "[PLAN] no cloud mutation performed"
     ;;
   monitoring-plan)
-    "${SCRIPT_DIR}/monitoring.sh" plan
+    bash "${SCRIPT_DIR}/monitoring.sh" plan
     ;;
   dr-plan)
-    "${SCRIPT_DIR}/dr_drill.sh" plan
+    bash "${SCRIPT_DIR}/dr_drill.sh" plan
     ;;
   cdc-plan)
     validate_config
-    "${SCRIPT_DIR}/datastream_setup.sh" plan
+    bash "${SCRIPT_DIR}/datastream_setup.sh" plan
     ;;
   cdc-status)
     require_command gcloud
     validate_config
-    "${SCRIPT_DIR}/datastream_setup.sh" status
+    bash "${SCRIPT_DIR}/datastream_setup.sh" status
     ;;
   identity|provision|build|migrate|deploy|verify|promote|rollback|security|privacy|privacy-erase|native|cdc-provision|cdc-start|cdc-pause|cdc-reconcile|load|monitoring-validate|dr-ha|dr-pitr|dr-cleanup|full)
     require_command gcloud
     require_phase5_acknowledgement
     case "${ACTION}" in
       identity) "${PYTHON_BIN}" "${SCRIPT_DIR}/identity_setup.py" --apply ;;
-      provision) "${SCRIPT_DIR}/provision.sh" ;;
-      build) "${SCRIPT_DIR}/deploy.sh" build ;;
-      migrate) "${SCRIPT_DIR}/deploy.sh" migrate ;;
-      deploy) "${SCRIPT_DIR}/deploy.sh" deploy ;;
-      verify) "${SCRIPT_DIR}/deploy.sh" verify ;;
-      promote) "${SCRIPT_DIR}/deploy.sh" promote ;;
+      provision) bash "${SCRIPT_DIR}/provision.sh" ;;
+      build) bash "${SCRIPT_DIR}/deploy.sh" build ;;
+      migrate) bash "${SCRIPT_DIR}/deploy.sh" migrate ;;
+      deploy) bash "${SCRIPT_DIR}/deploy.sh" deploy ;;
+      verify) bash "${SCRIPT_DIR}/deploy.sh" verify ;;
+      promote) bash "${SCRIPT_DIR}/deploy.sh" promote ;;
       rollback)
         [[ -n "${2:-}" ]] || { echo "rollback requires a revision" >&2; exit 2; }
-        "${SCRIPT_DIR}/deploy.sh" rollback "$2"
+        bash "${SCRIPT_DIR}/deploy.sh" rollback "$2"
         ;;
-      security) "${SCRIPT_DIR}/security_setup.sh" ;;
-      privacy) "${SCRIPT_DIR}/deploy.sh" privacy ;;
+      security) bash "${SCRIPT_DIR}/security_setup.sh" ;;
+      privacy) bash "${SCRIPT_DIR}/deploy.sh" privacy ;;
       privacy-erase)
         [[ -n "${2:-}" ]] || { echo "privacy-erase requires a request UUID" >&2; exit 2; }
-        "${SCRIPT_DIR}/deploy.sh" privacy-erase "$2"
+        bash "${SCRIPT_DIR}/deploy.sh" privacy-erase "$2"
         ;;
       native) "${PYTHON_BIN}" "${SCRIPT_DIR}/native_bigquery_setup.py" ;;
-      cdc-provision) "${SCRIPT_DIR}/datastream_setup.sh" provision ;;
-      cdc-start) "${SCRIPT_DIR}/datastream_setup.sh" start ;;
-      cdc-pause) "${SCRIPT_DIR}/datastream_setup.sh" pause ;;
+      cdc-provision) bash "${SCRIPT_DIR}/datastream_setup.sh" provision ;;
+      cdc-start) bash "${SCRIPT_DIR}/datastream_setup.sh" start ;;
+      cdc-pause) bash "${SCRIPT_DIR}/datastream_setup.sh" pause ;;
       cdc-reconcile)
         [[ -n "${2:-}" && -n "${3:-}" && -n "${4:-}" ]] || {
           echo "cdc-reconcile requires START_DATE END_DATE OUTPUT_PATH" >&2; exit 2;
@@ -125,12 +125,11 @@ EOF
       monitoring-validate)
         (cd "${REPO_ROOT}" && "${PYTHON_BIN}" -m setup.observability_inventory)
         ;;
-      dr-ha) "${SCRIPT_DIR}/dr_drill.sh" ha-failover ;;
-      dr-pitr) "${SCRIPT_DIR}/dr_drill.sh" pitr-restore ;;
-      dr-cleanup) "${SCRIPT_DIR}/dr_drill.sh" cleanup-restore ;;
+      dr-ha) bash "${SCRIPT_DIR}/dr_drill.sh" ha-failover ;;
+      dr-pitr) bash "${SCRIPT_DIR}/dr_drill.sh" pitr-restore ;;
+      dr-cleanup) bash "${SCRIPT_DIR}/dr_drill.sh" cleanup-restore ;;
       full)
-        "${PYTHON_BIN}" "${SCRIPT_DIR}/identity_setup.py" --apply
-        "${SCRIPT_DIR}/deploy.sh" full
+        bash "${SCRIPT_DIR}/deploy.sh" full
         ;;
     esac
     ;;

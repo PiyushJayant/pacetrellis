@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -23,6 +25,19 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from productivity_intelligence.response_validation import validate_visible_response  # noqa: E402
+from productivity_intelligence.tokenization import subject_token, tenant_token  # noqa: E402
+
+
+def create_bindings(identity: dict[str, str]) -> dict[str, str]:
+    """Keep the HMAC key out of command arguments and tool payloads."""
+    key = os.environ.get("PSEUDONYMIZATION_KEY", "")
+    if len(key) < 32 or key.startswith(("change-me", "replace-", "your-")):
+        raise ValueError("A configured PSEUDONYMIZATION_KEY is required for smoke tests")
+    return {
+        **identity,
+        "tenant_token": tenant_token(key, identity["tenant_id"]),
+        "subject_token": subject_token(key, identity["tenant_id"], identity["subject_id"]),
+    }
 
 
 def decode_rows(value: str) -> list[dict[str, Any]]:
@@ -58,7 +73,9 @@ def identity_token(service_account: str, audience: str) -> str:
     return result.stdout.strip()
 
 
-def request_json(url: str, *, method: str = "GET", payload: object | None = None) -> Any:
+def request_json(
+    url: str, *, method: str = "GET", payload: object | None = None, token: str = ""
+) -> Any:
     data = json.dumps(payload).encode() if payload is not None else None
     request = urllib.request.Request(
         url,
@@ -66,42 +83,69 @@ def request_json(url: str, *, method: str = "GET", payload: object | None = None
         method=method,
         headers={"Content-Type": "application/json"},
     )
+    if token:
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
     with urllib.request.urlopen(request, timeout=300) as response:
+        if response.geturl() != url:
+            raise RuntimeError("Unexpected redirect during candidate verification")
         body = response.read()
     return json.loads(body) if body else None
 
 
-def verify_chat_tool_completion(assistant_url: str, marker: str) -> None:
-    user_id = "deployment-smoke"
+def verify_smoke_identity(assistant_url: str, expected: dict[str, str]) -> str:
+    """Check the public boundary and the intended principal before synthetic writes."""
+    token = os.environ.pop("SMOKE_ID_TOKEN", "").strip()
+    if not token or any(c.isspace() for c in token):
+        raise ValueError("A fresh SMOKE_ID_TOKEN is required")
+    if not assistant_url.startswith("https://"):
+        raise ValueError("Authenticated smoke requires an HTTPS candidate URL")
+    endpoint = f"{assistant_url.rstrip('/')}/auth/me"
+    try:
+        request_json(endpoint)
+    except urllib.error.HTTPError as error:
+        if error.code != 401:
+            raise
+    else:
+        raise RuntimeError("Candidate accepted a request without end-user authentication")
+    principal = request_json(endpoint, token=token)
+    if not isinstance(principal, dict) or any(principal.get(k) != v for k, v in expected.items()):
+        raise RuntimeError("Smoke identity does not match the configured tenant and subject")
+    return token
+
+
+def verify_chat_tool_completion(
+    assistant_url: str, marker: str | None, *, user_id: str, token: str
+) -> None:
+    # Never give the expected synthetic title to the model in the prompt.
+    prompt = (
+        "Search my notes for nebula launch monitoring. Include matching note titles."
+        if marker
+        else "Show my productivity trends for last month."
+    )
     session_id = f"session-{uuid.uuid4().hex[:10]}"
     session_url = (
         f"{assistant_url.rstrip('/')}/apps/productivity_intelligence/users/"
         f"{user_id}/sessions/{session_id}"
     )
-    request_json(session_url, method="POST", payload={})
+    request_json(session_url, method="POST", payload={}, token=token)
     try:
         events = request_json(
             f"{assistant_url.rstrip('/')}/run",
             method="POST",
+            token=token,
             payload={
                 "appName": "productivity_intelligence",
                 "userId": user_id,
                 "sessionId": session_id,
                 "newMessage": {
                     "role": "user",
-                    "parts": [
-                        {
-                            "text": (
-                                f"Search my notes for nebula launch monitoring. "
-                                f"Include the matching note title containing {marker}."
-                            )
-                        }
-                    ],
+                    "parts": [{"text": prompt}],
                 },
                 "streaming": False,
             },
         )
-        assert isinstance(events, list)
+        if not isinstance(events, list) or any(event.get("errorCode") for event in events):
+            raise RuntimeError("Chat execution failed")
         parts = [
             part
             for event in events
@@ -113,12 +157,15 @@ def verify_chat_tool_completion(assistant_url: str, marker: str) -> None:
             if part.get("functionCall")
         ]
         final_text = " ".join(part.get("text", "") for part in parts if part.get("text"))
-        assert "search_notes_semantic" in tool_names
-        assert marker.lower() in final_text.lower(), "chat did not produce a grounded final answer"
-        violations = validate_visible_response("notes_agent", final_text)
-        assert not violations, f"chat response contract violations: {violations}"
+        tool = "search_notes_semantic" if marker else "get_productivity_trends"
+        if tool not in tool_names or (marker and marker.lower() not in final_text.lower()):
+            raise RuntimeError("Chat did not produce the expected tool-backed answer")
+        agent = "notes_agent" if marker else "analytics_agent"
+        violations = validate_visible_response(agent, final_text)
+        if violations:
+            raise RuntimeError(f"Chat response contract violations: {violations}")
     finally:
-        request_json(session_url, method="DELETE")
+        request_json(session_url, method="DELETE", token=token)
 
 
 def main() -> None:
@@ -128,25 +175,27 @@ def main() -> None:
     parser.add_argument("--toolbox-url", required=True)
     parser.add_argument("--service-account", required=True)
     parser.add_argument("--assistant-url")
+    parser.add_argument("--analytics-only", action="store_true")
     parser.add_argument("--dataset", required=True)
     parser.add_argument("--connection", required=True)
     parser.add_argument("--timezone", required=True)
-    parser.add_argument("--auth-mode", required=True)
+    parser.add_argument("--auth-mode", required=True, choices=["identity_platform", "disabled"])
     parser.add_argument("--identity-project", required=True)
     parser.add_argument("--bootstrap-subject", required=True)
     parser.add_argument("--tenant-id", required=True)
     parser.add_argument("--demo-subject-id", required=True)
     args = parser.parse_args()
 
+    if os.getenv("PHASE5_ACTIVE") != "true":
+        raise RuntimeError("Cloud smoke tests are restricted to Phase 5")
+    if not args.assistant_url and (args.analytics_only or args.auth_mode == "identity_platform"):
+        raise ValueError("A candidate assistant URL is required for this smoke test")
     marker = f"smoke-{uuid.uuid4().hex[:10]}"
     timezone = ZoneInfo(args.timezone)
     deadline_local = (datetime.now(timezone) + timedelta(days=1)).replace(
         hour=16, minute=0, second=0, microsecond=0
     )
     deadline_utc = deadline_local.astimezone(UTC).isoformat().replace("+00:00", "Z")
-    token = identity_token(args.service_account, args.toolbox_url)
-    headers = {"Authorization": f"Bearer {token}"}
-    client = ToolboxSyncClient(args.toolbox_url, client_headers=headers)
     if args.auth_mode == "identity_platform":
         issuer = f"https://securetoken.google.com/{args.identity_project}"
         subject_id = uuid.uuid5(
@@ -159,18 +208,33 @@ def main() -> None:
         "tenant_id": str(uuid.UUID(args.tenant_id)),
         "subject_id": str(subject_id),
     }
+    user_token = (
+        verify_smoke_identity(args.assistant_url, bound_identity)
+        if args.auth_mode == "identity_platform"
+        else ""
+    )
+    if args.analytics_only:
+        verify_chat_tool_completion(
+            args.assistant_url, None, user_id=str(subject_id), token=user_token
+        )
+        print("[OK] Analytics conversational smoke passed")
+        return
+    bound_create = create_bindings(bound_identity)
+    token = identity_token(args.service_account, args.toolbox_url)
+    headers = {"Authorization": f"Bearer {token}"}
+    client = ToolboxSyncClient(args.toolbox_url, client_headers=headers)
     task_id = note_id = event_id = None
     try:
-        create_task = client.load_tool("create_task", bound_params=bound_identity)
+        create_task = client.load_tool("create_task", bound_params=bound_create)
         update_task = client.load_tool(
             "update_task_status", bound_params=bound_identity
         )
         delete_task = client.load_tool("delete_task", bound_params=bound_identity)
-        create_note = client.load_tool("create_note", bound_params=bound_identity)
+        create_note = client.load_tool("create_note", bound_params=bound_create)
         search_notes = client.load_tool(
             "search_notes_semantic", bound_params=bound_identity
         )
-        create_event = client.load_tool("create_event", bound_params=bound_identity)
+        create_event = client.load_tool("create_event", bound_params=bound_create)
         list_events = client.load_tool("list_events", bound_params=bound_identity)
 
         task_rows = decode_rows(
@@ -182,9 +246,9 @@ def main() -> None:
                 due_at=deadline_utc,
             )
         )
+        task_id = int(task_rows[0]["id"])
         assert task_rows[0]["due_at_local"].endswith("16:00")
         assert task_rows[0]["due_timezone"] == args.timezone
-        task_id = int(task_rows[0]["id"])
         updated = decode_rows(update_task(task_id=task_id, status="done"))
         assert updated and updated[0]["status"] == "done"
 
@@ -199,7 +263,9 @@ def main() -> None:
         search_result = decode_rows(search_notes(query="nebula launch monitoring"))
         assert any(int(row["id"]) == note_id for row in search_result)
         if args.assistant_url:
-            verify_chat_tool_completion(args.assistant_url, marker)
+            verify_chat_tool_completion(
+                args.assistant_url, marker, user_id=str(subject_id), token=user_token
+            )
 
         event_date = deadline_local.date().isoformat()
         event_rows = decode_rows(
@@ -231,7 +297,7 @@ def main() -> None:
           FROM activity_events
           WHERE entity_type = 'task'
             AND entity_id = {deleted_task_id}
-            AND tenant_id = '{args.tenant_id}'::uuid
+            AND tenant_id = '{bound_identity["tenant_id"]}'::uuid
             AND event_type IN ('task_completed', 'task_deleted')
             AND is_synthetic
           '''
@@ -251,7 +317,7 @@ def main() -> None:
                     "deleted task activity was not preserved through federation"
                 )
             time.sleep(5)
-        missing = decode_rows(delete_task(task_id=2_147_483_647))
+        missing = decode_rows(delete_task(task_id=deleted_task_id))
         assert not missing, "deleting a nonexistent task must return an empty/not-found result"
         checks = (
             "Task CRUD, deletion-safe live analytics, semantic notes, and calendar"

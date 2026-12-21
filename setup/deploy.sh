@@ -7,19 +7,20 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 source "${SCRIPT_DIR}/common.sh"
 
 ACTION="${1:-full}"
+# The end-user credential is only needed by the smoke subprocess. Do not
+# propagate it to build helpers, registry clients, or deployment commands.
+export -n SMOKE_ID_TOKEN
 if [[ "${ACTION}" != "suspend" && "${ACTION}" != "cost-status" ]]; then
   require_phase5
 fi
-BUILD_TAG_FILE="${REPO_ROOT}/.deploy-build-tag"
-if [[ "${ACTION}" == "build" || "${ACTION}" == "full" ]]; then
+if [[ "${ACTION}" =~ ^(full|verify|promote)$ && "${AUTH_MODE}" == "identity_platform" &&
+      -z "${SMOKE_ID_TOKEN:-}" ]]; then
+  echo "Error: authenticated verification requires a fresh SMOKE_ID_TOKEN." >&2
+  exit 1
+fi
+RELEASE_FILE="${REPO_ROOT}/release-manifest.txt"
+if [[ "${ACTION}" =~ ^(build|full|toolbox|migrate|assistant|lifecycle|privacy|deploy|verify|promote)$ ]]; then
   BUILD_TAG="$(git -C "${REPO_ROOT}" rev-parse HEAD)"
-elif [[ "${ACTION}" =~ ^(toolbox|migrate|assistant|lifecycle|privacy|privacy-erase|deploy)$ ]]; then
-  if [[ -f "${BUILD_TAG_FILE}" ]]; then
-    BUILD_TAG="$(<"${BUILD_TAG_FILE}")"
-  else
-    echo "Error: no successful build tag found. Run '$0 build' first." >&2
-    exit 1
-  fi
 else
   BUILD_TAG="not-required"
 fi
@@ -43,11 +44,47 @@ build_image() {
     --config="${config}" --substitutions="_IMAGE_URI=${image}"
 }
 
+image_by_digest() {
+  local tagged="$1" digest
+  digest="$(gcloud artifacts docker images describe "${tagged}" --project="${PROJECT_ID}" \
+    --format='value(image_summary.digest)')" || return 1
+  [[ "${digest}" =~ ^sha256:[a-f0-9]{64}$ ]] || {
+    echo "Error: missing or invalid digest for ${tagged}." >&2
+    return 1
+  }
+  printf '%s@%s\n' "${tagged%:*}" "${digest}"
+}
+
+pin_images() {
+  ASSISTANT_IMAGE="$(image_by_digest "${ASSISTANT_IMAGE}")"
+  TOOLBOX_IMAGE="$(image_by_digest "${TOOLBOX_IMAGE}")"
+  MIGRATION_IMAGE="$(image_by_digest "${MIGRATION_IMAGE}")"
+}
+
+release_manifest() {
+  printf '%s\n' "${BUILD_TAG}" "${ASSISTANT_IMAGE}" "${TOOLBOX_IMAGE}" "${MIGRATION_IMAGE}"
+}
+
+verify_release() {
+  [[ -s "${RELEASE_FILE}" ]] || {
+    echo "Error: release-manifest.txt from a successful build is required." >&2
+    exit 1
+  }
+  # Treat the artifact as data. Resolve all three digests independently to
+  # reject a different checkout, registry, or retagged image.
+  pin_images
+  [[ "$(<"${RELEASE_FILE}")" == "$(release_manifest)" ]] || {
+    echo "Error: build manifest does not match HEAD and the registry digests." >&2
+    exit 1
+  }
+}
+
 build_images() {
   build_image "${TOOLBOX_IMAGE}" "${REPO_ROOT}/cloudbuild.toolbox.yaml"
   build_image "${ASSISTANT_IMAGE}" "${REPO_ROOT}/cloudbuild.assistant.yaml"
   build_image "${MIGRATION_IMAGE}" "${REPO_ROOT}/cloudbuild.migrate.yaml"
-  printf '%s\n' "${BUILD_TAG}" >"${BUILD_TAG_FILE}"
+  pin_images
+  release_manifest >"${RELEASE_FILE}"
 }
 
 deploy_toolbox() {
@@ -91,7 +128,7 @@ run_migration() {
     --cpu="${MIGRATION_CPU}" --memory="${MIGRATION_MEMORY}" \
     --labels="${RESOURCE_LABELS}" \
     --command=python --args=-m,setup.migrate \
-    --set-env-vars="ALLOYDB_INSTANCE_URI=${instance_uri},ALLOYDB_DATABASE=${ALLOYDB_DATABASE},ADMIN_DB_USER=${ADMIN_DB_USER},ALLOYDB_USER=${ALLOYDB_USER},ANALYTICS_DB_USER=${ANALYTICS_DB_USER},PRIVACY_DB_USER=${PRIVACY_DB_USER},CDC_DB_USER=${CDC_DB_USER},EMBEDDING_MODEL=${EMBEDDING_MODEL},EMBEDDING_DIMENSIONS=${EMBEDDING_DIMENSIONS},SEED_DEMO=${SEED_DEMO},AUTH_MODE=${AUTH_MODE},IDENTITY_PLATFORM_PROJECT_ID=${IDENTITY_PLATFORM_PROJECT_ID},DEFAULT_TENANT_ID=${DEFAULT_TENANT_ID},DEMO_SUBJECT_ID=${DEMO_SUBJECT_ID},BOOTSTRAP_IDP_SUBJECT=${BOOTSTRAP_IDP_SUBJECT},ANALYTICS_QUERY_TIMEOUT_SECONDS=${ANALYTICS_QUERY_TIMEOUT_SECONDS},DATASTREAM_PUBLICATION=${DATASTREAM_PUBLICATION},DATASTREAM_REPLICATION_SLOT=${DATASTREAM_REPLICATION_SLOT},DATASTREAM_SOURCE_SCHEMA=${DATASTREAM_SOURCE_SCHEMA},DATASTREAM_SOURCE_TABLE=${DATASTREAM_SOURCE_TABLE}" \
+    --set-env-vars="ALLOYDB_INSTANCE_URI=${instance_uri},ALLOYDB_DATABASE=${ALLOYDB_DATABASE},ADMIN_DB_USER=${ADMIN_DB_USER},ALLOYDB_USER=${ALLOYDB_USER},ANALYTICS_DB_USER=${ANALYTICS_DB_USER},PRIVACY_DB_USER=${PRIVACY_DB_USER},CDC_DB_USER=${CDC_DB_USER},EMBEDDING_MODEL=${EMBEDDING_MODEL},EMBEDDING_DIMENSIONS=${EMBEDDING_DIMENSIONS},SEED_DEMO=${SEED_DEMO},TAXONOMY_VERSION=${TAXONOMY_VERSION},AUTH_MODE=${AUTH_MODE},IDENTITY_PLATFORM_PROJECT_ID=${IDENTITY_PLATFORM_PROJECT_ID},DEFAULT_TENANT_ID=${DEFAULT_TENANT_ID},DEMO_SUBJECT_ID=${DEMO_SUBJECT_ID},BOOTSTRAP_IDP_SUBJECT=${BOOTSTRAP_IDP_SUBJECT},ANALYTICS_QUERY_TIMEOUT_SECONDS=${ANALYTICS_QUERY_TIMEOUT_SECONDS},DATASTREAM_PUBLICATION=${DATASTREAM_PUBLICATION},DATASTREAM_REPLICATION_SLOT=${DATASTREAM_REPLICATION_SLOT},DATASTREAM_SOURCE_SCHEMA=${DATASTREAM_SOURCE_SCHEMA},DATASTREAM_SOURCE_TABLE=${DATASTREAM_SOURCE_TABLE}" \
     --set-secrets="ADMIN_DB_PASSWORD=${ADMIN_DB_SECRET}:${admin_version},APP_DB_PASSWORD=${APP_DB_SECRET}:${app_version},ANALYTICS_DB_PASSWORD=${ANALYTICS_DB_SECRET}:${analytics_version},PRIVACY_DB_PASSWORD=${PRIVACY_DB_SECRET}:${privacy_version},CDC_DB_PASSWORD=${CDC_DB_SECRET}:${cdc_version}" \
     --max-retries=0 --task-timeout="${MIGRATION_TIMEOUT}s"
   gcloud run jobs execute "${MIGRATION_JOB_NAME}" --region="${REGION}" \
@@ -279,6 +316,27 @@ PY
 deploy_assistant() {
   local toolbox_url pseudonymization_version
   local -a traffic_args=(--tag=candidate)
+  local budget_env="" key value
+  for key in AGENT_MAX_MODEL_CALLS AGENT_MAX_ELAPSED_SECONDS AGENT_MAX_TOTAL_TOKENS \
+      MODEL_INPUT_USD_PER_MILLION MODEL_OUTPUT_USD_PER_MILLION AGENT_MAX_COST_USD; do
+    value="${!key:-}"
+    [[ -n "${value}" ]] || continue
+    if [[ "${key}" == *USD* ]]; then
+      [[ "${value}" =~ ^[0-9]{1,9}([.][0-9]{1,9})?$ && "${value}" =~ [1-9] ]] || {
+        echo "Error: ${key} must be a positive decimal." >&2
+        exit 1
+      }
+    elif [[ ! "${value}" =~ ^[1-9][0-9]{0,8}$ ]]; then
+      echo "Error: ${key} must be a positive integer." >&2
+      exit 1
+    fi
+    budget_env+=",${key}=${value}"
+  done
+  if [[ "${budget_env}" == *USD* && ( -z "${MODEL_INPUT_USD_PER_MILLION:-}" || \
+      -z "${MODEL_OUTPUT_USD_PER_MILLION:-}" ) ]]; then
+    echo "Error: configure both model token rates before enabling cost estimates." >&2
+    exit 1
+  fi
   toolbox_url="$(gcloud run services describe "${TOOLBOX_SERVICE_NAME}" \
     --region="${REGION}" --project="${PROJECT_ID}" --format='value(status.url)')"
   [[ "${toolbox_url}" == https://* ]] || {
@@ -304,7 +362,7 @@ deploy_assistant() {
     --concurrency="${ASSISTANT_CONCURRENCY}" --timeout="${ASSISTANT_TIMEOUT}" \
     --cpu-throttling --labels="${RESOURCE_LABELS}" \
     "${traffic_args[@]}" \
-    --set-env-vars="APP_MODE=${APP_MODE},GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=${VERTEX_LOCATION},REGION=${REGION},GOOGLE_GENAI_USE_VERTEXAI=${GOOGLE_GENAI_USE_VERTEXAI},MODEL=${MODEL},EMBEDDING_MODEL=${EMBEDDING_MODEL},TOOLBOX_URL=${toolbox_url},TOOLBOX_AUDIENCE=${toolbox_url},BIGQUERY_MCP_URL=${BIGQUERY_MCP_URL},BIGQUERY_DATASET=${BIGQUERY_DATASET},BIGQUERY_CONNECTION_ID=${BIGQUERY_CONNECTION_ID},BIGQUERY_ANALYTICS_PROCEDURE=${BIGQUERY_ANALYTICS_PROCEDURE},ANALYTICS_BACKEND=${ANALYTICS_BACKEND},BIGQUERY_NATIVE_TVF=${BIGQUERY_NATIVE_TVF},ANALYTICS_RETRY_ATTEMPTS=${ANALYTICS_RETRY_ATTEMPTS},ANALYTICS_RETRY_BASE_SECONDS=${ANALYTICS_RETRY_BASE_SECONDS},ANALYTICS_RETRY_MAX_SECONDS=${ANALYTICS_RETRY_MAX_SECONDS},PRIVACY_RETENTION_DAYS=${PRIVACY_RETENTION_DAYS},TAXONOMY_VERSION=${TAXONOMY_VERSION},ROUTER_MAX_OUTPUT_TOKENS=${ROUTER_MAX_OUTPUT_TOKENS},ROUTER_THINKING_BUDGET=${ROUTER_THINKING_BUDGET},SPECIALIST_MAX_OUTPUT_TOKENS=${SPECIALIST_MAX_OUTPUT_TOKENS},SPECIALIST_THINKING_BUDGET=${SPECIALIST_THINKING_BUDGET},ANALYTICS_MAX_OUTPUT_TOKENS=${ANALYTICS_MAX_OUTPUT_TOKENS},ANALYTICS_THINKING_BUDGET=${ANALYTICS_THINKING_BUDGET},ANALYTICS_MAX_RANGE_DAYS=${ANALYTICS_MAX_RANGE_DAYS},ANALYTICS_QUERY_TIMEOUT_SECONDS=${ANALYTICS_QUERY_TIMEOUT_SECONDS},ANALYTICS_MAX_BYTES_BILLED=${ANALYTICS_MAX_BYTES_BILLED},AGENT_CONTEXT_MAX_EVENTS=${AGENT_CONTEXT_MAX_EVENTS},MODEL_TEMPERATURE=${MODEL_TEMPERATURE},DEFAULT_TIMEZONE=${DEFAULT_TIMEZONE},DEFAULT_PAGE_SIZE=${DEFAULT_PAGE_SIZE},LOG_LEVEL=${LOG_LEVEL},STRUCTURED_LOGGING=${STRUCTURED_LOGGING},ENABLE_REQUEST_LOGGING=${ENABLE_REQUEST_LOGGING},REQUEST_ID_HEADER=${REQUEST_ID_HEADER},AUTH_MODE=${AUTH_MODE},IDENTITY_PLATFORM_PROJECT_ID=${IDENTITY_PLATFORM_PROJECT_ID},IDENTITY_PLATFORM_TENANT_ID=${IDENTITY_PLATFORM_TENANT_ID:-},IDENTITY_TENANT_CLAIM=${IDENTITY_TENANT_CLAIM},IDENTITY_ROLE_CLAIM=${IDENTITY_ROLE_CLAIM},DEFAULT_TENANT_ID=${DEFAULT_TENANT_ID},DEMO_SUBJECT_ID=${DEMO_SUBJECT_ID},AUTH_CLOCK_SKEW_SECONDS=${AUTH_CLOCK_SKEW_SECONDS}" \
+    --set-env-vars="APP_MODE=${APP_MODE},GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=${VERTEX_LOCATION},REGION=${REGION},GOOGLE_GENAI_USE_VERTEXAI=${GOOGLE_GENAI_USE_VERTEXAI},MODEL=${MODEL},EMBEDDING_MODEL=${EMBEDDING_MODEL},TOOLBOX_URL=${toolbox_url},TOOLBOX_AUDIENCE=${toolbox_url},ENVIRONMENT=${ENVIRONMENT},BIGQUERY_DATASET=${BIGQUERY_DATASET},BIGQUERY_CONNECTION_ID=${BIGQUERY_CONNECTION_ID},BIGQUERY_ANALYTICS_PROCEDURE=${BIGQUERY_ANALYTICS_PROCEDURE},ANALYTICS_BACKEND=${ANALYTICS_BACKEND},BIGQUERY_NATIVE_TVF=${BIGQUERY_NATIVE_TVF},ANALYTICS_RETRY_ATTEMPTS=${ANALYTICS_RETRY_ATTEMPTS},ANALYTICS_RETRY_BASE_SECONDS=${ANALYTICS_RETRY_BASE_SECONDS},ANALYTICS_RETRY_MAX_SECONDS=${ANALYTICS_RETRY_MAX_SECONDS},PRIVACY_RETENTION_DAYS=${PRIVACY_RETENTION_DAYS},TAXONOMY_VERSION=${TAXONOMY_VERSION},ROUTER_MAX_OUTPUT_TOKENS=${ROUTER_MAX_OUTPUT_TOKENS},ROUTER_THINKING_BUDGET=${ROUTER_THINKING_BUDGET},SPECIALIST_MAX_OUTPUT_TOKENS=${SPECIALIST_MAX_OUTPUT_TOKENS},SPECIALIST_THINKING_BUDGET=${SPECIALIST_THINKING_BUDGET},ANALYTICS_MAX_OUTPUT_TOKENS=${ANALYTICS_MAX_OUTPUT_TOKENS},ANALYTICS_THINKING_BUDGET=${ANALYTICS_THINKING_BUDGET},ANALYTICS_MAX_RANGE_DAYS=${ANALYTICS_MAX_RANGE_DAYS},ANALYTICS_QUERY_TIMEOUT_SECONDS=${ANALYTICS_QUERY_TIMEOUT_SECONDS},ANALYTICS_MAX_BYTES_BILLED=${ANALYTICS_MAX_BYTES_BILLED},AGENT_CONTEXT_MAX_EVENTS=${AGENT_CONTEXT_MAX_EVENTS}${budget_env},MODEL_TEMPERATURE=${MODEL_TEMPERATURE},DEFAULT_TIMEZONE=${DEFAULT_TIMEZONE},DEFAULT_PAGE_SIZE=${DEFAULT_PAGE_SIZE},LOG_LEVEL=${LOG_LEVEL},STRUCTURED_LOGGING=${STRUCTURED_LOGGING},ENABLE_REQUEST_LOGGING=${ENABLE_REQUEST_LOGGING},REQUEST_ID_HEADER=${REQUEST_ID_HEADER},AUTH_MODE=${AUTH_MODE},IDENTITY_PLATFORM_PROJECT_ID=${IDENTITY_PLATFORM_PROJECT_ID},IDENTITY_PLATFORM_TENANT_ID=${IDENTITY_PLATFORM_TENANT_ID:-},IDENTITY_TENANT_CLAIM=${IDENTITY_TENANT_CLAIM},IDENTITY_ROLE_CLAIM=${IDENTITY_ROLE_CLAIM},DEFAULT_TENANT_ID=${DEFAULT_TENANT_ID},DEMO_SUBJECT_ID=${DEMO_SUBJECT_ID},AUTH_CLOCK_SKEW_SECONDS=${AUTH_CLOCK_SKEW_SECONDS}" \
     --set-secrets="PSEUDONYMIZATION_KEY=${PSEUDONYMIZATION_SECRET}:${pseudonymization_version}"
 }
 
@@ -460,7 +518,7 @@ resume_application() {
     set_schedulers_state resume "${PRIVACY_JOB_NAME}-retention"
   fi
   if [[ "${ENABLE_MONITORING}" == "true" ]]; then
-    "${SCRIPT_DIR}/monitoring.sh"
+    bash "${SCRIPT_DIR}/monitoring.sh"
   fi
   echo "[OK] Application resumed and public invocation restored."
 }
@@ -479,8 +537,48 @@ Cloud Run bounds: assistant ${ASSISTANT_MIN_INSTANCES}-${ASSISTANT_MAX_INSTANCES
 EOF
 }
 
+# Keep verification evidence in this process. A separate promotion must repeat
+# the checks against its own approved manifest, even after a successful verify.
+VERIFIED_REVISION=""
+
+candidate_target() {
+  local target revision url image
+  target="$(gcloud run services describe "${ASSISTANT_SERVICE_NAME}" \
+    --region="${REGION}" --project="${PROJECT_ID}" --format=json | \
+    "${PYTHON_BIN}" -c '
+import json, sys
+candidate, = (t for t in json.load(sys.stdin)["status"]["traffic"] if t.get("tag") == "candidate")
+print(candidate["revisionName"], candidate["url"])
+')" || return 1
+  read -r revision url <<<"${target}"
+  [[ "${revision}" == "${ASSISTANT_SERVICE_NAME}-"* &&
+     "${revision}" =~ ^[a-z][a-z0-9-]{0,61}[a-z0-9]$ &&
+     "${url}" =~ ^https://[a-z0-9.-]+\.run\.app$ ]] || {
+    echo "Error: invalid candidate target." >&2
+    return 1
+  }
+  image="$(gcloud run revisions describe "${revision}" --region="${REGION}" \
+    --project="${PROJECT_ID}" --format='value(status.imageDigest)')" || return 1
+  [[ "${ASSISTANT_IMAGE}" =~ @sha256:[a-f0-9]{64}$ &&
+     ( "${image}" == "${ASSISTANT_IMAGE}" || "${image}" == "${ASSISTANT_IMAGE##*@}" ) ]] || {
+    echo "Error: candidate image differs from the approved release." >&2
+    return 1
+  }
+  printf '%s %s\n' "${revision}" "${url}"
+}
+
 verify_candidate() {
-  local toolbox_url assistant_url unauth_status identity_token
+  local toolbox_url assistant_url unauth_status identity_token target revision
+  VERIFIED_REVISION=""
+  target="$(candidate_target)"
+  read -r revision assistant_url <<<"${target}"
+  local -a assistant_smoke_arg=("--assistant-url=${assistant_url}")
+  if [[ "${AUTH_MODE}" == "disabled" ]]; then
+    unset SMOKE_ID_TOKEN
+  elif [[ "${AUTH_MODE}" != "identity_platform" || -z "${SMOKE_ID_TOKEN:-}" ]]; then
+    echo "Error: authenticated verification requires a fresh SMOKE_ID_TOKEN." >&2
+    exit 1
+  fi
   toolbox_url="$(gcloud run services describe "${TOOLBOX_SERVICE_NAME}" \
     --region="${REGION}" --project="${PROJECT_ID}" --format='value(status.url)')"
   unauth_status="$(curl -sS -o /dev/null -w '%{http_code}' "${toolbox_url}" || true)"
@@ -490,12 +588,10 @@ verify_candidate() {
   }
   identity_token="$(gcloud auth print-identity-token \
     --impersonate-service-account="${ASSISTANT_SA}" --audiences="${toolbox_url}")"
-  curl -fsS -H "Authorization: Bearer ${identity_token}" "${toolbox_url}" >/dev/null
+  printf 'Authorization: Bearer %s\n' "${identity_token}" | \
+    curl -fsS -H @- "${toolbox_url}" >/dev/null
   unset identity_token
 
-  assistant_url="$(gcloud run services describe "${ASSISTANT_SERVICE_NAME}" \
-    --region="${REGION}" --project="${PROJECT_ID}" --format=json | \
-    "${PYTHON_BIN}" -c "import json,sys; d=json.load(sys.stdin); print(next(x['url'] for x in d['status']['traffic'] if x.get('tag')=='candidate'))")"
   local health_status readiness_file
   health_status="$(curl -sS -o /dev/null -w '%{http_code}' "${assistant_url}/healthz")"
   if [[ "${health_status}" == "404" ]]; then
@@ -517,41 +613,48 @@ expected = (
     else ["analytics_agent", "calendar_agent", "notes_agent", "task_agent"]
 )
 if not data.get("ready") or sorted(data.get("loaded_agents", [])) != expected:
-    raise SystemExit(f"candidate readiness mismatch: {data}")
+    raise SystemExit("candidate readiness mismatch")
 PY
   if [[ "${APP_MODE}" == "full" ]]; then
-    local -a assistant_smoke_arg=()
-    if [[ "${AUTH_MODE}" == "disabled" ]]; then
-      assistant_smoke_arg=("--assistant-url=${assistant_url}")
-    else
-      echo "[SKIP] Conversational smoke requires an end-user Identity Platform token."
-    fi
-    "${PYTHON_BIN}" "${SCRIPT_DIR}/smoke_test.py" \
-      --project="${PROJECT_ID}" --region="${REGION}" \
-      --toolbox-url="${toolbox_url}" --service-account="${ASSISTANT_SA}" \
-      "${assistant_smoke_arg[@]}" --dataset="${BIGQUERY_DATASET}" \
-      --connection="${BIGQUERY_CONNECTION_ID}" \
-      --timezone="${DEFAULT_TIMEZONE}" --auth-mode="${AUTH_MODE}" \
-      --identity-project="${IDENTITY_PLATFORM_PROJECT_ID}" \
-      --bootstrap-subject="${BOOTSTRAP_IDP_SUBJECT}" \
-      --tenant-id="${DEFAULT_TENANT_ID}" \
-      --demo-subject-id="${DEMO_SUBJECT_ID}"
+    echo "[CHECK] Synthetic CRUD and conversational smoke"
   else
-    echo "[SKIP] CRUD smoke checks are unavailable in prototype mode."
+    assistant_smoke_arg+=(--analytics-only)
   fi
-  echo "[OK] Candidate verified: ${assistant_url}"
+  SMOKE_ID_TOKEN="${SMOKE_ID_TOKEN:-}" "${PYTHON_BIN}" "${SCRIPT_DIR}/smoke_test.py" \
+    --project="${PROJECT_ID}" --region="${REGION}" \
+    --toolbox-url="${toolbox_url}" --service-account="${ASSISTANT_SA}" \
+    "${assistant_smoke_arg[@]}" --dataset="${BIGQUERY_DATASET}" \
+    --connection="${BIGQUERY_CONNECTION_ID}" \
+    --timezone="${DEFAULT_TIMEZONE}" --auth-mode="${AUTH_MODE}" \
+    --identity-project="${IDENTITY_PLATFORM_PROJECT_ID}" \
+    --bootstrap-subject="${BOOTSTRAP_IDP_SUBJECT}" \
+    --tenant-id="${DEFAULT_TENANT_ID}" \
+    --demo-subject-id="${DEMO_SUBJECT_ID}"
+  [[ "$(candidate_target)" == "${target}" ]] || {
+    echo "Error: candidate changed during verification." >&2
+    exit 1
+  }
+  VERIFIED_REVISION="${revision}"
+  echo "[OK] Candidate verified: ${revision}"
 }
 
 promote() {
+  local target
+  target="$(candidate_target)"
+  [[ -n "${VERIFIED_REVISION}" && "${target%% *}" == "${VERIFIED_REVISION}" ]] || {
+    echo "Error: candidate does not match the verified revision." >&2
+    exit 1
+  }
   gcloud run services update-traffic "${ASSISTANT_SERVICE_NAME}" \
-    --region="${REGION}" --project="${PROJECT_ID}" --to-tags=candidate=100
+    --region="${REGION}" --project="${PROJECT_ID}" --to-revisions="${VERIFIED_REVISION}=100"
   gcloud run services describe "${ASSISTANT_SERVICE_NAME}" --region="${REGION}" \
     --project="${PROJECT_ID}" --format='value(status.url)'
 }
 
 rollback() {
-  local revision="${2:-}"
-  [[ -n "${revision}" ]] || {
+  local revision="${1:-}"
+  [[ "${revision}" == "${ASSISTANT_SERVICE_NAME}-"* &&
+     "${revision}" =~ ^[a-z][a-z0-9-]{0,61}[a-z0-9]$ ]] || {
     echo "Usage: $0 rollback REVISION" >&2
     exit 1
   }
@@ -565,9 +668,12 @@ if [[ "${ACTION}" == "suspend" || "${ACTION}" == "cost-status" ]]; then
 else
   preflight
 fi
+if [[ "${ACTION}" =~ ^(toolbox|migrate|assistant|lifecycle|privacy|deploy|verify|promote)$ ]]; then
+  verify_release
+fi
 case "${ACTION}" in
   preflight) ;;
-  provision) "${SCRIPT_DIR}/provision.sh" ;;
+  provision) bash "${SCRIPT_DIR}/provision.sh" ;;
   build) build_images ;;
   resume) resume_application ;;
   suspend) suspend_application ;;
@@ -589,11 +695,14 @@ case "${ACTION}" in
     deploy_lifecycle_automation
     deploy_privacy_job
     ;;
-  verify) setup_analytics; verify_candidate ;;
-  promote) promote ;;
+  verify) verify_candidate ;;
+  promote) verify_candidate; promote ;;
   rollback) rollback "${2:-}" ;;
   full)
-    "${SCRIPT_DIR}/provision.sh"
+    bash "${SCRIPT_DIR}/provision.sh"
+    if [[ "${AUTH_MODE}" == "identity_platform" ]]; then
+      "${PYTHON_BIN}" "${SCRIPT_DIR}/identity_setup.py" --apply
+    fi
     build_images
     resume_alloydb
     run_migration
@@ -604,10 +713,10 @@ case "${ACTION}" in
     deploy_lifecycle_automation
     deploy_privacy_job
     verify_candidate
-    promote
     if [[ "${ENABLE_MONITORING}" == "true" ]]; then
-      "${SCRIPT_DIR}/monitoring.sh"
+      bash "${SCRIPT_DIR}/monitoring.sh"
     fi
+    promote
     if [[ "${AUTO_SUSPEND_AFTER_DEPLOY}" == "true" ]]; then
       suspend_application
     fi

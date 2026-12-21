@@ -7,9 +7,18 @@ on:
         description: Approved Phase 5 action
         required: true
         type: choice
-        options: [identity, provision, build, migrate, deploy, verify, promote, native, load, monitoring-plan, monitoring-validate, dr-plan, dr-ha, dr-pitr, dr-cleanup, full]
+        options: [identity, provision, build, migrate, deploy, verify, promote, rollback, native, load, monitoring-plan, monitoring-validate, dr-plan, dr-ha, dr-pitr, dr-cleanup, full]
+      build_run_id:
+        description: Approved build run ID for migrate, deploy, verify or promote at this commit
+        required: false
+        type: string
+      revision:
+        description: Explicit prior assistant revision for rollback
+        required: false
+        type: string
 
 permissions:
+  actions: read
   contents: read
   id-token: write
 
@@ -24,6 +33,28 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: Install deployment dependencies
+        run: python -m pip install -r requirements-setup.txt
+      - name: Require the approved build ID
+        if: contains(fromJSON('["migrate","deploy","verify","promote"]'), inputs.action)
+        env:
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+        run: '[[ "$BUILD_RUN_ID" =~ ^[1-9][0-9]*$ ]]'
+      - name: Download the commit-specific release manifest
+        if: contains(fromJSON('["migrate","deploy","verify","promote"]'), inputs.action)
+        uses: actions/download-artifact@v6
+        with:
+          name: release-${{ github.sha }}
+          run-id: ${{ inputs.build_run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/approved-release
+      - name: Install only the manifest
+        if: contains(fromJSON('["migrate","deploy","verify","promote"]'), inputs.action)
+        run: install -m 600 "$RUNNER_TEMP/approved-release/release-manifest.txt" release-manifest.txt
       - uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
@@ -33,7 +64,21 @@ jobs:
         shell: bash
         env:
           PHASE5_ENV_FILE: ${{ secrets.PHASE5_ENV_FILE }}
-        run: printf '%s' "${PHASE5_ENV_FILE}" > .env
+        run: |
+          umask 077
+          printf '%s' "${PHASE5_ENV_FILE}" > .env
       - name: Execute approved billing-gated action
         shell: bash
-        run: setup/phase5.sh "${{ inputs.action }}"
+        env:
+          APPROVED_ACTION: ${{ inputs.action }}
+          REVISION: ${{ inputs.revision }}
+          SMOKE_ID_TOKEN: ${{ contains(fromJSON('["verify","promote","full"]'), inputs.action) && secrets.SMOKE_ID_TOKEN || '' }}
+        run: bash setup/phase5.sh "$APPROVED_ACTION" "$REVISION"
+      - name: Publish release manifest
+        if: inputs.action == 'build' || inputs.action == 'full'
+        uses: actions/upload-artifact@v6
+        with:
+          name: release-${{ github.sha }}
+          path: release-manifest.txt
+          if-no-files-found: error
+          retention-days: 30

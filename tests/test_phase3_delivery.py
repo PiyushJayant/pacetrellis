@@ -141,7 +141,7 @@ def test_phase3_scripts_keep_billable_execution_gated():
     assert "PHASE5_ACTIVE" in load
     assert dr.count("require_phase5") >= 3
     assert "require_phase5" in monitoring
-    assert "--path=/healthz" in monitoring
+    assert "--path=/health " in monitoring
 
 
 def test_phase3_operator_values_are_declared_in_single_env_template():
