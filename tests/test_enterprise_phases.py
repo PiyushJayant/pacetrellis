@@ -38,6 +38,8 @@ def test_migrations_are_ordered_unique_and_checksummed():
         "0023_workflow_dispatch",
         "0024_revoked_erasure",
         "0025_bounded_retention",
+        "0026_session_pages",
+        "0027_console_tasks",
     ]
     assert all(len(item.checksum) == 64 for item in migrations)
 

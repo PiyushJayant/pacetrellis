@@ -83,9 +83,20 @@
       <h2 id="new-heading">New goal</h2>
       <label for="outcome">What do you want to finish?</label>
       <textarea id="outcome" rows="2" maxlength="500" required autofocus></textarea>
-      <label for="ids">Task IDs in plan order</label>
-      <input id="ids" required aria-describedby="id-help">
-      <small id="id-help">Enter up to 32 existing tasks you own, separated by commas.</small>
+      <fieldset id="picker">
+        <legend>Tasks in plan order</legend>
+        <div class="between">
+          <button type="button" id="browse-tasks" aria-controls="task-list">Browse open tasks</button>
+          <button type="button" id="older-tasks" aria-controls="task-list" hidden>Older tasks</button>
+        </div>
+        <div id="task-list" role="group" aria-label="Your open tasks" hidden></div>
+        <div class="between">
+          <label for="ids">Task IDs</label>
+          <small id="task-count" role="status"></small>
+        </div>
+        <input id="ids" required maxlength="640" aria-describedby="id-help" autocomplete="off">
+        <small id="id-help">Select up to 32 tasks in order, or type their IDs separated by commas. Edit the IDs to reorder them.</small>
+      </fieldset>
       <label for="deadline">Deadline in your local time</label>
       <input id="deadline" type="datetime-local" required>
       <label for="checks">Maximum checks</label>

@@ -31,7 +31,9 @@ def test_untrusted_requests_can_only_read_the_static_shell(client):
         assert "connect-src 'self'" in policy
         assert "no-store" in result.headers["Cache-Control"]
         assert client.post(path).status_code == 401
-    for path in ("/console/private", "/console/config.py", "/api/console/overview"):
+    for path in (
+        "/console/private", "/console/config.py", "/api/console/overview", "/api/console/tasks",
+    ):
         assert client.get(path).status_code == 401
 
 
@@ -56,4 +58,60 @@ def test_overview_validates_projection_and_requires_current_membership(client, m
     rejected = client.get(path, headers=headers)
     assert rejected.status_code == 503 and "echo" not in rejected.text
     monkeypatch.setattr(identity.membership_store, "authorize", lambda **_kwargs: "viewer")
+    assert client.get(path, headers=headers).status_code == 403
+
+
+def test_open_tasks_rejects_scope_overrides_and_validates_cursor(client, monkeypatch):
+    path = "/api/console/tasks"
+    headers = {"Authorization": "Bearer valid"}
+    rows = [
+        {"task_id": i, "title": f"Task {i}", "status": "pending"} for i in range(21, 0, -1)
+    ]
+    calls = []
+
+    async def execute(op, params):
+        calls.append((op, params))
+        if params == {"before_id": 2}:
+            return {"tasks": rows[-1:], "next_before_id": None}
+        return {"tasks": rows[:20], "next_before_id": 2}
+
+    monkeypatch.setattr(console_api, "execute", execute)
+    first = client.get(path, headers=headers)
+    assert first.status_code == 200 and first.json() == {"tasks": rows[:20], "next_before_id": 2}
+    assert "no-store" in first.headers["Cache-Control"]
+    assert client.get(path + "?before_id=2", headers=headers).json() == {
+        "tasks": rows[-1:], "next_before_id": None,
+    }
+    for key in ("tenant_id", "subject_id", "owner_id", "limit"):
+        assert client.get(path, headers=headers, params={key: 1}).status_code == 422
+    for invalid in (0, -1, 2**53, "not-a-number"):
+        assert client.get(path, headers=headers, params={"before_id": invalid}).status_code == 422
+    monkeypatch.setattr(identity.membership_store, "authorize", lambda **_kwargs: "viewer")
+    assert client.get(path, headers=headers).status_code == 403
+    assert calls == [("console_tasks", {}), ("console_tasks", {"before_id": 2})]
+
+
+def test_open_tasks_fails_closed_on_unexpected_storage_results(client, monkeypatch):
+    path = "/api/console/tasks?before_id=10"
+    headers = {"Authorization": "Bearer valid"}
+    row = {"task_id": 9, "title": "Sensitive title", "status": "pending"}
+    payload = {}
+
+    async def execute(op, params):
+        return payload
+
+    monkeypatch.setattr(console_api, "execute", execute)
+    for rows, cursor in (
+        ([dict(row, owner_id="private")], None), ([dict(row, status="done")], None),
+        ([dict(row, task_id=10)], None), ([row, row], None),
+        ([dict(row, task_id=8), row], None), ([row], 9), ([], 7),
+    ):
+        payload.update(tasks=rows, next_before_id=cursor)
+        rejected = client.get(path, headers=headers)
+        assert rejected.status_code == 503 and "Sensitive" not in rejected.text
+
+    async def revoked(op, params):
+        raise PermissionError
+
+    monkeypatch.setattr(console_api, "execute", revoked)
     assert client.get(path, headers=headers).status_code == 403

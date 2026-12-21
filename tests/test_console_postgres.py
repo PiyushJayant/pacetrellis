@@ -73,3 +73,54 @@ def test_console_checkpoint_order_workflow_reference_and_bounded_results():
         rows = overview(db)["goals"]
         assert len(rows) == 100 and rows[0]["goal_id"] == first["goal_id"]
         assert overview(db)["goals"] == rows
+
+
+def test_task_picker_paginates_owned_open_tasks_and_rechecks_membership():
+    with operational_database() as db:
+        op = "console_tasks"
+        peer, other = key(), key()
+        empty = {"tasks": [], "next_before_id": None}
+        assert overview(db, op=op) == empty
+        cursor = db.cursor()
+        cursor.execute(
+            "SELECT * FROM provision_tenant_member(%s,%s,%s,'test','peer','member')",
+            (TENANT, OWNER, peer),
+        )
+        cursor.execute("INSERT INTO tenants(id,name) VALUES(%s,'other')", (other,))
+        cursor.execute(
+            "INSERT INTO tenant_memberships(tenant_id,subject_id,role) VALUES(%s,%s,'owner')",
+            (other, OWNER),
+        )
+        ids = [task(db, title="x" * 220) for _ in range(22)]
+        cursor.execute("UPDATE tasks SET status='in_progress' WHERE id=%s", (ids[-1],))
+        cursor.execute("UPDATE tasks SET status='done' WHERE id=%s", (task(db),))
+        cursor.execute(
+            "INSERT INTO tasks(tenant_id,created_by_subject_id,title) VALUES(%s,%s,'elsewhere')",
+            (other, OWNER),
+        )
+        peer_id = task(db, peer, "Private")
+        first = overview(db, op=op)
+        assert [row["task_id"] for row in first["tasks"]] == ids[::-1][:20]
+        assert first["tasks"][0] == {
+            "task_id": ids[-1], "title": "x" * 180, "status": "in_progress",
+        }
+        assert first["next_before_id"] == ids[2]
+        task(db, title="New since we opened the picker")
+        second = overview(db, op=op, before_id=first["next_before_id"])
+        assert [row["task_id"] for row in second["tasks"]] == ids[1::-1]
+        assert second["next_before_id"] is None
+        assert overview(db, op=op, before_id=ids[0]) == empty
+        assert overview(db, op=op, owner=peer)["tasks"] == [
+            {"task_id": peer_id, "title": "Private", "status": "pending"}
+        ]
+        for invalid in (0, -1, "4", 1.5, True, None, 2**53):
+            assert overview(db, op=op, before_id=invalid) == {"error": "invalid"}
+        assert overview(db, op=op, tenant_id=other) == {"error": "invalid"}
+        assert overview(db, op=op, owner_id=peer) == {"error": "invalid"}
+        assert overview(db, op=op, limit=2000) == {"error": "invalid"}
+        assert not scalar(
+            db, "SELECT has_function_privilege('productivity_app',"
+            "'public.console_goal_overview(uuid,uuid,text,jsonb)','execute')"
+        )
+        cursor.execute("SELECT * FROM revoke_tenant_member(%s,%s,%s)", (TENANT, OWNER, peer))
+        assert overview(db, op=op, owner=peer, before_id=peer_id) == {"error": "forbidden"}

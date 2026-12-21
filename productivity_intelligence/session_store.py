@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import re
 from typing import Any
 from uuid import uuid4
@@ -22,6 +23,7 @@ from productivity_intelligence.identity import require_identity
 from productivity_intelligence.runtime_store import execute
 
 _APP = "productivity_intelligence"
+_PAGE_SIZE = 16  # Enforced by the session_page operation in migration 0026.
 
 
 def _authorize(app_name: str, user_id: str) -> None:
@@ -37,7 +39,7 @@ def _check_id(session_id: str) -> str:
 
 
 def _marker_prefix(session: Session) -> str:
-    # ADK 1.36.1 preserves this private marker across copies but excludes it
+    # ADK preserves this private marker across copies but excludes it
     # from HTTP responses. Bind the in-process instance to its original owner.
     identity = require_identity()
     return f"{identity.tenant_id}:{identity.subject_id}:{session.id}:"
@@ -51,6 +53,13 @@ def _mark(session: Session, row: dict) -> None:
     session._storage_update_marker = _marker_prefix(session) + str(version)
 
 
+def _events(items: list) -> list[Event]:
+    try:
+        return [Event.model_validate(item) for item in items]
+    except (ValueError, TypeError):
+        raise RuntimeError("Invalid session record.") from None
+
+
 def _load(row: dict, session_id: str, *, summary: bool = False) -> Session:
     try:
         session = Session(
@@ -58,7 +67,7 @@ def _load(row: dict, session_id: str, *, summary: bool = False) -> Session:
             user_id=str(require_identity().subject_id),
             id=_check_id(session_id),
             state={} if summary else row["state"],
-            events=[] if summary else [Event.model_validate(item) for item in row["events"]],
+            events=[] if summary else _events(row["events"]),
         )
         _mark(session, row)
     except (ValueError, KeyError, TypeError) as error:
@@ -100,17 +109,57 @@ class TenantSessionService(BaseSessionService):
         config: GetSessionConfig | None = None,
     ) -> Session | None:
         _authorize(app_name, user_id)
-        row = await execute("session_get", {"session_id": _check_id(session_id)})
-        if not row:
-            return None
-        session = _load(row, session_id)
-        if config is not None:
-            if config.after_timestamp is not None:
-                since = config.after_timestamp
-                session.events = [e for e in session.events if e.timestamp >= since]
-            limit = config.num_recent_events
-            if limit is not None:
-                session.events = session.events[-limit:] if limit > 0 else []
+        payload: dict[str, Any] = {"session_id": _check_id(session_id)}
+        remaining = config.num_recent_events if config else None
+        since = config.after_timestamp if config else None
+        if since is not None:
+            if not math.isfinite(since):
+                raise ValueError("Invalid event timestamp.")
+            payload["after_timestamp"] = since
+
+        # The newest page carries the state snapshot. Keyset pagination uses
+        # append revisions, so even identical event timestamps remain distinct.
+        session = None
+        pages: list[list[Event]] = []
+        while True:
+            limit = _PAGE_SIZE if remaining is None else min(_PAGE_SIZE, max(0, remaining))
+            payload["num_recent_events"] = limit
+            row = await execute("session_page", payload.copy())
+            if not row:
+                return None
+            if row.get("conflict"):
+                raise ValueError("Session changed during read. Reload before continuing.")
+            events = row.get("events")
+            if not isinstance(events, list) or len(events) > limit:
+                raise RuntimeError("Invalid session page.")
+            if session is None:
+                session = _load(row, session_id)
+                payload["version"] = row["version"]
+                pages.append(session.events)
+            else:
+                if (
+                    row.get("session_id") != session_id
+                    or type(row.get("version")) is not int
+                    or row["version"] != payload["version"]
+                ):
+                    raise RuntimeError("Invalid session revision.")
+                pages.append(_events(events))
+            if since is not None and any(event.timestamp < since for event in pages[-1]):
+                raise RuntimeError("Invalid session page.")
+            if remaining is not None:
+                remaining -= len(events)
+            cursor = row.get("before_version")
+            if cursor is None or (remaining is not None and remaining <= 0):
+                break
+            if (
+                type(cursor) is not int
+                or not 0 < cursor <= payload["version"]
+                or ("before_version" in payload and cursor >= payload["before_version"])
+                or len(events) != limit
+            ):
+                raise RuntimeError("Invalid session cursor.")
+            payload["before_version"] = cursor
+        session.events = [event for page in reversed(pages) for event in page]
         return session
 
     async def list_sessions(

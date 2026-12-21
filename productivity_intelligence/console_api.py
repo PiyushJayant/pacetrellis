@@ -1,10 +1,10 @@
-"""Serve a data-free console shell and a separately authorized goal overview."""
+"""Serve a data-free shell with private goal and open-task projections."""
 
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import FileResponse
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
 
@@ -48,6 +48,27 @@ class Overview(BaseModel):
     updated_at: AwareDatetime
 
 
+BrowserTaskId = Annotated[int, Field(strict=True, ge=1, le=2**53 - 1)]
+
+
+class TaskQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    before_id: int | None = Field(default=None, ge=1, le=2**53 - 1)
+
+
+class TaskChoice(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    task_id: BrowserTaskId
+    title: str = Field(min_length=1, max_length=180)
+    status: Literal["pending", "in_progress"]
+
+
+class TaskPage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tasks: list[TaskChoice] = Field(max_length=20)
+    next_before_id: BrowserTaskId | None
+
+
 @router.get("/console", include_in_schema=False)
 async def shell():
     return FileResponse(_ASSETS / "index.html", headers=_HEADERS, media_type="text/html")
@@ -63,8 +84,7 @@ async def javascript():
     return FileResponse(_ASSETS / "console.js", headers=_HEADERS, media_type="text/javascript")
 
 
-@router.get("/api/console/overview", response_model=Overview)
-async def overview(response: Response):
+def _require_console_member() -> None:
     if settings.app_mode != "full" or settings.auth_mode != "identity_platform":
         raise HTTPException(403, "Sign-in required.")
     try:
@@ -73,6 +93,11 @@ async def overview(response: Response):
         raise HTTPException(403, "Sign-in required.") from None
     if actor.role not in {"member", "admin", "owner"}:
         raise HTTPException(403, "Access denied.")
+
+
+@router.get("/api/console/overview", response_model=Overview)
+async def overview(response: Response):
+    _require_console_member()
     try:
         result = Overview.model_validate(await execute("console_overview", {}))
         if any(goal.done_count > goal.total for goal in result.goals):
@@ -83,3 +108,28 @@ async def overview(response: Response):
         raise HTTPException(503, "Goal overview temporarily unavailable.") from None
     response.headers["Cache-Control"] = "private, no-store"
     return result
+
+
+@router.get("/api/console/tasks", response_model=TaskPage)
+async def open_tasks(response: Response, query: Annotated[TaskQuery, Query()]):
+    """Page through open tasks. Goal creation independently verifies all IDs again."""
+    _require_console_member()
+    try:
+        page = TaskPage.model_validate(
+            await execute("console_tasks", query.model_dump(exclude_none=True))
+        )
+        ids = [task.task_id for task in page.tasks]
+        if ids != sorted(set(ids), reverse=True):
+            raise StorageUnavailable()
+        if ids and query.before_id is not None and ids[0] >= query.before_id:
+            raise StorageUnavailable()
+        if page.next_before_id is not None and (
+            len(ids) != 20 or page.next_before_id != ids[-1]
+        ):
+            raise StorageUnavailable()
+    except PermissionError:
+        raise HTTPException(403, "Access denied.") from None
+    except (StorageUnavailable, ValidationError):
+        raise HTTPException(503, "Task list temporarily unavailable.") from None
+    response.headers["Cache-Control"] = "private, no-store"
+    return page

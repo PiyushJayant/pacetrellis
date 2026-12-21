@@ -62,6 +62,7 @@
     plans.clear();
     document.querySelector('dialog[open]')?.close();
     document.querySelectorAll('form').forEach(form => form.reset());
+    resetPicker();
     ['goals', 'inbox', 'detail', 'updated', 'question', 'description', 'count'].forEach(
       id => el(id).replaceChildren()
     );
@@ -370,17 +371,89 @@
   });
   el('exit').onclick = () => { clear(); el('token').focus(); };
   el('filter').onchange = showGoals;
+
+  // Keep one ordered selection in the editable field across pages. The server
+  // rechecks ownership on create, including any IDs entered by hand.
+  function selectedTasks() {
+    const value = el('ids').value.trim();
+    if (!value) return [];
+    const parts = value.split(',').map(part => part.trim());
+    const ids = parts.map(Number);
+    if (parts.length > 32 || parts.some(x => !/^[1-9][0-9]*$/.test(x)) ||
+      ids.some(id => !Number.isSafeInteger(id)) || new Set(ids).size !== ids.length) return null;
+    return ids;
+  }
+  function syncPicker() {
+    const ids = selectedTasks();
+    el('task-count').textContent = ids ? ids.length + ' of 32 selected' : 'Check the task IDs';
+    for (const box of el('task-list').querySelectorAll('input')) {
+      box.checked = ids?.includes(Number(box.value)) ?? false;
+    }
+  }
+  function resetPicker() {
+    el('task-list').replaceChildren();
+    el('task-list').hidden = el('older-tasks').hidden = true;
+    el('older-tasks').onclick = null;
+    el('browse-tasks').textContent = 'Browse open tasks';
+    syncPicker();
+  }
+  function chooseTask(box, id) {
+    const ids = selectedTasks();
+    if (!ids || (box.checked && ids.length >= 32)) {
+      syncPicker();
+      notice(ids ? 'Remove a task before selecting another.' :
+        'Check the IDs for duplicates or missing numbers before selecting more tasks.', true);
+      return;
+    }
+    el('ids').value = (box.checked ? [...ids, id] : ids.filter(i => i !== id)).join(', ');
+    syncPicker();
+    notice('');
+  }
+  async function browseTasks(beforeId) {
+    if (busy) return;
+    let loaded = false;
+    await action(async () => {
+      const path = 'console/tasks' + (beforeId ? '?before_id=' + pathID(beforeId) : '');
+      const page = await api(path);
+      const list = el('task-list');
+      list.replaceChildren();
+      for (const task of page.tasks) {
+        const box = node('input');
+        box.type = 'checkbox';
+        box.value = task.task_id;
+        box.addEventListener('change', () => chooseTask(box, task.task_id));
+        const title = node('span');
+        title.append(node('bdi', task.title),
+          node('small', '#' + task.task_id + ' · ' + task.status.replaceAll('_', ' ')));
+        const label = node('label');
+        label.append(box, title);
+        list.append(label);
+      }
+      if (!page.tasks.length) list.append(node('p', beforeId ?
+        'No more open tasks.' : 'No open tasks. You can enter existing task IDs below.'));
+      list.hidden = false;
+      list.scrollTop = 0;
+      el('browse-tasks').textContent = beforeId ? 'Newest tasks' : 'Refresh tasks';
+      el('older-tasks').hidden = !page.next_before_id;
+      el('older-tasks').onclick = () => browseTasks(page.next_before_id);
+      syncPicker();
+      loaded = true;
+    });
+    if (loaded && el('create').open) (el('task-list').querySelector('input') || el('ids')).focus();
+  }
+  el('browse-tasks').onclick = () => browseTasks();
+  el('ids').oninput = syncPicker;
+  el('create').addEventListener('close', resetPicker);
   el('new').onclick = () => {
+    resetPicker();
     el('create').querySelector('[role=alert]').replaceChildren();
     el('create').showModal();
   };
   el('new-goal').onsubmit = event => {
     event.preventDefault();
     const outcome = el('outcome').value.trim();
-    const parts = el('ids').value.split(',').map(part => part.trim());
-    const task_ids = parts.map(Number);
-    if (!outcome || parts.length > 32 || parts.some(x => !/^[1-9][0-9]*$/.test(x)) ||
-      task_ids.some(id => !Number.isSafeInteger(id)) || new Set(task_ids).size !== parts.length) {
+    const task_ids = selectedTasks();
+    if (!outcome || !task_ids?.length) {
       notice('Enter a goal and up to 32 distinct, positive task IDs.', true);
       return;
     }

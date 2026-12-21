@@ -14,6 +14,7 @@ from uuid import UUID
 import pytest
 from google.adk.events import Event, EventActions
 from google.adk.sessions import Session
+from google.adk.sessions.base_session_service import GetSessionConfig
 from google.genai import types
 from test_release_postgres import OWNER, TENANT, connect, operational_database
 
@@ -185,3 +186,134 @@ def test_revocation_denies_old_session_and_artifact_handles(runtime):
             asyncio.run(artifacts.load_artifact(**file))
         with pytest.raises(PermissionError):
             asyncio.run(artifacts.delete_artifact(**file))
+
+
+def test_sql_event_windows_filter_before_limiting_and_preserve_append_order(runtime, monkeypatch):
+    _, database = runtime
+    sessions = TenantSessionService()
+    args = scope(ALICE)
+    with identity.identity_scope(ALICE):
+        session = asyncio.run(sessions.create_session(**args, state={"user:key": "value"}))
+        # Repeated, nonmonotonic timestamps ensure pagination uses a unique cursor.
+        for i in range(36):
+            event = turn(str(i))
+            event.timestamp = i % 4 + 0.5
+            asyncio.run(sessions.append_event(session, event))
+
+        # A compatible rollback still sees the original unpaged read contract.
+        legacy = asyncio.run(execute(database, "session_get", {"session_id": session.id}))
+        assert len(legacy["events"]) == 36
+        assert legacy["state"] == {"user:key": "value", "last": "35"}
+        sizes = []
+
+        async def record_page(op, payload):
+            result = await execute(database, op, payload)
+            if op == "session_page":
+                sizes.append(len(result["events"]))
+            return result
+
+        monkeypatch.setattr(session_store, "execute", record_page)
+        for config, indices, expected_sizes in (
+            (None, list(range(36)), [16, 16, 4]),
+            (GetSessionConfig(num_recent_events=0), [], [0]),
+            (GetSessionConfig(after_timestamp=4), [], [0]),
+            (GetSessionConfig(num_recent_events=16), list(range(20, 36)), [16]),
+            (GetSessionConfig(num_recent_events=17, after_timestamp=2.5),
+             [i for i in range(36) if i % 4 >= 2][-17:], [16, 1]),
+        ):
+            sizes.clear()
+            window = asyncio.run(sessions.get_session(**args, config=config))
+            assert [e.content.parts[0].text for e in window.events] == list(map(str, indices))
+            assert sizes == expected_sizes
+            assert window.state == {"user:key": "value", "last": "35"}
+        asyncio.run(sessions.append_event(window, turn("new")))
+        assert len(asyncio.run(sessions.get_session(**args)).events) == 37
+
+
+def test_sparse_history_over_thousands_of_nonconsecutive_revisions(runtime):
+    admin, _ = runtime
+    service = TenantSessionService()
+    with identity.identity_scope(ALICE):
+        args = scope(ALICE)
+        asyncio.run(service.create_session(**args))
+        cursor = admin.cursor()
+        # Simulate interleaved writes to other sessions and tied timestamps.
+        cursor.execute(
+            "INSERT INTO chat_events SELECT tenant_id,owner_id,session_id,version+3*i,"
+            "jsonb_build_object('id',i::text,'author','user','timestamp',"
+            "CASE WHEN mod(i,101)=0 THEN 5 ELSE 1 END) "
+            "FROM chat_sessions CROSS JOIN generate_series(1,4096) i"
+        )
+        cursor.execute("UPDATE chat_sessions SET version=version+3*4096")
+        cursor.execute("SELECT setval('runtime_revision',max(version)) FROM chat_sessions")
+        admin.commit()
+        config = GetSessionConfig(num_recent_events=33, after_timestamp=5)
+        session = asyncio.run(service.get_session(**args, config=config))
+        assert [event.id for event in session.events] == [
+            str(i) for i in list(range(101, 4097, 101))[-33:]
+        ]
+        asyncio.run(service.append_event(session, turn("last")))
+        latest = asyncio.run(service.get_session(
+            **args, config=GetSessionConfig(num_recent_events=1),
+        ))
+        assert latest.events[0].content.parts[0].text == "last"
+
+
+def test_read_rejects_mid_page_change_and_checks_new_membership(runtime, monkeypatch):
+    admin, database = runtime
+    service = TenantSessionService()
+    args = scope(BOB)
+    with identity.identity_scope(BOB):
+        session = asyncio.run(service.create_session(**args))
+        for i in range(17):
+            asyncio.run(service.append_event(session, turn(str(i))))
+
+        async def interleave(op, payload):
+            if "before_version" in payload:
+                if revoke:
+                    admin.cursor().execute(
+                        "SELECT * FROM revoke_tenant_member(%s,%s,%s)",
+                        (TENANT, OWNER, str(BOB.subject_id)),
+                    )
+                    admin.commit()
+                else:
+                    await service.append_event(session, turn("concurrent"))
+            return await execute(database, op, payload)
+
+        monkeypatch.setattr(session_store, "execute", interleave)
+        revoke = False
+        with pytest.raises(ValueError, match="changed"):
+            asyncio.run(service.get_session(**args))
+        revoke = True
+        with pytest.raises(PermissionError):
+            asyncio.run(service.get_session(**args))
+
+
+def test_page_boundary_rejects_invalid_cursors_and_scope_and_hides_expired_data(runtime):
+    admin, _ = runtime
+    cursor = admin.cursor()
+    with identity.identity_scope(ALICE):
+        service = TenantSessionService()
+        session = asyncio.run(service.create_session(**scope(ALICE)))
+        asyncio.run(service.append_event(session, turn("expired")))
+        cursor.execute("UPDATE chat_sessions SET updated_at=now()-interval '31 days'")
+        admin.commit()
+        assert asyncio.run(service.get_session(**scope(ALICE))) is None
+    cursor.execute("SET LOCAL ROLE productivity_app")
+    cursor.execute(
+        "SELECT has_function_privilege(current_user,"
+        "'public.runtime_storage_command(uuid,uuid,text,jsonb)', 'EXECUTE')"
+    )
+    assert not cursor.fetchone()[0]
+    for invalid in [
+        {"num_recent_events": 17}, {"num_recent_events": -1}, {"num_recent_events": 1.9},
+        {"num_recent_events": "2"}, {"before_version": 7}, {"version": 12},
+        {"after_timestamp": "nan"}, {"tenant_id": TENANT}, {"owner_id": OWNER},
+        {"version": 12, "before_version": 9999999999999999999},
+    ]:
+        payload = {"session_id": "lesson-1", "num_recent_events": 1, **invalid}
+        cursor.execute(
+            "SELECT public.runtime_command(%s,%s,'session_page',%s::jsonb)",
+            (TENANT, OWNER, json.dumps(payload)),
+        )
+        assert cursor.fetchone()[0] == {"error": "invalid"}

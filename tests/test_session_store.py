@@ -84,20 +84,68 @@ def test_get_filters_events_and_list_omits_content(store):
     service, execute = store
     events = [Event(author="user", timestamp=i).model_dump(mode="json") for i in (10, 20, 30)]
     row = dict(ROW, events=events, state={"private": 1})
-    execute.return_value = row
-    for config, timestamps in [
-        (None, [10, 20, 30]),
-        (GetSessionConfig(after_timestamp=20), [20, 30]),
-        (GetSessionConfig(num_recent_events=1, after_timestamp=10), [30]),
-        (GetSessionConfig(num_recent_events=0), []),
+    for config, timestamps, limit in [
+        (None, [10, 20, 30], 16),
+        (GetSessionConfig(after_timestamp=20), [20, 30], 16),
+        (GetSessionConfig(num_recent_events=1, after_timestamp=10), [30], 1),
+        (GetSessionConfig(num_recent_events=0), [], 0),
+        (GetSessionConfig(num_recent_events=-1), [], 0),
     ]:
+        execute.return_value = dict(row, events=[e for e in events if e["timestamp"] in timestamps])
         session = asyncio.run(service.get_session(**ARGS, config=config))
+        payload = {"session_id": ARGS["session_id"], "num_recent_events": limit}
+        if config and config.after_timestamp is not None:
+            payload["after_timestamp"] = config.after_timestamp
+        execute.assert_awaited_with("session_page", payload)
         assert [item.timestamp for item in session.events] == timestamps
     execute.return_value = {"sessions": [row]}
     summaries = asyncio.run(service.list_sessions(app_name=SCOPE["app_name"])).sessions
     assert len(summaries) == 1
     assert not summaries[0].events and not summaries[0].state
     assert summaries[0].user_id == SCOPE["user_id"]
+
+
+def test_get_pages_in_reverse_with_one_snapshot_and_exact_remainder(store):
+    service, execute = store
+    events = [Event(author="user", timestamp=i).model_dump(mode="json") for i in range(20)]
+    execute.side_effect = [
+        dict(ROW, version=23, events=events[4:], before_version=8),
+        dict(session_id=ROW["session_id"], version=23, events=events[1:4], before_version=5),
+    ]
+    config = GetSessionConfig(num_recent_events=19, after_timestamp=0)
+    session = asyncio.run(service.get_session(**ARGS, config=config))
+    assert [e.timestamp for e in session.events] == list(range(1, 20))
+    payload = dict(session_id=ROW["session_id"], after_timestamp=0.0)
+    assert [call.args for call in execute.await_args_list] == [
+        ("session_page", dict(payload, num_recent_events=16)),
+        ("session_page", dict(payload, num_recent_events=3, before_version=8, version=23)),
+    ]
+
+
+@pytest.mark.parametrize("bad", [
+    {"version": 24}, {"session_id": "different"}, {"before_version": 8},
+    {"before_version": -1}, {"before_version": True}, {"events": [{}]},
+])
+def test_invalid_continuations_do_not_return_a_partial_session(store, bad):
+    service, execute = store
+    events = [Event(author="user").model_dump(mode="json") for _ in range(16)]
+    first = dict(ROW, version=23, events=events, before_version=8)
+    execute.side_effect = [first, {**first, "before_version": None, **bad}]
+    with pytest.raises(RuntimeError, match="Invalid session"):
+        asyncio.run(service.get_session(**ARGS))
+    assert execute.await_count == 2
+
+
+def test_unbounded_or_unexpected_data_rejected(store):
+    service, execute = store
+    with pytest.raises(ValueError, match="timestamp"):
+        config = GetSessionConfig(after_timestamp=float("nan"))
+        asyncio.run(service.get_session(**ARGS, config=config))
+    execute.assert_not_awaited()
+    execute.return_value = dict(ROW, events=[Event(author="user", timestamp=2).model_dump()])
+    for config in (GetSessionConfig(after_timestamp=3), GetSessionConfig(num_recent_events=0)):
+        with pytest.raises(RuntimeError, match="page"):
+            asyncio.run(service.get_session(**ARGS, config=config))
 
 
 def test_missing_expired_conflicting_or_malformed_records(store):
