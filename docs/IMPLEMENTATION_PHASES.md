@@ -5,6 +5,12 @@ Phases 0–4. A phase is not considered production-validated until its listed
 Phase 5 integration checks pass. Phase 5 is the only execution boundary for
 operations that require billing.
 
+The [persistent-agent roadmap](architecture/persistent-agents.md) has its own
+sequence. Its first [task workflow](PERSISTENT_TASKS.md) uses authenticated,
+owner-scoped requests and never wakes cloud resources during local validation.
+The [runtime implementation and operations guide](PERSISTENT_RUNTIME.md) tracks
+the subsequent local phases and the remaining approval-gated release checks.
+
 ## Phase 0 release baseline
 
 - Reconcile and commit the complete local implementation.
@@ -13,6 +19,23 @@ operations that require billing.
 - Confirm the assistant image contains one ADK application and the migration
   image contains every ordered migration.
 - Record validation evidence in `docs/RELEASE_READINESS.md`.
+
+### Release handoff
+
+During an approved Phase 5 window, run the build against the release commit.
+The build writes `release-manifest.txt` with the commit and three registry
+image digests. Keep that file for migrate, deploy, verify and promote actions.
+The earlier local build tag alone is insufficient. Run setup scripts with Bash.
+
+In GitHub Actions, select the same commit and provide the approved build's
+workflow run ID as `build_run_id` for migrate, deploy, verify and promote. The job
+downloads the matching artifact and checks the registry digests before
+resuming AlloyDB. A missing or mismatched manifest stops the action. A full
+run builds and consumes the manifest in one job. For rollback, supply the
+exact prior assistant revision in `revision`. Rollback only changes traffic.
+Identity Platform smoke requires a fresh protected `SMOKE_ID_TOKEN` for the
+bootstrap subject and tenant. A separate promotion repeats smoke. Verification
+and promotion use the same candidate revision and approved image digest.
 
 ## Phase 1 — Identity and tenant ownership
 
