@@ -28,6 +28,7 @@ configure_logging()
 # agent lazily on the first conversational request, making readiness vacuous.
 from productivity_intelligence.action_api import router as action_router  # noqa: E402
 from productivity_intelligence.agent import root_agent as _root_agent  # noqa: E402,F401
+from productivity_intelligence.console_api import router as console_router  # noqa: E402
 from productivity_intelligence.context_api import router as context_router  # noqa: E402
 from productivity_intelligence.learning_api import router as learning_router  # noqa: E402
 from productivity_intelligence.memory_api import router as memory_router  # noqa: E402
@@ -85,6 +86,7 @@ if settings.auth_mode == "identity_platform" and settings.app_mode == "full":
     app.include_router(memory_router)
     app.include_router(watch_router)
     app.include_router(skills_router)
+    app.include_router(console_router)
     app.include_router(learning_router)
     app.include_router(context_router)
     app.include_router(review_router)

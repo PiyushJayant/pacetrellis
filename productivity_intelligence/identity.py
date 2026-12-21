@@ -300,6 +300,14 @@ async def identity_middleware(request: Request, call_next):
 
     if request.method == "GET" and request.scope["path"] in {"/health", "/healthz", "/readyz"}:
         return await call_next(request)
+    # Only these static assets can load before sign-in. The data API always
+    # goes through token validation, active membership and the SQL scope check.
+    if (
+        settings.auth_mode == "identity_platform" and settings.app_mode == "full"
+        and request.method == "GET"
+        and request.scope["path"] in {"/console", "/console/console.css", "/console/console.js"}
+    ):
+        return await call_next(request)
 
     if settings.auth_mode == "disabled":
         identity = _demo_identity()
