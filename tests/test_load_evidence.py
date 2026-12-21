@@ -12,6 +12,8 @@ import pytest
 
 from setup import load_test
 
+SYNTHETIC_SHA = "b" * 40
+
 
 @pytest.mark.parametrize("value", [math.nan, math.inf, -1, 0, True])
 def test_invalid_sample_is_not_latency_evidence(value):
@@ -39,7 +41,9 @@ def configured(monkeypatch, tmp_path):
     for name, value in {
         "PHASE5_ACTIVE": "true", "LOAD_TEST_CONCURRENCY": "2", "LOAD_TEST_SAMPLES": "2",
         "LOAD_TEST_RANGE_DAYS": "2", "LOAD_TEST_SUBJECT_ID": "synthetic-subject",
-        "LOAD_TEST_TENANT_ID": "synthetic-tenant", "RELEASE_SHA": "b"*40,
+        "LOAD_TEST_TENANT_ID": "synthetic-tenant",
+        # Bind both values to this fixture, including on a GitHub-hosted runner.
+        "RELEASE_SHA": SYNTHETIC_SHA, "GITHUB_SHA": SYNTHETIC_SHA,
     }.items():
         monkeypatch.setenv(name, value)
     return client, report
@@ -75,7 +79,7 @@ def test_only_exact_observed_fixture_can_pass(configured, size):
     assert data["fixture_size_verified"] is (size == 1_000_000)
     assert (data["status"] == "pass") is data["fixture_size_verified"]
     assert data["peak_concurrency"] == 2 and data["elapsed_seconds"] > 0
-    assert data["release_sha"] == "b"*40
+    assert data["release_sha"] == SYNTHETIC_SHA
     assert "synthetic-" not in report.read_text()
     assert client.query.call_count == 2
     assert int(client.query.call_args.kwargs["job_config"].job_timeout_ms) == 60_000
@@ -96,6 +100,15 @@ def test_drift_or_failed_query_cannot_pass(configured, second):
     if not data["samples_failed"]:
         assert data["fixture_size_verified"] is False
         assert data["fixture_events_observed"] is None
+
+
+def test_mismatched_github_sha_stops_before_client(configured, monkeypatch):
+    _, report = configured
+    monkeypatch.setenv("GITHUB_SHA", "a" * 40)
+    with pytest.raises(ValueError, match="Invalid load release binding"):
+        load_test.main()
+    load_test.bigquery.Client.assert_not_called()
+    assert not report.exists()
 
 
 def test_over_budget_load_stops_before_client(configured, monkeypatch):
