@@ -1,0 +1,162 @@
+"""Durable ADK sessions scoped to the current tenant and verified subject."""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from typing import Any
+from uuid import uuid4
+from weakref import WeakValueDictionary
+
+from google.adk.errors.already_exists_error import AlreadyExistsError
+from google.adk.events.event import Event
+from google.adk.sessions.base_session_service import (
+    BaseSessionService,
+    GetSessionConfig,
+    ListSessionsResponse,
+)
+from google.adk.sessions.session import Session
+from google.adk.sessions.state import State
+
+from productivity_intelligence.identity import require_identity
+from productivity_intelligence.runtime_store import execute
+
+_APP = "productivity_intelligence"
+
+
+def _authorize(app_name: str, user_id: str) -> None:
+    identity = require_identity()
+    if app_name != _APP or user_id != str(identity.subject_id):
+        raise PermissionError("Session scope denied.")
+
+
+def _check_id(session_id: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", session_id):
+        raise ValueError("Invalid session identifier.")
+    return session_id
+
+
+def _marker_prefix(session: Session) -> str:
+    # ADK 1.36.1 preserves this private marker across copies but excludes it
+    # from HTTP responses. Bind the in-process instance to its original owner.
+    identity = require_identity()
+    return f"{identity.tenant_id}:{identity.subject_id}:{session.id}:"
+
+
+def _mark(session: Session, row: dict) -> None:
+    version = row.get("version")
+    if row.get("session_id") != session.id or type(version) is not int or version < 1:
+        raise RuntimeError("Invalid session revision.")
+    session.last_update_time = float(row["updated_at"])
+    session._storage_update_marker = _marker_prefix(session) + str(version)
+
+
+def _load(row: dict, session_id: str, *, summary: bool = False) -> Session:
+    try:
+        session = Session(
+            app_name=_APP,
+            user_id=str(require_identity().subject_id),
+            id=_check_id(session_id),
+            state={} if summary else row["state"],
+            events=[] if summary else [Event.model_validate(item) for item in row["events"]],
+        )
+        _mark(session, row)
+    except (ValueError, KeyError, TypeError) as error:
+        # Avoid surfacing event bodies in ADK's HTTP error responses.
+        raise RuntimeError("Invalid session record.") from error
+    return session
+
+
+class TenantSessionService(BaseSessionService):
+    """PostgreSQL checks membership, expiry and optimistic revisions atomically."""
+
+    def __init__(self) -> None:
+        # Serialize parallel callbacks sharing one Session object. Independent
+        # reads and other instances still compete on the database revision.
+        self._locks: WeakValueDictionary[int, asyncio.Lock] = WeakValueDictionary()
+
+    async def create_session(
+        self,
+        *,
+        app_name: str,
+        user_id: str,
+        state: dict[str, Any] | None = None,
+        session_id: str | None = None,
+    ) -> Session:
+        _authorize(app_name, user_id)
+        sid = _check_id(str(uuid4()) if session_id is None else session_id)
+        persistent = {k: v for k, v in (state or {}).items() if not k.startswith(State.TEMP_PREFIX)}
+        row = await execute("session_create", {"session_id": sid, "state": persistent})
+        if row.get("conflict"):
+            raise AlreadyExistsError("Session already exists.")
+        return _load(row, sid)
+
+    async def get_session(
+        self,
+        *,
+        app_name: str,
+        user_id: str,
+        session_id: str,
+        config: GetSessionConfig | None = None,
+    ) -> Session | None:
+        _authorize(app_name, user_id)
+        row = await execute("session_get", {"session_id": _check_id(session_id)})
+        if not row:
+            return None
+        session = _load(row, session_id)
+        if config is not None:
+            if config.after_timestamp is not None:
+                since = config.after_timestamp
+                session.events = [e for e in session.events if e.timestamp >= since]
+            limit = config.num_recent_events
+            if limit is not None:
+                session.events = session.events[-limit:] if limit > 0 else []
+        return session
+
+    async def list_sessions(
+        self,
+        *,
+        app_name: str,
+        user_id: str | None = None,
+    ) -> ListSessionsResponse:
+        # Omission of the user ID never grants access to other users.
+        _authorize(app_name, str(require_identity().subject_id) if user_id is None else user_id)
+        rows = await execute("session_list", {})
+        return ListSessionsResponse(
+            sessions=[_load(row, row["session_id"], summary=True) for row in rows["sessions"]]
+        )
+
+    async def delete_session(self, *, app_name: str, user_id: str, session_id: str) -> None:
+        _authorize(app_name, user_id)
+        await execute("session_delete", {"session_id": _check_id(session_id)})
+
+    async def append_event(self, session: Session, event: Event) -> Event:
+        _authorize(session.app_name, session.user_id)
+        async with self._locks.setdefault(id(session), asyncio.Lock()):
+            marker = session._storage_update_marker
+            prefix = _marker_prefix(session)
+            if not marker or not marker.startswith(prefix):
+                raise PermissionError("Session origin denied.")
+            if event.partial:
+                return event
+
+            # Project a clean event, leaving ADK's live event and session
+            # untouched until the database confirms the write.
+            stored = event.model_copy(deep=True)
+            self._trim_temp_delta_state(stored)
+            if stored.actions.requested_auth_configs:
+                raise ValueError("Credential exchange is unsupported in durable sessions.")
+            encoded = stored.model_dump(mode="json", exclude_none=True)
+            row = await execute(
+                "session_append",
+                {
+                    "session_id": session.id,
+                    "version": int(marker.removeprefix(prefix)),
+                    "event": encoded,
+                    "state": encoded["actions"].get("state_delta", {}),
+                },
+            )
+            if not row or row.get("conflict"):
+                raise ValueError("Session is stale or expired. Reload before appending.")
+            _mark(session, row)
+            return await super().append_event(session, event)

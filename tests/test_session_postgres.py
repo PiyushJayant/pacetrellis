@@ -1,0 +1,187 @@
+"""Exercise the ADK services with one independent PostgreSQL transaction per command."""
+
+import asyncio
+import json
+import os
+import subprocess
+import sys
+from contextlib import closing
+from dataclasses import replace
+from functools import partial
+from pathlib import Path
+from uuid import UUID
+
+import pytest
+from google.adk.events import Event, EventActions
+from google.adk.sessions import Session
+from google.genai import types
+from test_release_postgres import OWNER, TENANT, connect, operational_database
+
+from productivity_intelligence import artifact_store, identity, session_store
+from productivity_intelligence.artifact_store import TenantArtifactService
+from productivity_intelligence.session_store import TenantSessionService
+
+pytestmark = pytest.mark.skipif(
+    not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL"
+)
+ALICE = identity.RequestIdentity(UUID(TENANT), UUID(OWNER), "owner", "test", "owner")
+OTHER_TENANT = replace(ALICE, tenant_id=UUID("33333333-3333-4333-8333-333333333333"))
+BOB = replace(
+    ALICE, subject_id=UUID("44444444-4444-4444-8444-444444444444"),
+    external_subject="bob", role="member",
+)
+APP = "productivity_intelligence"
+
+
+def scope(actor):
+    return {"app_name": APP, "user_id": str(actor.subject_id), "session_id": "lesson-1"}
+
+
+def turn(text):
+    return Event(
+        author="user",
+        invocation_id="lesson",
+        content=types.Content(role="user", parts=[types.Part(text=text)]),
+        actions=EventActions(state_delta={"last": text, "temp:scratch": "transient"}),
+    )
+
+
+async def execute(database, op, payload):
+    principal = identity.require_identity()
+    with closing(connect(database)) as conn:
+        cursor = conn.cursor()
+        cursor.execute("SET LOCAL ROLE productivity_app")
+        cursor.execute(
+            "SELECT public.runtime_command(%s,%s,%s,%s::jsonb)",
+            (str(principal.tenant_id), str(principal.subject_id), op, json.dumps(payload)),
+        )
+        result = cursor.fetchone()[0]
+        conn.commit()
+    if result.get("error") == "forbidden":
+        raise PermissionError("Inactive membership")
+    assert "error" not in result, (op, result["error"])
+    return result
+
+
+@pytest.fixture
+def runtime(monkeypatch):
+    with operational_database() as admin:
+        cursor = admin.cursor()
+        cursor.execute("SELECT current_database()")
+        database = cursor.fetchone()[0]
+        cursor.execute("INSERT INTO tenants(id,name) VALUES (%s,'second')",
+                       (str(OTHER_TENANT.tenant_id),))
+        cursor.execute(
+            "INSERT INTO tenant_memberships(tenant_id,subject_id,role) VALUES (%s,%s,'owner')",
+            (str(OTHER_TENANT.tenant_id), OWNER),
+        )
+        cursor.execute(
+            "SELECT * FROM provision_tenant_member(%s,%s,%s,'test','bob','member')",
+            (TENANT, OWNER, str(BOB.subject_id)),
+        )
+        admin.commit()
+        for module in (session_store, artifact_store):
+            monkeypatch.setattr(module, "execute", partial(execute, database))
+        yield admin, database
+
+
+def read_in_fresh_process(database):
+    """An independent interpreter must recover the previously committed ADK data."""
+    session_store.execute = artifact_store.execute = partial(execute, database)
+    with identity.identity_scope(ALICE):
+        recovered = asyncio.run(TenantSessionService().get_session(**scope(ALICE)))
+        assert isinstance(recovered, Session)
+        assert recovered.state["last"] == "one"
+        assert "temp:scratch" not in recovered.state
+        assert [e.content.parts[0].text for e in recovered.events] == ["one"]
+        part = asyncio.run(
+            TenantArtifactService().load_artifact(**scope(ALICE), filename="lesson.txt")
+        )
+        assert part.text == "one"
+
+
+def test_restart_reused_ids_and_delete_are_scoped(runtime):
+    _, database = runtime
+    sessions = TenantSessionService()
+    artifacts = TenantArtifactService()
+    actors = [(ALICE, "one"), (OTHER_TENANT, "two"), (BOB, "three")]
+    for actor, label in actors:
+        with identity.identity_scope(actor):
+            args = scope(actor)
+            assert asyncio.run(sessions.get_session(**args)) is None
+            assert not asyncio.run(sessions.list_sessions(app_name=APP)).sessions
+            session = asyncio.run(sessions.create_session(**args))
+            assert session.state == {}
+            event = turn(label)
+            event.actions.state_delta.update({"user:label": label, "app:label": label})
+            asyncio.run(sessions.append_event(session, event))
+            for filename in ("lesson.txt", "user:profile.txt"):
+                assert asyncio.run(artifacts.save_artifact(
+                    **args, filename=filename, artifact=types.Part(text=label)
+                )) == 0
+    subprocess.run(
+        [sys.executable, "-c", "import sys, test_session_postgres as t; "
+         "t.read_in_fresh_process(sys.argv[1])", database],
+        cwd="tests", check=True, timeout=60,
+        env={**os.environ, "PYTHONPATH": str(Path.cwd()), "PYTHON_DOTENV_DISABLED": "1"},
+    )
+    for actor, label in actors:
+        with identity.identity_scope(actor):
+            args = scope(actor)
+            recovered = asyncio.run(sessions.get_session(**args))
+            assert recovered.state["app:label"] == recovered.state["user:label"] == label
+            assert recovered.events[0].content.parts[0].text == label
+            artifact = asyncio.run(artifacts.load_artifact(**args, filename="lesson.txt"))
+            assert artifact.text == label
+            if actor == ALICE:
+                asyncio.run(sessions.delete_session(**args))
+                assert asyncio.run(sessions.get_session(**args)) is None
+                fresh = asyncio.run(sessions.create_session(**args))
+                assert not fresh.events and "last" not in fresh.state
+                assert asyncio.run(artifacts.load_artifact(**args, filename="lesson.txt")) is None
+            saved = asyncio.run(artifacts.load_artifact(**args, filename="user:profile.txt"))
+            assert saved.text == label
+
+
+def test_stale_writes_fail_even_after_recreating_the_same_session_id(runtime):
+    sessions = TenantSessionService()
+    args = scope(ALICE)
+    with identity.identity_scope(ALICE):
+        stale = asyncio.run(sessions.create_session(**args))
+        current = asyncio.run(sessions.get_session(**args))
+        asyncio.run(sessions.append_event(current, turn("committed")))
+        with pytest.raises(ValueError, match="stale"):
+            asyncio.run(sessions.append_event(stale, turn("lost race")))
+        assert asyncio.run(sessions.get_session(**args)).state["last"] == "committed"
+        asyncio.run(sessions.delete_session(**args))
+        asyncio.run(sessions.create_session(**args))
+        with pytest.raises(ValueError, match="stale"):
+            asyncio.run(sessions.append_event(stale, turn("previous generation")))
+        assert not asyncio.run(sessions.get_session(**args)).events
+    with identity.identity_scope(OTHER_TENANT):
+        asyncio.run(sessions.create_session(**args))
+        with pytest.raises(PermissionError):
+            asyncio.run(sessions.append_event(current, turn("wrong tenant")))
+
+
+def test_revocation_denies_old_session_and_artifact_handles(runtime):
+    admin, _ = runtime
+    sessions = TenantSessionService()
+    artifacts = TenantArtifactService()
+    with identity.identity_scope(BOB):
+        args = scope(BOB)
+        session = asyncio.run(sessions.create_session(**args))
+        file = dict(args, filename="lesson.txt")
+        asyncio.run(artifacts.save_artifact(**file, artifact=types.Part(text="private")))
+        admin.cursor().execute(
+            "SELECT * FROM revoke_tenant_member(%s,%s,%s)", (TENANT, OWNER, str(BOB.subject_id))
+        )
+        admin.commit()
+        with pytest.raises(PermissionError):
+            asyncio.run(sessions.get_session(**args))
+        with pytest.raises(PermissionError):
+            asyncio.run(sessions.append_event(session, turn("revoked")))
+        with pytest.raises(PermissionError):
+            asyncio.run(artifacts.load_artifact(**file))
+        with pytest.raises(PermissionError):
+            asyncio.run(artifacts.delete_artifact(**file))
