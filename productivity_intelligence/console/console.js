@@ -77,6 +77,7 @@
     document.querySelector('dialog[open]')?.close();
     document.querySelectorAll('form').forEach(form => form.reset());
     resetPicker();
+    closeLegacy();
     ['goals', 'inbox', 'detail', 'updated', 'question', 'description', 'count', 'reply'].forEach(
       id => el(id).replaceChildren()
     );
@@ -189,7 +190,8 @@
       const messages = {
         404: 'This item is no longer available. Refresh the workspace.',
         409: 'The item changed or expired. Refresh before trying again.',
-        422: 'Check your entries and use IDs for tasks you own.'
+        422: path.startsWith('/api/bookings/legacy/') ?
+          'Check the event time zone and UTC offset.' : 'Check your entries and use IDs for tasks you own.'
       };
       throw new RequestError(messages[response.status] ||
         'The service is unavailable. Refresh to verify the result before retrying.');
@@ -492,6 +494,113 @@
     }
   }
 
+  function closeLegacy() {
+    el('legacy').replaceChildren();
+    el('legacy').hidden = true;
+    el('legacy-toggle').setAttribute('aria-expanded', 'false');
+    el('legacy-toggle').textContent = 'Review missing time zones';
+  }
+  function legacyTime(wall, zone, offset) {
+    // Round-trip the explicitly chosen instant. Both occurrences of a repeated
+    // hour are valid, but a skipped hour cannot round-trip with any offset.
+    if (!/^(UTC|[A-Za-z_]+\/[A-Za-z_0-9+/-]+)$/.test(zone) ||
+        !/^[+-](?:[01]\d|2[0-3]):[0-5]\d$/.test(offset) || offset === '-00:00') return;
+    const instant = new Date(wall + offset);
+    try {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+      }).formatToParts(instant);
+      const local = Object.fromEntries(parts.map(p => [p.type, p.value]));
+      const day = [local.year, local.month, local.day].join('-');
+      const time = [local.hour, local.minute, local.second].join(':');
+      if (day + 'T' + time === wall.slice(0, 19)) {
+        // A JavaScript Date truncates PostgreSQL's fractional seconds to milliseconds.
+        return instant.toISOString().slice(0, 19) + wall.slice(19) + 'Z';
+      }
+    } catch {
+      // Unknown IANA zone or invalid date. Leave the event unchanged.
+    }
+  }
+  function legacyForm(entry) {
+    const form = node('form');
+    form.autocomplete = 'off';
+    const error = node('p');
+    error.setAttribute('role', 'alert');
+    const details = '#' + entry.event_id + ' · ' + entry.wall_time.replace('T', ' ') +
+      ' · ' + entry.duration_minutes + ' minutes';
+    form.append(node('strong', entry.title), node('small', details));
+    for (const [name, label, maxLength] of [
+      ['timezone', 'IANA time zone', 64], ['offset', 'UTC offset (±HH:MM)', 6]
+    ]) {
+      const field = node('label', label);
+      const input = node('input');
+      Object.assign(input, {name, required: true, maxLength, spellcheck: false});
+      field.append(input);
+      form.append(field);
+    }
+    form.append(error, node('button', 'Review time'));
+    form.onsubmit = event => {
+      event.preventDefault();
+      const timezone = form.elements.timezone.value.trim();
+      const offset = form.elements.offset.value.trim();
+      const utc = legacyTime(entry.wall_time, timezone, offset);
+      if (!utc) {
+        error.textContent = 'Check the zone and offset. The local time must exist in that zone.';
+        return;
+      }
+      error.replaceChildren();
+      const start = entry.wall_time + offset;
+      confirmChange('Confirm event time zone?', entry.title + ' · ' + details + '. ' +
+        start + ' in ' + timezone + ' is ' + utc + ' UTC.', 'Confirm time zone', async () => {
+          const result = await api('bookings/legacy/' + pathID(entry.event_id) + '/resolve',
+            {timezone, start, confirmation: 'CONFIRM_TIMEZONE'});
+          if (result.resolved !== true || result.event_id !== entry.event_id) {
+            throw new RequestError('Unable to confirm this event. Review the calendar before retrying.');
+          }
+          el('decision').close();
+          closeLegacy();
+          reviews.clear();
+          plans.clear();
+          showGoals();
+          return 'Event time zone saved. Preview your schedule again to check availability.';
+        });
+    };
+    return form;
+  }
+  async function loadLegacy(beforeId) {
+    const path = 'bookings/legacy' + (beforeId ? '?before_id=' + pathID(beforeId) : '');
+    const page = await api(path);
+    const validId = id => Number.isSafeInteger(id) && id > 0;
+    if (!page.events.every(entry => validId(entry.event_id)) ||
+        (page.next_before_id !== null && !validId(page.next_before_id))) {
+      closeLegacy();
+      throw new RequestError('Cannot review these event IDs safely.');
+    }
+    const list = el('legacy');
+    list.replaceChildren(node('p', page.events.length ?
+      'Enter the original zone and offset, for example Asia/Kolkata and +05:30. ' +
+      'For a repeated hour, choose the offset that was in effect.' : 'No events on this page.'));
+    for (const entry of page.events) list.append(legacyForm(entry));
+    for (const [visible, id, label, cursor] of [
+      [beforeId, 'legacy-newest', 'Newest events', null],
+      [page.next_before_id, 'legacy-older', 'Older events', page.next_before_id]
+    ]) {
+      if (!visible) continue;
+      const control = button(label, () => action(() => loadLegacy(cursor)));
+      control.id = id;
+      list.append(control);
+    }
+    list.hidden = false;
+    el('legacy-toggle').setAttribute('aria-expanded', 'true');
+    el('legacy-toggle').textContent = 'Hide event times';
+    list.focus();
+  }
+  el('legacy-toggle').onclick = () => {
+    if (el('legacy').hidden) action(() => loadLegacy());
+    else closeLegacy();
+  };
+
   el('signin').addEventListener('submit', event => {
     event.preventDefault();
     if (!trustedOrigin || busy || account) return;
@@ -536,6 +645,7 @@
     });
   });
   el('refresh').onclick = () => action(async () => {
+    closeLegacy();
     reviews.forEach((r, id) => { if (r.state === 'completed') reviews.delete(id); });
     await refresh();
     return 'Workspace refreshed.';

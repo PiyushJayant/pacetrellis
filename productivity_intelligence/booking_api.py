@@ -5,7 +5,7 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from productivity_intelligence.config import settings
@@ -76,6 +76,41 @@ class _Inbox(_Strict):
     bookings: list[_Booking] = Field(max_length=50)
 
 
+BrowserID = Annotated[int, Field(strict=True, gt=0, lt=2**53)]
+
+
+class LegacyEvent(_Strict):
+    event_id: BrowserID
+    title: str = Field(max_length=180)
+    wall_time: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$")
+    duration_minutes: PositiveID
+
+
+class LegacyPage(_Strict):
+    events: list[LegacyEvent] = Field(max_length=20)
+    next_before_id: BrowserID | None
+
+
+class ResolveTime(_Strict):
+    confirmation: Literal["CONFIRM_TIMEZONE"]
+    start: str = Field(
+        pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:[0-5]\d)$"
+    )
+    timezone: str = Field(min_length=1, max_length=64)
+
+    @model_validator(mode="after")
+    def check_wall(self):
+        try:
+            zone = ZoneInfo(self.timezone)
+            candidate = datetime.fromisoformat(self.start)
+            local = candidate.astimezone(zone)
+        except (ZoneInfoNotFoundError, OverflowError, ValueError):
+            raise ValueError("Provide a valid source zone and offset.") from None
+        if local.utcoffset() != candidate.utcoffset():
+            raise ValueError("The offset does not match the original wall time.")
+        return self
+
+
 class Book(_Strict):
     confirmation: Literal["BOOK_EVENT"]
 
@@ -109,6 +144,12 @@ async def _command(verb: str, payload: dict) -> dict:
                 result["error"], 503
             )
             raise HTTPException(code, "Booking unavailable. Refresh the calendar and proposals.")
+        if verb == "legacy":
+            return LegacyPage.model_validate(result).model_dump()
+        if verb == "resolve":
+            if result.get("resolved") is not True or result.get("event_id") != payload["event_id"]:
+                raise StorageUnavailable()
+            return {"resolved": True, "event_id": payload["event_id"]}
         if verb == "list":
             inbox = _Inbox.model_validate(result)
             if any(item.state != "pending" for item in inbox.bookings):
@@ -165,6 +206,16 @@ async def propose_event(tool: Any, args: dict[str, Any], tool_context: Any) -> d
 @router.get("")
 async def inbox():
     return await _command("list", {})
+
+
+@router.get("/legacy")
+async def legacy(before_id: Annotated[int | None, Query(gt=0, lt=2**53)] = None):
+    return await _command("legacy", {"before_id": before_id} if before_id else {})
+
+
+@router.post("/legacy/{event_id}/resolve")
+async def resolve_legacy(event_id: int, body: ResolveTime):
+    return await _command("resolve", {"event_id": event_id, **body.model_dump()})
 
 
 @router.post("/study")

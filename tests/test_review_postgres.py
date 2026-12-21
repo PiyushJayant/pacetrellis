@@ -61,6 +61,13 @@ def test_parallel_children_record_only_owned_evidence_and_replan(db):
     assert review(db, "get", handle, tenant=key()) == {"error": "forbidden"}
     lease = review(db, "claim", handle)
     assert review(db, "claim", handle) == {"idle": True}
+    # An unresolved deadline conflict cannot become a recommendation. Only
+    # the learner's own event needs to be pinned before retrying this lease.
+    assert review(db, "calendar", lease) == {"error": "conflict"}
+    cursor.execute(
+        "UPDATE events SET starts_at=(date+time) AT TIME ZONE 'UTC',event_timezone='UTC' "
+        "WHERE created_by_subject_id=%s", (OWNER,),
+    )
     assert review(db, "finish", lease) == {"error": "conflict"}
     assert review(db, "tasks", dict(lease, done=1)) == {"error": "invalid"}
     ready = Barrier(2, timeout=15)

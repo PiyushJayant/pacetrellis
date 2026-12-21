@@ -210,6 +210,17 @@ def test_console_preview_consent_and_retry_through_owner_sql(client, monkeypatch
 
         monkeypatch.setattr(runtime_store, "_tools", {"learning_command": invoke})
         request = {"goal_id": goal["goal_id"]}
+        assert client.post("/api/learning/plan", json=request).status_code == 409
+        event, = client.get(BASE + "/legacy").json()["events"]
+        resolve = BASE + f"/legacy/{event['event_id']}/resolve"
+        data = dict(confirmation="CONFIRM_TIMEZONE", timezone="UTC", start=event["wall_time"]+"Z")
+        for change in ({"timezone": "Unknown/Zone"}, {"start": event["wall_time"]},
+                       {"start": event["wall_time"]+"+05:30"}, {"confirmation": "ok"}):
+            assert client.post(resolve, json=data | change).status_code == 422
+        assert client.post(resolve, json=data).json() == {
+            "resolved": True, "event_id": event["event_id"],
+        }
+        assert client.get(BASE + "/legacy").json()["events"] == []
         preview = client.post("/api/learning/plan", json=request).json()
         (slot,) = preview["slots"]
         proposed = request | {

@@ -140,6 +140,8 @@ async def learning_plan(body: StudyRequest):
         raise HTTPException(403, "Learning plan access denied.") from None
     try:
         result = await execute("learning_inputs", {"goal_id": str(body.goal_id)})
+        if result.get("unresolved_calendar") is True:
+            raise HTTPException(409, "Confirm the source timezone of legacy events first.")
         if result.get("error") in ("not_found", "conflict", "invalid"):
             code = {"not_found": 404, "conflict": 409, "invalid": 422}[result["error"]]
             raise HTTPException(code, "Cannot plan this goal. Review its state and schedule.")

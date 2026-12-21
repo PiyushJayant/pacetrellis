@@ -264,3 +264,84 @@ def test_study_slot_binds_live_goal_task_deadline_and_confirmed_hours(db, start)
     assert booking(db, "approve", approval(local))["state"] == "approved"
     assert scalar(db, "SELECT count(*) FROM events") == 1
     assert scalar(db, "SELECT count(*) FROM tasks WHERE status='done'") == 0
+
+
+def test_legacy_zone_resolution_is_explicit_scoped_and_replayable(db, start):
+    events(db, start + timedelta(hours=4), 45)
+    old = scalar(db, "SELECT id FROM events")
+    assert not scalar(
+        db, "SELECT has_function_privilege('productivity_app',"
+        "'learning_snapshot_command(uuid,uuid,text,jsonb)','EXECUTE')",
+    )
+    assert booking(db, "propose", slot(start)) == CONFLICT
+    legacy = booking(db, "legacy", {})
+    assert legacy["next_before_id"] is None
+    assert legacy["events"][0]["event_id"] == old
+    member = key()
+    db.cursor().execute(
+        "SELECT * FROM provision_tenant_member(%s,%s,%s,'test','learner','member')",
+        (TENANT, OWNER, member),
+    )
+    assert booking(db, "legacy", {}, owner=member)["events"] == []
+    request = dict(event_id=old, start=(start+timedelta(hours=4)).isoformat(),
+                   timezone="UTC", confirmation="CONFIRM_TIMEZONE")
+    assert booking(db, "resolve", request, owner=member) == ABSENT
+    for change in ({"confirmation": "yes"}, {"timezone": "Unknown/Zone"}, {"start": "bad"}):
+        assert booking(db, "resolve", request | change) == INVALID
+    assert booking(db, "resolve", dict(request, start=start.isoformat())) == CONFLICT
+    result = booking(db, "resolve", request)
+    assert result == {"event_id": old, "resolved": True}
+    assert booking(db, "resolve", request) == result
+    assert booking(db, "legacy", {})["events"] == []
+    assert booking(db, "propose", slot(start))["state"] == "pending"
+
+
+def test_dst_gap_and_fold_require_an_actual_offset(db):
+    for wall, offset in (("2030-03-10T02:30:00", None), ("2030-11-03T01:30:00", "-05:00")):
+        event_id = scalar(db, "INSERT INTO events(tenant_id,created_by_subject_id,title,date,time) "
+                          "VALUES(%s,%s,'Study',%s,%s) RETURNING id",
+                          (TENANT, OWNER, wall[:10], wall[11:]))
+        request = dict(event_id=event_id, timezone="America/New_York",
+                       confirmation="CONFIRM_TIMEZONE", start=wall)
+        assert booking(db, "resolve", request) == INVALID
+        assert booking(db, "resolve", dict(request, start=wall+"+01:00")) == CONFLICT
+        if offset:
+            assert booking(db, "resolve", dict(request, start=wall+offset))["resolved"]
+            assert booking(db, "resolve", dict(request, start=wall+"-04:00")) == CONFLICT
+        else:
+            for guess in ("-04:00", "-05:00"):
+                assert booking(db, "resolve", dict(request, start=wall+guess)) == CONFLICT
+    assert scalar(db, "SELECT count(*) FROM events WHERE starts_at IS NOT NULL") == 1
+
+
+def test_undoing_a_task_edit_cannot_revive_stale_consent(db, start):
+    lesson = task(db)
+    goal = call(db, "create", dict(plan(lesson), key=key(), deadline=start.isoformat()))
+    db.cursor().execute("UPDATE task_goals SET deadline=deadline+interval '1 hour'")
+    study = dict(goal_id=goal["goal_id"], version=goal["version"], task_id=lesson)
+    offer = slot(start, study=study)
+    old = booking(db, "propose", offer)
+    db.cursor().execute("UPDATE tasks SET status='done'")
+    db.cursor().execute("UPDATE tasks SET status='pending'")
+    assert booking(db, "approve", approval(old)) == CONFLICT
+    fresh = booking(db, "propose", offer)
+    assert fresh["booking_id"] != old["booking_id"]
+    assert booking(db, "approve", approval(fresh))["state"] == "approved"
+
+
+def test_legacy_keyset_and_exact_proposal_validity_window(db, start):
+    events(db, start - timedelta(days=60), 20, count=21)
+    first = booking(db, "legacy", {})
+    assert len(first["events"]) == 20
+    assert first["next_before_id"] == first["events"][-1]["event_id"]
+    last = booking(db, "legacy", {"before_id": first["next_before_id"]})
+    assert len(last["events"]) == 1 and last["next_before_id"] is None
+    assert last["events"][0]["event_id"] < first["next_before_id"]
+    before = scalar(db, "SELECT clock_timestamp()")
+    proposal = booking(db, "propose", slot(start))
+    expiry = datetime.fromisoformat(proposal["expires_at"])
+    after = scalar(db, "SELECT clock_timestamp()")
+    assert before <= expiry - timedelta(minutes=5) <= after
+    db.cursor().execute("UPDATE calendar_bookings SET expires_at=clock_timestamp()")
+    assert booking(db, "approve", approval(proposal)) == {"error": "expired"}
+    assert booking(db, "propose", slot(start))["booking_id"] != proposal["booking_id"]

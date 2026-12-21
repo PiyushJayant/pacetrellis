@@ -381,3 +381,87 @@ def test_stream_rejects_partial_malformed_and_oversize_responses(tmp_path):
     check(el('reply').textContent === 'private' && new Set(attempts).size === 2,
       'did not reset retry state on pagehide');
     """)
+
+
+def test_legacy_time_requires_explicit_zone_offset_and_confirmation(tmp_path):
+    run_console(tmp_path, """
+    const event = {event_id: 9, title: '<img src="unexpected">', duration_minutes: 45,
+      wall_time: '2030-03-10T02:30:00'};
+    const fold = {...event, event_id: 8, wall_time: '2030-11-03T01:30:00.123456'};
+    const calls = [], decisions = [];
+    routes['/api/bookings/legacy'] = () => {
+      calls.push('first');
+      return {events: [event], next_before_id: 9};
+    };
+    routes['/api/bookings/legacy?before_id=9'] = () => {
+      calls.push('older');
+      return {events: [fold], next_before_id: null};
+    };
+    routes['/api/bookings/legacy/8/resolve'] = options => {
+      check(options.method === 'POST' && !options.headers['Idempotency-Key'], 'wrong command');
+      decisions.push(JSON.parse(options.body));
+      return {resolved: true, event_id: decisions.length === 1 ? 9 : 8};
+    };
+    await signIn();
+    await click('refresh');
+    check(!calls.length, 'loaded legacy entries automatically');
+    await click('legacy-toggle');
+    const list = el('legacy');
+    check(calls.join(',') === 'first' && !list.querySelector('img')
+      && list.textContent.includes(event.title), 'unsafe or missing legacy title');
+    const choose = (zone, offset) => {
+      const form = list.querySelector('form');
+      form.elements.timezone.value = zone;
+      form.elements.offset.value = offset;
+      form.requestSubmit();
+    };
+    const zone = 'America/New_York';
+    check(!list.querySelector('[name=timezone]').value
+      && !list.querySelector('[name=offset]').value, 'assumed a legacy timezone or offset');
+    for (const offset of ['-04:00', '-05:00']) {
+      choose(zone, offset);
+      check(!el('decision').open && list.querySelector('[role=alert]').textContent,
+        'nonexistent local time accepted');
+    }
+    await click('legacy-older');
+    check(calls.join(',') === 'first,older' && !el('legacy-older'), 'wrong cursor');
+    for (const [name, offset] of [['Unknown/City', '-04:00'], [zone, ''], [zone, '-03:00']]) {
+      choose(name, offset);
+      check(!el('decision').open, 'accepted unknown zone or wrong offset');
+    }
+    for (const [offset, utc] of [['-04:00', '05:30:00'], ['-05:00', '06:30:00']]) {
+      choose(zone, offset);
+      const summary = el('description').textContent;
+      check(el('decision').open && [fold.title, zone, fold.wall_time + offset, utc + '.123456Z']
+        .every(detail => summary.includes(detail)), 'missing exact occurrence');
+      if (offset === '-04:00') el('decision').close();
+    }
+    check(!decisions.length, 'resolution sent before approval');
+    await click('agree');
+    check(el('decision').open && el('decision').querySelector('[role=alert]').textContent,
+      'accepted a receipt for another event');
+    await click('agree');
+    const [body] = decisions;
+    check(decisions.length === 2 && JSON.stringify(body) === JSON.stringify(decisions[1])
+      && body.timezone === zone
+      && body.start === fold.wall_time + '-05:00' && body.confirmation === 'CONFIRM_TIMEZONE'
+      && Object.keys(body).length === 3, 'wrong resolution');
+    check(!list.textContent.includes(fold.title), 'retained resolved event');
+    await click('legacy-toggle');
+    check(list.childElementCount && !list.hidden, 'cannot inspect remaining events');
+    await click('legacy-toggle');
+    for (const invalid of [
+      {events: [{...event, event_id: 2 ** 53}], next_before_id: null},
+      {events: [event], next_before_id: 2 ** 53}
+    ]) {
+      routes['/api/bookings/legacy'] = invalid;
+      await click('legacy-toggle');
+      check(list.hidden && !list.childElementCount, 'unsafe event identifier');
+    }
+    routes['/api/bookings/legacy'] = {events: [event], next_before_id: null};
+    await click('legacy-toggle');
+    check(list.childElementCount && !list.hidden, 'cannot reopen event review');
+    await click('exit');
+    check(!list.childElementCount && list.hidden && !el('description').textContent,
+      'retained calendar data on sign-out');
+    """)
