@@ -27,12 +27,12 @@ configure_logging()
 # Force capability discovery during process startup. ADK otherwise imports an
 # agent lazily on the first conversational request, making readiness vacuous.
 from productivity_intelligence.action_api import router as action_router  # noqa: E402
-from productivity_intelligence.review_api import router as review_router  # noqa: E402
+from productivity_intelligence.agent import root_agent as _root_agent  # noqa: E402,F401
 from productivity_intelligence.context_api import router as context_router  # noqa: E402
 from productivity_intelligence.learning_api import router as learning_router  # noqa: E402
-from productivity_intelligence.agent import root_agent as _root_agent  # noqa: E402,F401
 from productivity_intelligence.memory_api import router as memory_router  # noqa: E402
 from productivity_intelligence.privacy_api import router as privacy_router  # noqa: E402
+from productivity_intelligence.review_api import router as review_router  # noqa: E402
 from productivity_intelligence.runtime_store import register_services  # noqa: E402
 from productivity_intelligence.skills import router as skills_router  # noqa: E402
 from productivity_intelligence.status import capabilities  # noqa: E402
