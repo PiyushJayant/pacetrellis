@@ -1,7 +1,10 @@
-"""Authenticated specialist mutations are proposals until an explicit HTTP decision."""
+"""Receipt-backed task and note creates and explicit decisions for sensitive mutations."""
 
+import json
+from datetime import UTC, date, datetime
 from typing import Annotated, Any, Literal
-from uuid import UUID
+from uuid import UUID, uuid5
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -14,7 +17,11 @@ from productivity_intelligence.guardrails import (
     approval_arguments,
     enforce_destructive_confirmation,
 )
-from productivity_intelligence.identity import require_identity
+from productivity_intelligence.identity import (
+    current_subject_token,
+    current_tenant_token,
+    require_identity,
+)
 from productivity_intelligence.runtime_store import StorageUnavailable, execute
 
 router = APIRouter(prefix="/api/approvals", tags=["approvals"])
@@ -24,6 +31,93 @@ Target = Annotated[int, Field(strict=True, ge=1, lt=2**63)]
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+class _TaskCreate(_Strict):
+    title: str = Field(min_length=1, max_length=256, pattern=r"\S")
+    description: str = Field(max_length=4096)
+    priority: Literal["low", "medium", "high"]
+    due_date: str = Field(pattern=r"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2})?$")
+    due_at: str = Field(
+        pattern=r"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
+        r"(?:\.[0-9]{1,6})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9]))?$"
+    )
+
+    @model_validator(mode="after")
+    def normalize_deadline(self):
+        if self.due_date:
+            date.fromisoformat(self.due_date)
+        if self.due_at:
+            instant = datetime.fromisoformat(self.due_at)
+            try:
+                local = instant.astimezone(ZoneInfo(settings.default_timezone))
+                utc = instant.astimezone(UTC)
+            except OverflowError:
+                raise ValueError("Deadline outside the supported date range") from None
+            if self.due_date and local.date().isoformat() != self.due_date:
+                raise ValueError("Inconsistent deadlines")
+            self.due_date = local.date().isoformat()
+            self.due_at = utc.isoformat().replace("+00:00", "Z")
+        return self
+
+
+class _NoteCreate(_Strict):
+    title: str = Field(min_length=1, max_length=256, pattern=r"\S")
+    content: str = Field(min_length=1, max_length=65536, pattern=r"\S")
+    tags: str = Field(max_length=1024)
+
+
+class _Receipt(_Strict):
+    id: Target
+    key: UUID
+    operation: Literal["create_task", "create_note"]
+    replayed: bool = Field(strict=True)
+
+
+async def _create(operation: str, args: dict[str, Any]) -> dict:
+    actor = require_identity()
+    if (
+        settings.auth_mode != "identity_platform" or settings.app_mode != "full"
+        or actor.role not in {"owner", "admin", "member"} or actor.creation_namespace is None
+    ):
+        raise PermissionError
+    model = _TaskCreate if operation == "create_task" else _NoteCreate
+    values = model.model_validate(args, strict=True).model_dump()
+    if any("\x00" in value for value in values.values()):
+        raise ValueError("Invalid text")
+    # An explicit HTTP key buys one effect across retries. Without one, preserve
+    # multi-item turns while collapsing identical calls inside this single request.
+    key = actor.creation_key or uuid5(
+        actor.creation_namespace, json.dumps([operation, values], sort_keys=True)
+    )
+    result = await execute(operation, {
+        "key": str(key), "args": values, "tenant_token": current_tenant_token(),
+        "subject_token": current_subject_token(),
+    })
+    if result == {"error": "conflict"}:
+        return {"status": "blocked", "message": "Create request conflicts with a prior action."}
+    receipt = _Receipt.model_validate(result)
+    if receipt.operation != operation or receipt.key != key:
+        raise StorageUnavailable()
+    if receipt.replayed:
+        return {
+            "id": receipt.id, "replayed": True,
+            "message": "This creation was already recorded. No additional item was created.",
+        }
+    created = {"id": receipt.id, "title": values["title"]}
+    if operation == "create_note":
+        return dict(
+            created, content_preview=values["content"][:180], tags=values["tags"] or "No tags"
+        )
+    local = None
+    if values["due_at"]:
+        local = datetime.fromisoformat(values["due_at"]).astimezone(
+            ZoneInfo(settings.default_timezone)
+        ).strftime("%Y-%m-%d %H:%M")
+    return dict(
+        created, priority=values["priority"], status="pending", due_date=values["due_date"] or None,
+        due_at_local=local, due_timezone=settings.default_timezone,
+    )
 
 
 class Approve(_Strict):
@@ -119,6 +213,15 @@ async def intercept_mutations(tool: Any, args: dict[str, Any], tool_context: Any
     if settings.auth_mode == "disabled":
         return enforce_destructive_confirmation(tool, args, tool_context)
     operation = tool.name
+    if operation in {"create_task", "create_note"}:
+        try:
+            return await _create(operation, args)
+        except Exception:
+            # The write may have committed before a lost reply. Never retry raw SQL.
+            return {
+                "status": "blocked",
+                "message": "Creation could not be confirmed. Check your items before retrying.",
+            }
     if operation not in APPROVAL_TARGETS:
         return None
     try:

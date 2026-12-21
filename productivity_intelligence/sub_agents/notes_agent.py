@@ -25,10 +25,9 @@ def _build_notes_agent() -> LlmAgent | None:
         generate_content_config=gemini_generate_content_config("specialist"),
         name="notes_agent",
         description=(
-            "Handles note-taking with AlloyDB AI vector embeddings. Can create, "
-            "search, list, and delete notes."
+            "Creates, searches, lists and deletes only the user's own notes in AlloyDB."
         ),
-        instruction=f"""You are a note-taking assistant. Notes are stored in AlloyDB
+        instruction=f"""You manage only the current user's own notes. Notes are stored in AlloyDB
 with {settings.embedding_model} vector embeddings for semantic search.
 
 You can:

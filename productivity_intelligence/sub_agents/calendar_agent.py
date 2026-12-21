@@ -6,6 +6,7 @@ Manages calendar events stored in AlloyDB via the MCP Toolbox for Databases.
 from google.adk.agents import LlmAgent
 
 from productivity_intelligence.action_api import approval_instruction, intercept_mutations
+from productivity_intelligence.booking_api import propose_event
 from productivity_intelligence.config import settings
 from productivity_intelligence.context_policy import (
     compact_specialist_history,
@@ -21,6 +22,18 @@ from productivity_intelligence.status import capabilities
 from productivity_intelligence.tools import load_toolset
 
 
+def booking_rule() -> str:
+    if settings.auth_mode == "disabled":
+        return ""
+    return (
+        f"create_event only proposes a future event in {settings.default_timezone}. "
+        "For approval_required show the proposed date, time, zone, title and duration. "
+        "No event has been booked. Only an explicit console booking decision can schedule it. "
+        "Never accept chat as consent or retry a blocked operation automatically. "
+        "When listing bookings, include their saved timezone when present."
+    )
+
+
 def _build_calendar_agent() -> LlmAgent | None:
     calendar_tools = load_toolset("calendar-tools")
     if calendar_tools is None:
@@ -32,10 +45,9 @@ def _build_calendar_agent() -> LlmAgent | None:
         generate_content_config=gemini_generate_content_config("specialist"),
         name="calendar_agent",
         description=(
-            "Handles calendar events and scheduling: create, list, and delete events. "
-            "Events are stored in AlloyDB for PostgreSQL."
+            "Creates, lists and deletes only the user's own calendar events in AlloyDB."
         ),
-        instruction=f"""You are a calendar and scheduling assistant. Events are stored in AlloyDB.
+        instruction=f"""You manage only the current user's own calendar events in AlloyDB.
 
 You can:
 - Create events with title, date (YYYY-MM-DD), time (HH:MM 24-hour), duration
@@ -60,9 +72,10 @@ If a delete returns no row, explain that the event ID was not found.
 
 {CALENDAR_RESPONSE_CONTRACT}
 
-{approval_instruction()}""",
+{approval_instruction()}
+{booking_rule()}""",
         tools=[*calendar_tools, resolve_relative_date, resolve_relative_datetime],
-        before_tool_callback=intercept_mutations,
+        before_tool_callback=[propose_event, intercept_mutations],
         before_model_callback=compact_specialist_history,
         after_model_callback=record_model_usage,
     )

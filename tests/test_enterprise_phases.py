@@ -40,6 +40,8 @@ def test_migrations_are_ordered_unique_and_checksummed():
         "0025_bounded_retention",
         "0026_session_pages",
         "0027_console_tasks",
+        "0028_create_receipts",
+        "0029_calendar_bookings",
     ]
     assert all(len(item.checksum) == 64 for item in migrations)
 

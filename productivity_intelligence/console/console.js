@@ -39,7 +39,7 @@
   class RequestError extends Error {}
   class SessionClosed extends Error {}
   let session = 0;
-  let token = '', selected, goals = [], approvals = [], busy = false, decision;
+  let token = '', selected, goals = [], approvals = [], bookings = [], busy = false, decision;
   const keys = new Map();
   const reviews = new Map();
   const plans = new Map();
@@ -55,6 +55,7 @@
     token = '';
     goals = [];
     approvals = [];
+    bookings = [];
     selected = null;
     decision = null;
     keys.clear();
@@ -145,8 +146,10 @@
   async function refresh(preferred = selected) {
     const snapshot = await api('console/overview');
     const inbox = await api('approvals');
+    const proposals = await api('bookings');
     goals = snapshot.goals;
     approvals = inbox.approvals;
+    bookings = proposals.bookings;
     selected = preferred;
     plans.clear();
     el('updated').textContent = 'Updated ' + new Date(snapshot.updated_at).toLocaleTimeString(
@@ -316,6 +319,16 @@
         const item = node('li');
         item.append(node('small', date(slot.start, plan.timezone) + ' – ' + end),
           node('strong', slot.title || 'Task ' + slot.task_id));
+        item.append(button('Propose this slot', () => action(async () => {
+          await api('bookings/study', {
+            goal_id: g.goal_id, version: plan.version, task_id: slot.task_id, title: slot.title,
+            start: slot.start, timezone: plan.timezone,
+            minutes_per_task: plan.minutes_per_task, daily_limit: plan.daily_limit
+          });
+          await refresh(g.goal_id);
+          el('inbox').querySelector('button')?.focus();
+          return 'Review the proposal in the inbox. Your calendar is unchanged.';
+        })));
         list.append(item);
       }
       panel.append(list);
@@ -324,9 +337,36 @@
   }
 
   function showInbox() {
-    el('count').textContent = approvals.length;
+    el('count').textContent = approvals.length + bookings.length;
     el('inbox').replaceChildren();
-    if (!approvals.length) el('inbox').append(node('p', 'No changes waiting for your approval.'));
+    if (!approvals.length && !bookings.length) {
+      el('inbox').append(node('p', 'No changes waiting for your approval.'));
+    }
+    for (const b of bookings) {
+      const row = node('section');
+      const controls = group('row');
+      const when = date(b.start, b.timezone) + ' (' + b.timezone + ') for ' +
+        b.duration_minutes + ' minutes';
+      const study = b.study ? 'Study task #' + b.study.task_id + '. ' : '';
+      const details = study + when + '. Start in UTC ' + new Date(b.start).toISOString();
+      for (const approve of [true, false]) {
+        const label = approve ? 'Book event' : 'Decline';
+        controls.append(button(label, () => confirmChange(label + '?',
+          details + '. Title ' + b.title + (b.description ? '. Description ' + b.description : ''),
+          label, async () => {
+            await api('bookings/' + pathID(b.booking_id) + (approve ? '/approve' : '/decline'),
+              { confirmation: approve ? 'BOOK_EVENT' : 'DECLINE' }, true);
+            el('decision').close();
+            reviews.clear();
+            await refresh();
+            return approve ? 'Event booked.' : 'Booking declined.';
+          }), approve ? 'primary' : 'plain'));
+      }
+      row.append(node('strong', b.title), node('p', details));
+      if (b.description) row.append(node('p', b.description));
+      row.append(node('small', 'Expires ' + date(b.expires_at)), controls);
+      el('inbox').append(row);
+    }
     for (const a of approvals) {
       const op = a.operation.replaceAll('_',' ') + (a.status ? ' to ' + a.status.replaceAll('_',' ') : '');
       const text = op[0].toUpperCase() + op.slice(1);

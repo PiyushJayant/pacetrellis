@@ -14,7 +14,7 @@ import re
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, Iterator, Mapping
 
 import google.auth.transport.requests
@@ -55,6 +55,9 @@ class RequestIdentity:
     external_subject: str
     issuer: str
     role: str
+    # Chat write controls are request metadata, never identity claims or model inputs.
+    creation_key: uuid.UUID | None = field(default=None, compare=False, repr=False)
+    creation_namespace: uuid.UUID | None = field(default=None, compare=False, repr=False)
 
 
 _current_identity: ContextVar[RequestIdentity | None] = ContextVar(
@@ -323,6 +326,15 @@ async def identity_middleware(request: Request, call_next):
         keys = request.headers.getlist("idempotency-key")
         if len(keys) > 1 or (keys and "," in keys[0]):
             return JSONResponse({"detail": "Ambiguous operation key"}, status_code=400)
+        chat = request.scope["path"] in {"/run", "/run_sse"}
+        creation_key = None
+        if chat and keys:
+            try:
+                creation_key = uuid.UUID(keys[0])
+                if str(creation_key) != keys[0].lower():
+                    raise ValueError
+            except ValueError:
+                return JSONResponse({"detail": "Expected a UUID operation key"}, status_code=400)
         try:
             identity = await run_in_threadpool(_verifier.verify, credential)
         except (GoogleAuthError, ValueError, TypeError):
@@ -345,7 +357,10 @@ async def identity_middleware(request: Request, call_next):
                 issuer=identity.issuer,
                 external_subject=identity.external_subject,
             )
-            identity = replace(identity, role=authoritative_role)
+            identity = replace(
+                identity, role=authoritative_role, creation_key=creation_key,
+                creation_namespace=uuid.uuid4() if chat else None,
+            )
         except MembershipDeniedError:
             LOGGER.info(
                 "Rejected inactive tenant membership",

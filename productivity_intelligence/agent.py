@@ -51,15 +51,15 @@ if settings.app_mode == "full" and settings.auth_mode == "identity_platform":
 
 AGENT_CAPABILITIES = {
     "task_agent": (
-        "Tasks, to-dos, assignments, and work items stored in AlloyDB.",
+        "The user's own tasks, to-dos, assignments, and work items stored in AlloyDB.",
         '"create/list/update/delete task"',
     ),
     "notes_agent": (
-        "Notes, ideas, and semantic note search powered by AlloyDB AI.",
+        "The user's own notes, ideas, and semantic note search powered by AlloyDB AI.",
         '"create/search/list/delete note"',
     ),
     "calendar_agent": (
-        "Meetings, events, appointments, and scheduling in AlloyDB.",
+        "The user's own meetings, events, appointments, and scheduling in AlloyDB.",
         '"schedule/create/list event or meeting"',
     ),
     "analytics_agent": (

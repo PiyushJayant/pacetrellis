@@ -33,10 +33,9 @@ def _build_task_agent() -> LlmAgent | None:
         generate_content_config=gemini_generate_content_config("specialist"),
         name="task_agent",
         description=(
-            "Handles task management: create, list, update status, and delete tasks. "
-            "Tasks are stored in AlloyDB for PostgreSQL."
+            "Creates, lists, updates and deletes only the user's own tasks in AlloyDB."
         ),
-        instruction=f"""You are a task management assistant. You manage tasks stored in AlloyDB.
+        instruction=f"""You manage only the current user's own tasks stored in AlloyDB.
 
 You can:
 - Create tasks with a title, description, priority (low/medium/high), and optional

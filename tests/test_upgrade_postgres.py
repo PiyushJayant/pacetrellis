@@ -51,7 +51,7 @@ def upgrade(database):
     baseline = migrations[:MERGED_COUNT]
     assert migration_manifest_sha256(baseline) == MERGED_MANIFEST
     pending = [item.version for item in migrations[MERGED_COUNT:]]
-    assert pending[-1] == "0027_console_tasks"
+    assert pending[-1] == "0029_calendar_bookings"
     with closing(connect(database)) as deployer:
         deployer.autocommit = True
         cursor = deployer.cursor()
@@ -91,7 +91,10 @@ def test_upgrade_from_merged_release_preserves_data_and_pending_actions():
         # through their original connection, including pre-upgrade receipts.
         upgrade(database)
         assert scalar(db, "SELECT to_jsonb(n) FROM notes n") == note
-        assert scalar(db, "SELECT to_jsonb(e) FROM events e") == event
+        assert scalar(db, "SELECT to_jsonb(e) FROM events e") == {
+            **event, "starts_at": None, "event_timezone": None,
+        }
+        assert scalar(db, "SELECT count(*) FROM create_receipts") == 0
         assert session(db, "session_get") == history
         assert session(db, "session_page", num_recent_events=1) == {
             **history, "before_version": None,

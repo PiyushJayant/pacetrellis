@@ -48,6 +48,7 @@ def test_dispatch_group_has_only_its_private_entry_point(db):
         ("productivity_dispatch", "SELECT runtime_command(NULL,NULL,'session_list','{}')"),
         ("productivity_dispatch", "SELECT * FROM dispatch_jobs"),
         ("productivity_dispatch", "SELECT * FROM tasks"),
+        ("productivity_dispatch", "SELECT create_command(NULL,NULL,'create_batch','{}')"),
         ("productivity_dispatch", "SELECT learning_command(NULL,NULL,'learning_inputs','{}')"),
     ):
         db.cursor().execute(f"SET LOCAL ROLE {role}")

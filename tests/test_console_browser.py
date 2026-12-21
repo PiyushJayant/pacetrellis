@@ -43,7 +43,8 @@ const click = async id => {
 };
 const routes = {
   '/api/console/overview': {updated_at: '2030-01-01T12:00:00Z', goals: []},
-  '/api/approvals': {approvals: []}
+  '/api/approvals': {approvals: []},
+  '/api/bookings': {bookings: []}
 };
 let bearer = 'demo';
 window.fetch = async (url, options) => {
@@ -151,4 +152,50 @@ def test_task_picker_order_limits_and_data_cleanup(tmp_path):
     check(submitted.task_ids.join(',') === '1,21', 'wrong submitted plan order');
     await click('exit');
     check(!el('task-list').childElementCount && !el('ids').value, 'tasks retained at sign-out');
+    """)
+
+
+def test_booking_requires_confirmation_for_exact_displayed_slot(tmp_path):
+    run_console(tmp_path, """
+    const proposal = {
+      title: 'Joins <img src="unexpected">', description: 'Write examples',
+      start: '2030-03-04T11:30:00Z', timezone: 'Asia/Kolkata', duration_minutes: 45,
+      study: {goal_id: crypto.randomUUID(), version: 3, task_id: 17},
+      expires_at: '2030-03-04T10:05:00Z', state: 'pending', event_id: null
+    };
+    const submitted = [];
+    for (const [label, action, confirmation] of [
+      ['Book event', 'approve', 'BOOK_EVENT'], ['Decline', 'decline', 'DECLINE']
+    ]) {
+      const booking_id = crypto.randomUUID();
+      routes['/api/bookings'] = {bookings: [{...proposal, booking_id}]};
+      routes['/api/bookings/' + booking_id + '/' + action] = options => {
+        check(options.method === 'POST', 'expected a decision command');
+        check(options.body === JSON.stringify({confirmation}), 'unexpected decision payload');
+        submitted.push(options.headers['Idempotency-Key']);
+        routes['/api/bookings'] = {bookings: []};
+        return {};
+      };
+      await signIn();
+      const inbox = el('inbox');
+      check(!inbox.querySelector('img'), 'title interpreted as markup');
+      const initial = submitted.length;
+      const choose = () => [...inbox.querySelectorAll('button')]
+        .find(button => button.textContent === label).click();
+      choose();
+      check(el('decision').open, 'missing decision dialog');
+      const summary = el('description').textContent;
+      for (const detail of ['#17', '45 minutes', proposal.timezone, proposal.title,
+        proposal.description, new Date(proposal.start).toISOString()]) {
+        check(summary.includes(detail), 'incomplete decision details');
+      }
+      el('decision').close();
+      check(submitted.length === initial, 'cancelled decision sent');
+      choose();
+      await click('agree');
+      check(submitted.length === initial + 1 && submitted.at(-1), 'missing keyed decision');
+      check(!el('decision').open && !inbox.querySelector('button'), 'stale proposal');
+      await click('exit');
+    }
+    check(new Set(submitted).size === 2, 'two different operations shared a key');
     """)
