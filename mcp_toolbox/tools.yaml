@@ -671,6 +671,18 @@ tools:
     statement: >
       SELECT public.task_goal_command($1::uuid, $2::uuid, $3::text, $4::jsonb)::text AS result;
 
+  quota_command:
+    kind: postgres-sql
+    source: alloydb-productivity
+    description: Private tenant quota reservations and model usage settlement
+    parameters:
+      - {name: tenant_id, type: string, description: Server tenant}
+      - {name: subject_id, type: string, description: Server subject}
+      - {name: operation, type: string, description: Internal operation}
+      - {name: payload, type: string, description: Validated JSON}
+    statement: >
+      SELECT public.quota_command($1::uuid, $2::uuid, $3::text, $4::jsonb)::text AS result;
+
   create_command:
     kind: postgres-sql
     source: alloydb-productivity
@@ -840,6 +852,7 @@ toolsets:
     - task_goal_command
 
   private-runtime:
+    - quota_command
     - create_command
     - console_command
     - learning_command

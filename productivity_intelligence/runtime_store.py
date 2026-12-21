@@ -28,6 +28,7 @@ _SERVICES = {
     "review": "review_command",
     "action": "action_command",
     "create": "create_command",
+    "quota": "quota_command",
     "session": "runtime_command",
     "artifact": "runtime_command",
     "workflow": "workflow_command",

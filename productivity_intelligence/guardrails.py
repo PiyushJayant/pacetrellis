@@ -2,8 +2,28 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from typing import Any
+
+# Only side-effect free operations share the identical-read limit. Every call,
+# including agent transfers, writes and approval proposals, uses the total limit.
+READ_TOOLS = frozenset({
+    "list_tasks", "list_notes", "list_events", "search_notes_semantic",
+    "resolve_relative_date", "resolve_relative_datetime", "resolve_reporting_period",
+    "get_productivity_trends", "load_memory", "search_note_evidence",
+    "read_goal_review", "propose_task_plan",
+})
+
+
+def read_fingerprint(name: str, args: dict[str, Any]) -> bytes | None:
+    """Group exact JSON reads without retaining raw tool arguments."""
+    if name not in READ_TOOLS:
+        return None
+    encoded = json.dumps((name, args), sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode("ascii")).digest()
+
 
 DESTRUCTIVE_TOOL_ID_ARGUMENT = {
     "delete_task": "task_id",

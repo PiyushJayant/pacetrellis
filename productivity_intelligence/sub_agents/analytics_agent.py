@@ -5,6 +5,7 @@ from google.adk.agents import LlmAgent
 from productivity_intelligence.analytics_tools import get_productivity_trends
 from productivity_intelligence.config import settings
 from productivity_intelligence.context_policy import (
+    check_tool_budget,
     compact_specialist_history,
     record_model_usage,
 )
@@ -12,6 +13,7 @@ from productivity_intelligence.date_tools import resolve_reporting_period
 from productivity_intelligence.model_config import gemini_generate_content_config
 from productivity_intelligence.response_contract import ANALYTICS_RESPONSE_CONTRACT
 from productivity_intelligence.status import capabilities
+from productivity_intelligence.tenant_quota import reserve_model, reserve_tool, settle_model
 
 
 def _build_analytics_agent() -> LlmAgent:
@@ -49,8 +51,9 @@ interpreted period, and clearly identify periods with no activity.
 
 {ANALYTICS_RESPONSE_CONTRACT}""",
         tools=[resolve_reporting_period, get_productivity_trends],
-        before_model_callback=compact_specialist_history,
-        after_model_callback=record_model_usage,
+        before_tool_callback=[check_tool_budget, reserve_tool],
+        before_model_callback=[compact_specialist_history, reserve_model],
+        after_model_callback=[record_model_usage, settle_model],
     )
     capabilities.mark_loaded("analytics_agent")
     return agent

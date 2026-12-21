@@ -9,6 +9,7 @@ from google.adk.agents import LlmAgent
 from productivity_intelligence.action_api import approval_instruction, intercept_mutations
 from productivity_intelligence.config import settings
 from productivity_intelligence.context_policy import (
+    check_tool_budget,
     compact_specialist_history,
     record_model_usage,
 )
@@ -19,6 +20,7 @@ from productivity_intelligence.date_tools import (
 from productivity_intelligence.model_config import gemini_generate_content_config
 from productivity_intelligence.response_contract import TASK_RESPONSE_CONTRACT
 from productivity_intelligence.status import capabilities
+from productivity_intelligence.tenant_quota import reserve_model, reserve_tool, settle_model
 from productivity_intelligence.tools import load_toolset
 
 
@@ -65,9 +67,9 @@ If an update or delete returns no row, explain that the task ID was not found.
 
 {approval_instruction()}""",
         tools=[*task_tools, resolve_relative_date, resolve_relative_datetime],
-        before_tool_callback=intercept_mutations,
-        before_model_callback=compact_specialist_history,
-        after_model_callback=record_model_usage,
+        before_tool_callback=[check_tool_budget, reserve_tool, intercept_mutations],
+        before_model_callback=[compact_specialist_history, reserve_model],
+        after_model_callback=[record_model_usage, settle_model],
     )
     capabilities.mark_loaded("task_agent")
     return agent

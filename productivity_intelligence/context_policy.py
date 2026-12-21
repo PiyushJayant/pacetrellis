@@ -1,4 +1,4 @@
-"""Privacy-conscious specialist history compaction and model-usage telemetry."""
+"""Request-scoped model and tool budgets, history compaction and usage telemetry."""
 
 from __future__ import annotations
 
@@ -8,13 +8,17 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
+from uuid import UUID, uuid4
 
 from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 
 from productivity_intelligence.config import settings
+from productivity_intelligence.guardrails import read_fingerprint
 
 LOGGER = logging.getLogger("productivity.model")
+MAX_TOOL_CALLS = 24
+MAX_IDENTICAL_READS = 2
 
 
 @dataclass
@@ -23,6 +27,17 @@ class _StreamUsage:
     outputs: int = 0
     tokens: int = 0
     cost: Decimal = Decimal(0)
+    key: str = field(default_factory=lambda: str(uuid4()), repr=False)
+    reported: int = 0
+    # Keep the event alive for this request so Python cannot reuse its id.
+    actions: Any = field(default=None, repr=False)
+
+
+def _stream_id(context: Any) -> int | str:
+    # ADK constructs fresh callback contexts around the same response event.
+    # A late update from one call must not settle a later call by the same agent.
+    actions = getattr(context, "actions", None)
+    return id(actions) if actions is not None else context.agent_name
 
 
 @dataclass
@@ -32,13 +47,25 @@ class ModelBudget:
     started: float
     invocation: str | None = None
     calls: int = 0
+    tool_calls: int = 0
+    reads: dict[bytes, int] = field(default_factory=dict, repr=False)
+    tool_stop: str | None = None
     tokens: int = 0
     cost: Decimal = Decimal(0)
-    # ADK agents here run sequentially. Keep independent stream counters per agent.
-    streams: dict[str, _StreamUsage] = field(default_factory=dict)
+    streams: dict[int | str, _StreamUsage] = field(default_factory=dict, repr=False)
+    namespace: UUID = field(default_factory=uuid4, repr=False)
 
-    def exhausted(self) -> str | None:
-        if self.calls >= settings.agent_max_model_calls:
+    def stream(self, context: Any) -> _StreamUsage | None:
+        return self.streams.get(_stream_id(context))
+
+    def exhausted(self, *, for_tool: bool = False) -> str | None:
+        if self.tool_stop:
+            return self.tool_stop
+        # The final allowed model call may issue tools. At the tool cap a
+        # model can still summarize results unless it attempts another tool.
+        if for_tool and self.tool_calls >= MAX_TOOL_CALLS:
+            return "tool_calls"
+        if not for_tool and self.calls >= settings.agent_max_model_calls:
             return "calls"
         if time.monotonic() - self.started >= settings.agent_max_elapsed_seconds:
             return "elapsed"
@@ -48,13 +75,33 @@ class ModelBudget:
             return "cost"
         return None
 
-    def charge(self, agent: str, usage: Any) -> None:
+    def reserve_tool(self, name: str, args: dict[str, Any]) -> str | None:
+        """Reserve before any I/O. ADK's parallel tasks share this request object.
+
+        No await separates the checks and increments on the request event loop.
+        A failed or intercepted tool still consumes its reservation.
+        """
+        reason = self.exhausted(for_tool=True)
+        if reason:
+            return reason
+        try:
+            key = read_fingerprint(name, args)
+        except (TypeError, ValueError, RecursionError):
+            return "invalid_read"
+        if key is not None:
+            count = self.reads.get(key, 0)
+            if count >= MAX_IDENTICAL_READS:
+                return "repeated_read"
+            self.reads[key] = count + 1
+        self.tool_calls += 1
+        return None
+
+    def charge(self, stream: _StreamUsage, usage: Any) -> None:
         def count(name: str) -> int:
             return max(0, getattr(usage, name, None) or 0)
 
         # A final response may repeat a total but omit the stream's breakdown.
         # Cached prompt tokens are already included. Count thoughts as output.
-        stream = self.streams[agent]
         inputs = max(
             stream.inputs, count("prompt_token_count") + count("tool_use_prompt_token_count")
         )
@@ -74,11 +121,12 @@ class ModelBudget:
             ) / 1_000_000
         self.tokens += tokens - stream.tokens
         self.cost += cost - stream.cost
-        self.streams[agent] = _StreamUsage(inputs, outputs, tokens, cost)
+        stream.inputs, stream.outputs, stream.tokens, stream.cost = inputs, outputs, tokens, cost
 
     def metrics(self) -> dict[str, object]:
         return {
             "model_calls": self.calls,
+            "tool_calls": self.tool_calls,
             "model_tokens": self.tokens,
             "estimated_cost_usd": (
                 float(self.cost) if settings.model_input_usd_per_million is not None else None
@@ -87,6 +135,22 @@ class ModelBudget:
 
 
 request_budget: ContextVar[ModelBudget | None] = ContextVar("model_budget", default=None)
+
+
+def check_tool_budget(tool: Any, args: dict[str, Any], tool_context: Any) -> dict | None:
+    """Run first in ADK's before-tool chain, ahead of any mutation proposal."""
+    budget = request_budget.get()
+    invocation = getattr(tool_context, "invocation_id", None)
+    if budget is None or (budget.invocation is not None and budget.invocation != invocation):
+        # Never mint a fresh budget inside a parallel tool task.
+        return {"status": "blocked", "message": "No active request budget."}
+    reason = budget.reserve_tool(tool.name, args)
+    if not reason:
+        return None
+    if not budget.tool_stop:
+        budget.tool_stop = reason
+        LOGGER.warning("tool budget exhausted", extra={"budget_limit": reason, **budget.metrics()})
+    return {"status": "blocked", "message": "Request limit reached. This tool did not run."}
 
 
 def check_model_budget(callback_context: Any, llm_request: Any) -> LlmResponse | None:
@@ -111,7 +175,9 @@ def check_model_budget(callback_context: Any, llm_request: Any) -> LlmResponse |
             turn_complete=True,
         )
     budget.calls += 1
-    budget.streams[callback_context.agent_name] = _StreamUsage()
+    budget.streams[_stream_id(callback_context)] = _StreamUsage(
+        actions=getattr(callback_context, "actions", None)
+    )
     return None
 
 
@@ -175,8 +241,8 @@ def record_model_usage(callback_context: Any, llm_response: Any) -> None:
         return
     budget = request_budget.get()
     agent = getattr(callback_context, "agent_name", None)
-    if budget is not None and agent in budget.streams:
-        budget.charge(agent, usage)
+    if budget is not None and agent and (stream := budget.stream(callback_context)):
+        budget.charge(stream, usage)
     if getattr(llm_response, "partial", False):
         return
     LOGGER.info(

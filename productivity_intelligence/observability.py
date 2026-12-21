@@ -54,6 +54,7 @@ class JsonLogFormatter(logging.Formatter):
             "output_tokens",
             "cached_tokens",
             "model_calls",
+            "tool_calls",
             "model_tokens",
             "estimated_cost_usd",
             "budget_limit",

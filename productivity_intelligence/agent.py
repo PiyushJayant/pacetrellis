@@ -10,13 +10,18 @@ from google.adk.tools import load_memory
 
 from productivity_intelligence.config import settings
 from productivity_intelligence.context_api import search_note_evidence
-from productivity_intelligence.context_policy import check_model_budget, record_model_usage
+from productivity_intelligence.context_policy import (
+    check_model_budget,
+    check_tool_budget,
+    record_model_usage,
+)
 from productivity_intelligence.model_config import gemini_generate_content_config
 from productivity_intelligence.response_contract import COMMON_RESPONSE_CONTRACT
 from productivity_intelligence.review_api import read_goal_review
 from productivity_intelligence.skills import propose_task_plan
 from productivity_intelligence.status import capabilities
 from productivity_intelligence.sub_agents.analytics_agent import analytics_agent
+from productivity_intelligence.tenant_quota import reserve_model, reserve_tool, settle_model
 
 EXPECTED_AGENTS = (
     {"analytics_agent"}
@@ -168,6 +173,7 @@ root_agent = LlmAgent(
     instruction=_build_instruction(),
     sub_agents=AVAILABLE_AGENTS,
     tools=ROOT_TOOLS,
-    before_model_callback=check_model_budget,
-    after_model_callback=record_model_usage,
+    before_tool_callback=[check_tool_budget, reserve_tool],
+    before_model_callback=[check_model_budget, reserve_model],
+    after_model_callback=[record_model_usage, settle_model],
 )

@@ -9,6 +9,7 @@ from productivity_intelligence.action_api import approval_instruction, intercept
 from productivity_intelligence.booking_api import propose_event
 from productivity_intelligence.config import settings
 from productivity_intelligence.context_policy import (
+    check_tool_budget,
     compact_specialist_history,
     record_model_usage,
 )
@@ -19,6 +20,7 @@ from productivity_intelligence.date_tools import (
 from productivity_intelligence.model_config import gemini_generate_content_config
 from productivity_intelligence.response_contract import CALENDAR_RESPONSE_CONTRACT
 from productivity_intelligence.status import capabilities
+from productivity_intelligence.tenant_quota import reserve_model, reserve_tool, settle_model
 from productivity_intelligence.tools import load_toolset
 
 
@@ -75,9 +77,11 @@ If a delete returns no row, explain that the event ID was not found.
 {approval_instruction()}
 {booking_rule()}""",
         tools=[*calendar_tools, resolve_relative_date, resolve_relative_datetime],
-        before_tool_callback=[propose_event, intercept_mutations],
-        before_model_callback=compact_specialist_history,
-        after_model_callback=record_model_usage,
+        before_tool_callback=[
+            check_tool_budget, reserve_tool, propose_event, intercept_mutations
+        ],
+        before_model_callback=[compact_specialist_history, reserve_model],
+        after_model_callback=[record_model_usage, settle_model],
     )
     capabilities.mark_loaded("calendar_agent")
     return agent
