@@ -1,0 +1,44 @@
+[
+  {
+    "id": "real_progress_then_completion",
+    "steps": [
+      {"input": "check", "done": [], "notify": null},
+      {"input": "finish_quiz", "done": ["quiz"], "notify": "progress"},
+      {"input": "check", "done": ["quiz"], "notify": null},
+      {"input": "finish_lesson", "done": ["lesson", "quiz"], "notify": "completed", "state": "completed"}
+    ]
+  },
+  {
+    "id": "overdue_once_then_late_completion",
+    "overdue": true,
+    "steps": [
+      {"input": "check", "done": [], "blocker": "overdue", "notify": "blocked"},
+      {"input": "check", "done": [], "blocker": "overdue", "notify": null},
+      {"input": "finish_lesson", "done": ["lesson"], "blocker": "overdue", "notify": "progress"},
+      {"input": "finish_quiz", "done": ["lesson", "quiz"], "notify": "completed", "state": "completed"}
+    ]
+  },
+  {
+    "id": "missing_task_blocks_despite_other_progress",
+    "steps": [
+      {"input": "finish_quiz", "done": ["quiz"], "notify": "progress"},
+      {"input": "delete_lesson", "done": ["quiz"], "blocker": "missing_task", "notify": "blocked"},
+      {"input": "check", "done": ["quiz"], "blocker": "missing_task", "notify": null},
+      {"input": "cancel", "done": ["quiz"], "state": "cancelled", "notify": null}
+    ]
+  },
+  {
+    "id": "cancel_before_first_check",
+    "steps": [
+      {"input": "cancel", "done": [], "state": "cancelled", "notify": null}
+    ]
+  },
+  {
+    "id": "bounded_polling_no_progress",
+    "max_checks": 2,
+    "steps": [
+      {"input": "check", "done": [], "notify": null},
+      {"input": "check", "done": [], "notify": "failed", "state": "failed", "failure_reason": "budget_exhausted"}
+    ]
+  }
+]
