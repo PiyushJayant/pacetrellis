@@ -43,6 +43,7 @@ Usage: setup/phase5.sh ACTION
   migrate    run authenticated database migrations
   deploy     deploy candidate revisions without bypassing checks
   verify     run authenticated cloud smoke tests
+  runtime-probe [OUTPUT_PATH]  check the approved candidate's authenticated runtime reads
   promote    promote the verified candidate to 100 percent traffic
   rollback   send 100 percent traffic to an explicit prior revision
   security   provision enabled CMEK and VPC-SC controls
@@ -89,6 +90,17 @@ EOF
     require_command gcloud
     validate_config
     bash "${SCRIPT_DIR}/datastream_setup.sh" status
+    ;;
+  runtime-probe)
+    export -n SMOKE_ID_TOKEN
+    require_command gcloud
+    require_phase5_acknowledgement
+    validate_config
+    (
+      cd "${REPO_ROOT}"
+      export SMOKE_ID_TOKEN
+      "${PYTHON_BIN}" -m setup.runtime_probe --execute --evidence "${2:-runtime-probe.json}"
+    )
     ;;
   identity|provision|build|migrate|deploy|verify|promote|rollback|security|privacy|privacy-erase|native|cdc-provision|cdc-start|cdc-pause|cdc-reconcile|load|monitoring-validate|dr-ha|dr-pitr|dr-cleanup|full)
     require_command gcloud
