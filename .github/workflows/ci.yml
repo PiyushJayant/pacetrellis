@@ -40,16 +40,7 @@ jobs:
           cache: pip
       - run: pip install -r requirements-dev.txt
       - run: ruff check .
-      - run: >-
-          mypy main.py productivity_intelligence
-          setup/bigquery_setup.py setup/migrate.py setup/init_env.py
-          setup/lifecycle.py setup/evaluate_contracts.py setup/smoke_test.py
-          setup/migration_runner.py setup/privacy_job.py
-          setup/native_bigquery_setup.py setup/evaluate_cdc_trigger.py
-          setup/cdc_contract.py setup/cdc_database.py setup/cdc_reconcile.py
-          setup/identity_setup.py setup/load_test.py
-          setup/dr_contract.py setup/observability_contract.py
-          setup/observability_inventory.py setup/phase3_validate.py
+      - run: mypy main.py productivity_intelligence setup
       - run: pytest
       - name: Build offline Phase 3 delivery evidence
         run: python -m setup.phase3_validate --evidence phase3-evidence.json
