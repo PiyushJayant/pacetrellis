@@ -11,8 +11,10 @@ The [persistent agent design](docs/architecture/persistent-agents.md) compares t
 six patterns with the current implementation. The [task workflow runbook](docs/PERSISTENT_TASKS.md)
 covers the first authenticated API, migrations 0008–0009, restart and replay
 tests, and open release checks. [Persistent runtime operations](docs/PERSISTENT_RUNTIME.md)
-covers migrations 0010-0015, tenant-scoped ADK storage, workflows, skills, preferences,
+covers migrations 0010-0022, tenant-scoped ADK storage, workflows, skills, preferences,
 watches and the optional private worker. Scheduled execution is off by default.
+[Runtime phases 6–12](docs/RUNTIME_PHASES_6_12.md) cover approval decisions,
+parallel reviews, note search, study planning, the console and release checks.
 
 > This is a public demonstration application. Do not enter personal, confidential,
 > regulated, or production data. The assistant is public for judging; its MCP

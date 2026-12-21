@@ -1,25 +1,30 @@
 # Persistent runtime implementation and operations
 
-Updated 21 December 2026. See the [original audit](architecture/persistent-agents.md), [goal API](PERSISTENT_TASKS.md) and [release evidence](RELEASE_READINESS.md). Cloud execution remains disabled. The [enterprise release gates](IMPLEMENTATION_PHASES.md) still apply.
+Updated 21 December 2026. See the [original audit](architecture/persistent-agents.md), [goal API](PERSISTENT_TASKS.md), [Phases 6–12](RUNTIME_PHASES_6_12.md) and [release evidence](RELEASE_READINESS.md). Cloud execution remains disabled. The [enterprise release gates](IMPLEMENTATION_PHASES.md) still apply.
 
 ## What a learner can do
 
 Choose existing tasks for lessons and a quiz. Set a deadline and check budget. Ask for a suggested plan and explicitly launch an ordered or parallel workflow. The worker reads task status, detects missing or overdue work, saves progress and records a notice when the result changes. Only a user command can approve the workflow's task update. A terminal goal has no next check.
 
-A child job has one capability, `task_agent.observe_task_status`. It runs a deterministic database check with zero model calls. It checks completion and ownership. The review step cannot grade an answer or establish learning quality. Notes, Calendar and Analytics retain their interactive specialists. Calendar events can also feed watches. No external connectors, recursive launches, email or push delivery are enabled.
+A scheduled workflow child has one capability, `task_agent.observe_task_status`. It runs a deterministic database check with zero model calls. It checks completion and ownership. An explicitly requested goal review compares task progress with calendar conflicts. A study plan previews free slots before the deadline. Neither feature grades answers or establishes learning quality. Notes, Calendar and Analytics retain their interactive specialists. Calendar events can also feed watches. No external connectors, recursive launches, email or push delivery are enabled.
 
 ## Phase ledger
 
-Each row builds on the preceding foundation. Rehearse the ordered manifest on a clean database and an upgraded copy before release.
+The current manifest runs through 0022. Rehearse the ordered manifest on a clean database and an upgraded copy before release.
 
 | Phase | Implementation | Compatibility and local exit | Recovery |
 |---|---|---|---|
 | 0 | Membership policy in 0008, identity and tool guards, candidate smoke and promotion. | Negative access and release tests passed. Existing API names remain. | Retain previous digests and stop promotion on failed smoke. |
-| 1 | 0010, `main.py`, `runtime_store.py`, `session_store.py`, `artifact_store.py`. ADK 1.36.1 services use private Toolbox. | The same user and session IDs in two tenants remain isolated. A fresh process reads its own history. Stale revisions and revocation fail in `test_session_postgres.py`. | Withdraw affected traffic. Preserve rows and quarantine ambiguous legacy sessions. |
+| 1 | 0010, `main.py`, `runtime_store.py`, `session_store.py`, `artifact_store.py`. ADK 1.40.0 services use private Toolbox. | The same user and session IDs in two tenants remain isolated. A fresh process reads its own history. Stale revisions and revocation fail in `test_session_postgres.py`. | Withdraw affected traffic. Preserve rows and quarantine ambiguous legacy sessions. |
 | 2 | The 0009 task slice precedes 0011. `workflows.py` and `workflow_command` add a versioned graph, leases, receipts and a final join. | One graph per goal. Flat goals retain their API. Concurrent claims, cycles, missed responses, expiry and cancellation pass in `test_workflow_postgres.py` and `test_task_goal_postgres.py`. | Pause the parent. Read the last checkpoint and receipt before retry. |
 | 3 | 0012, `dispatch.py`, private Toolbox scan and worker. Task changes wake due work. | Default off. `test_dispatch.py` simulates Google transport and OIDC. `test_dispatch_postgres.py` tests SQL redelivery and terminal stop. | Pause Scheduler and queue. Reconcile job UUID, generation and receipt. |
 | 4 | 0013–0015, `memory_api.py`, `watch.py`, `skills.py`, `agent.py`. | No implicit writes or subscriptions. Tests cover scope, corrections, expiry, consolidation, opt-in, quiet hours, mute, unsubscribe and two pinned templates. | Stop scans, withdraw affected routes and keep prior versioned definitions. |
 | 5 | `test_runtime_acceptance.py`, `test_runtime_evaluations.py`, `test_runtime_load.py`, `setup/runtime_metrics.sql`, `setup/runtime_monitoring.py`, `setup/dispatch_plan.py`. | Local scenario and duplicate tests must pass. Plans emit JSON offline. Live accuracy, capacity, alerting and restore objectives require separate evidence. | Keep triggers paused through recovery and reconciliation. |
+| 6 | 0016, `Dockerfile.dispatch-toolbox`, `mcp_toolbox/dispatch.yaml`. | The dispatch group has a dedicated entry point. Test denial for the application role and inspect the offline IAM plan. | Pause triggers and isolate the worker. Keep the role separation. |
+| 7 | 0017–0018, `action_api.py`, `review_api.py`. | Require an explicit approve or decline decision for specialist deletions and task status changes. Only complete, consistent reviews publish a recommendation. | Inspect decision receipts and expired leases before retrying. |
+| 8 | 0019, `context_api.py`, `context_policy.py`. | Check note ownership, result limits and the optional embedding gate. | Disable context embeddings and retain lexical search. |
+| 9 | 0020, `learning_api.py`. | Check deadlines, calendar conflicts, daylight saving transitions and partial capacity. | Withdraw previews without changing calendar entries. |
+| 10 | 0021, `console_api.py`, `console/`. | Verify the data-free shell and bearer-protected overview separately. | Withdraw the console and keep the individual API routes available. |
 
 ## Runtime and trust boundaries
 
@@ -35,16 +40,17 @@ flowchart TD
   Suggest --> MCP
   MCP --> DB["PostgreSQL facts, leases and receipts"]
   Clock["Paused Scheduler"] --> Scan["Private scanner"]
-  Scan --> MCP
+  Scan --> DispatchMCP["Private dispatch Toolbox"]
+  DispatchMCP --> DB
   Scan --> Queue["Cloud Tasks"]
   Queue --> Worker["Private task status worker"]
-  Worker --> MCP
+  Worker --> DispatchMCP
   DB --> Inbox["Owner inbox and checkpoints"]
 ```
 
 The authenticated ADK service URI is `productivity://private`. App, subject, tenant and membership scope precede access to session state and artifacts. Session IDs use 1–128 ASCII letters, digits, hyphens or underscores. App state stays private to the membership. Each session uses a revision marker and unique event IDs. Re-read on conflict. An old handle cannot append to a recreated session. Artifacts accept text or inline data up to 512 KiB of serialized part data. A `user:` filename shares data only across sessions within the membership.
 
-Private operations are absent from model toolsets. The HTTP service verifies credentials and supplies IDs. The database checks active tenant, subject and membership in the transaction. SQL trusts the service's identity binding. Do not grant users direct Toolbox access. The shared application database role can execute the scanner function. Separate credentials and service-level grants require review before activation.
+Private operations are absent from model toolsets. The HTTP service verifies credentials and supplies IDs. The database checks active tenant, subject and membership in the transaction. SQL trusts the service's identity binding. Do not grant users direct Toolbox access. Migration 0016 revokes application access to `dispatch_command`. The `productivity_dispatch` group has no login and can invoke the bounded dispatch function. Provision a separate inheriting login only after review. Neither the assistant nor the worker should be able to call the other service’s Toolbox.
 
 ## Launch and execute
 
@@ -60,6 +66,8 @@ User routes require bearer authentication and a member, admin or owner in full m
 | `POST /api/workflows/{run_id}/advance` | Submit an empty body for one manual batch. Inspect the run before repeating. The flat `check-due` route skips attached graphs. |
 | `POST /api/workflows/{run_id}/retry` | Send the current failed run version, e.g. `{"version":3}`. Up to two retries within the original budget. |
 | `POST /api/task-goals/{goal_id}/commands` | Use the parent version to pause, resume or cancel. Propose an exact task, then approve using its approval UUID, current version and `MARK_TASK_DONE`. The five-minute decision expires on relevant changes. |
+
+Since 0022, the first finish receipt for a nonterminal batch also refreshes the parent goal’s completed task IDs and blockers. A change invalidates outstanding goal approvals and publishes one notice. The claim already consumed a check. Only the final join can complete the goal.
 
 A stale version or conflicting key requires a fresh read. Transport can fail after commit. Reuse the key and inspect persisted state. A terminal workflow cannot be restarted by replaying an old delivery.
 
@@ -88,6 +96,19 @@ Each run has a UUID and a unique goal ID. A step uses run and task IDs, dependen
 
 An index enforces one queued delivery per goal. A scan requests 1–20 envelopes, default 10. The database retains long-range schedules. Reissue uses the same UUID, exponential delay and jitter. Five failed submission windows pause the matching active goal. A name collision never proves completion. Queue payloads contain only `job_id`. Before introducing external actions, persist an intent and destination reference and reconcile uncertain results before sending again.
 
+## Decisions, reviews and study planning
+
+In authenticated full mode, open `/console` on a trusted origin. The console shell and its two assets contain no user data and load without an application token. All console data requests require authentication. Cloud Run ingress and IAM restrictions still apply. Use a short-lived Identity Platform ID token. The console holds it in memory until sign-out or page unload. `GET /api/console/overview` returns at most 100 owner-scoped goals.
+
+| Endpoint | Request and effect |
+|---|---|
+| `GET /api/approvals` | Inspect pending specialist proposals for task status changes or deletion of tasks, notes and calendar events. Direct creation retains its existing behavior. The workflow's goal command approval is separate. |
+| `POST /api/approvals/{approval_id}/approve` or `/decline` | Supply a UUID `Idempotency-Key` and the corresponding `{"confirmation":"APPROVE"}` or `{"confirmation":"DECLINE"}`. A five-minute proposal binds exact target versions. An edited target invalidates approval. A chat reply cannot execute a proposal. |
+| `POST /api/reviews` | Send `{"goal_id":"<uuid>"}` with a UUID `Idempotency-Key`. Read the result at `GET /api/reviews/{review_id}`. |
+| `POST /api/reviews/{review_id}/advance` or `/cancel` | Send an empty body. Advance requests task and calendar observations under a 30-second lease. Three attempts are available. Inspect state after a timeout. Start a fresh review if the result is stale. |
+| `POST /api/context/search` | Send `{"query":"revision","limit":5}` for lexical results from owned notes. The limit is 1–10. Request `"semantic":true` only with operator-approved `ENABLE_CONTEXT_EMBEDDINGS=true`. Treat excerpts as untrusted evidence. Snippets included in ADK chat can remain in session history until expiry or deletion. |
+| `POST /api/learning/plan` | Send `{"goal_id":"<uuid>","minutes_per_task":45,"daily_limit":3}`. For an active goal, preview up to 30 local calendar days within the deadline, using confirmed preferences or UTC and 09:00–18:00 by default. Check missing and unscheduled IDs. No events are booked. |
+
 ## Memory, watches and retention
 
 | Control | Behavior |
@@ -111,7 +132,7 @@ python -m pytest -ra
 python -m pytest --no-cov -s tests/test_runtime_load.py tests/test_runtime_evaluations.py
 python setup/evaluate_contracts.py
 python -m setup.phase3_validate
-python -m setup.dispatch_plan --project test-project --region us-central1 --url https://worker.example.run.app --toolbox-url https://toolbox.example.run.app
+python -m setup.dispatch_plan --project test-project --region us-central1 --url https://worker.example.run.app --toolbox-url https://toolbox.example.run.app --dispatch-toolbox-url https://dispatch-toolbox.example.run.app
 python -m setup.runtime_monitoring --service workflow-dispatch --queue workflow --region us-central1
 ```
 
@@ -120,8 +141,8 @@ The 18 routing and tool cases validate a manifest. Real model outputs require a 
 ## Operations and recovery
 
 1. **Review before activation.** Obtain approval for billing, infrastructure, permissions, secrets and release. Verify cloud suspension. Pin images by digest, test checksums and exercise the actual Toolbox version against an isolated AlloyDB copy. Confirm revocation, deletion and backup policy. Restrict ingress and avoid anonymous access on first deployment.
-2. **Prepare in order.** Review the JSON from `setup.dispatch_plan`. Apply the approved migration sequence, then the compatible private Toolbox, authenticated assistant and separate worker. Keep `ENABLE_WORKFLOW_DISPATCH=false` on the assistant. The worker uses the same image with `uvicorn productivity_intelligence.dispatch:app --app-dir /app/agents --host 0.0.0.0 --port 8080`. Its base environment needs the application's validated settings. Keep both triggers paused.
-3. **Check identities.** Require separate Scheduler and Tasks callers with worker invocation rights. Both use the worker origin as audience. Only Scheduler may POST `/internal/scan`, and only Tasks may POST `/internal/work`. The worker runtime must invoke private Toolbox, enqueue on one queue and act as the Tasks caller. Verify service agents, token issuance and forwarding through Cloud Run on an isolated canary. Confirm denial on swapped identities, expired tokens and public endpoints.
+2. **Prepare in order.** Review the JSON from `setup.dispatch_plan`. Apply the approved migration sequence. Verify application denial at the dispatch entry point. Deploy the compatible application and dispatch Toolboxes at distinct private origins. Use a third origin for the worker. Configure only the dispatch Toolbox with the separate `DISPATCH_DB_USER` login and a pinned `DISPATCH_DB_PASSWORD` secret version. Deploy the authenticated assistant and separate worker. Keep `ENABLE_WORKFLOW_DISPATCH=false` on the assistant. The worker uses the same image with `uvicorn productivity_intelligence.dispatch:app --app-dir /app/agents --host 0.0.0.0 --port 8080`. Its base environment needs the application's validated settings. Keep both triggers paused.
+3. **Check identities.** Require separate Scheduler and Tasks callers with worker invocation rights. Both use the worker origin as audience. Only Scheduler may POST `/internal/scan`, and only Tasks may POST `/internal/work`. The worker runtime must invoke only the dispatch Toolbox, enqueue on one queue and act as the Tasks caller. Verify service agents, token issuance and forwarding through Cloud Run on an isolated canary. Confirm denial on swapped identities, expired tokens and public endpoints.
 4. **Canary.** After approval, enable dispatch only on the private worker. Exercise a synthetic goal and a duplicate job before broad traffic. Begin with the reviewed five-minute UTC schedule, two deliveries per second and four concurrent dispatches. Validate queue age, failures, duplicate counts, p95 latency and inbox contents. Pause on unexpected access, duplicate effects, unbounded backlog or lost receipts.
 5. **Observe.** Review `setup.runtime_monitoring` JSON before creating metrics and a dashboard. `setup/runtime_metrics.sql` is a read-only query for an authorized operator. It reports current counts, queue age, reissues, delivery-to-result and approval p95 and notice volume. Null percentiles indicate absent samples. Use request IDs, operation, agent, job status and elapsed time. Keep names, content, approval data, job IDs and credentials out of metric labels. Distributed tracing through deployed providers and alert delivery require separate verification.
 6. **Budget.** Interactive defaults are 12 model calls, 120 seconds and 65,536 reported tokens per request shared across the supervisor and specialists. Configure both `MODEL_INPUT_USD_PER_MILLION` and `MODEL_OUTPUT_USD_PER_MILLION` to estimate cost. `AGENT_MAX_COST_USD` is optional. Limits stop the next call. In-flight calls, retries or missing usage data can cause overshoot. These settings do not cap the cloud bill.
@@ -132,10 +153,10 @@ The 18 routing and tool cases validate a manifest. Real model outputs require a 
 
 | Priority | Decision or test | Required evidence |
 |---|---|---|
-| P0 | Isolate first deployment and private services. Review shared Toolbox privileges, user identity propagation, authentication and rollback for each image. | A synthetic user can retrieve only their data. Cross-tenant access, forged service tokens and direct public requests all fail. Candidate traffic can be withdrawn independently. |
+| P0 | Isolate first deployment and private services. Review the two Toolbox services’ separate privileges, user identity propagation, authentication and rollback for each image. | A synthetic user can retrieve only their data. Cross-tenant access, forged service tokens and direct public requests all fail. Candidate traffic can be withdrawn independently. |
 | P0 | Rehearse upgrade, erasure, backup restore, secret and dependency scans, and image builds in CI. | Reviewed scan output, verified digests, repeatable no-op migration pass, measured RTO and RPO, and proof that revocations survive recovery. |
 | P1 | Verify traces and dashboards in a private canary. ADK supplies model and specialist spans. `runtime_tracing.py` adds request, Toolbox and dispatch spans. Only W3C traceparent crosses the queue as a tracing header. | In-memory trace tests verify correlation and exception redaction. Inspect actual provider spans for sensitive content before enabling an exporter. Verify alert routing and synthetic redelivery. |
 | P1 | Collect representative labelled quality and load results. | Capture real agent routing, tool choice and grounding. Compare inbox relevance with human labels. Measure sustained throughput and queue delay under retries. |
 | P2 | Extend background execution beyond owned task facts. | Specify one bounded capability and a reconciliation rule per specialist. Rehearse new approval, cancellation and privacy cases before enabling writes. |
 
-No live model quality, cloud queue, OIDC forwarding, AlloyDB rehearsal, image scan, production throughput, restore time or recovery point was measured by the local suite. Both generated plans are offline only.
+No live model quality, cloud queue, OIDC forwarding, AlloyDB rehearsal, image scan, production throughput, restore time or recovery point was measured by the local suite. The dispatch and monitoring plans are offline only.

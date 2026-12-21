@@ -10,6 +10,8 @@ sequence. Its first [task workflow](PERSISTENT_TASKS.md) uses authenticated,
 owner-scoped requests and never wakes cloud resources during local validation.
 The [runtime implementation and operations guide](PERSISTENT_RUNTIME.md) tracks
 the subsequent local phases and the remaining approval-gated release checks.
+See [runtime phases 6–12](RUNTIME_PHASES_6_12.md) for the new console,
+dispatch isolation, candidate evidence and explicit promotion procedure.
 
 ## Phase 0 release baseline
 

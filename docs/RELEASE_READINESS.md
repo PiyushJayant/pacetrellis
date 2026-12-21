@@ -1,6 +1,19 @@
 # Release readiness
 
-## Persistent runtime
+## Runtime release candidate through migration 0022
+
+The [phase 6–12 runbook](RUNTIME_PHASES_6_12.md) describes the new behavior, validation steps and rollback procedure. The earlier measurements below are retained as baselines.
+
+| Area | Evidence from 21 December 2026 | Remaining verification |
+|---|---|---|
+| Application | The pre-0022 regression run passed 638 tests on Windows, Python 3.12.16, ADK 1.40.0 and disposable PostgreSQL 18.3. Application statement coverage was 91%. The nine warnings concerned the HTTP test transport, test client deprecation and experimental ADK credentials. | Verify the exact candidate in [CI](https://github.com/PiyushJayant/productivity-intelligence-platform/pull/1/checks). |
+| Manual progress | After 0022, the 30-test workflow, dispatch, runtime scenario and migration subset passed. It includes three new cases for manual progress, overdue and missing tasks with receipt replay. The counts overlap with the previous regression run. | Confirm manual and scheduled progress on a synthetic deployed goal. |
+| Database | The ordered 0001–0022 manifest has SHA-256 `a37f6777ab0e555ae2a632292ec7dd14b8eaece121c71239eb076d96f1b48709`. The fixtures require an empty second pass. | Rehearse an upgrade from the deployed version, least-privilege grants and isolated recovery with revocation reconciliation. |
+| Engineering checks | Ruff, mypy on 67 files, pip consistency, Bash syntax and offline Phase 3 validation passed. [CI run 50863517639](https://github.com/PiyushJayant/productivity-intelligence-platform/actions/runs/50863517639) passed the dependency audit, secret scan and four image builds on the console revision. | Require a green run on the latest commit. Review the new dispatch image and service credentials separately. |
+| Console | A simulated client signed in, displayed goals and approvals, rendered untrusted text safely, previewed a schedule and signed out without durable token storage. | Test browser layout, accessibility and live authentication. |
+| Cloud | The offline candidate plan reports no cloud access and no pass. Simulated promotion tests cover evidence rejection, revision drift, failed smoke, missing files and nonproduction settings. | Obtain separate approval for provisioning, real identity and load checks, backup restoration, release and traffic switching. |
+
+## Persistent runtime baseline through migration 0015
 
 **21 December 2026 local regression** — 460 passed, zero skipped and eight warnings in 231.65 seconds. Measured Python statement coverage was 90% on Windows, Python 3.12.16 and isolated loopback PostgreSQL 18.3. The warnings concerned the intercepted HTTP test transport and ADK's experimental in-memory credential service. PostgreSQL initialization also printed restricted-token warnings. The test server ran in the foreground, shut down and its temporary data was discarded.
 
