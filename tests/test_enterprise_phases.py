@@ -30,6 +30,7 @@ def test_migrations_are_ordered_unique_and_checksummed():
         "0015_skills",
         "0016_dispatch_isolation",
         "0017_action_approvals",
+        "0018_goal_reviews",
     ]
     assert all(len(item.checksum) == 64 for item in migrations)
 

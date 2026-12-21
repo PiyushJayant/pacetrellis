@@ -22,6 +22,7 @@ _LOG = logging.getLogger(__name__)
 _lock = threading.Lock()
 _tools: dict[str, Any] = {}
 _SERVICES = {
+    "review": "review_command",
     "action": "action_command",
     "session": "runtime_command",
     "artifact": "runtime_command",
