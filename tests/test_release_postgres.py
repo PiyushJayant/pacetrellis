@@ -52,7 +52,7 @@ def operational_database():
     try:
         control.execute(f"CREATE DATABASE {database}")
         created = True
-        for role in ("app", "analytics", "privacy", "cdc"):
+        for role in ("app", "analytics", "privacy", "cdc", "dispatch"):
             control.execute(f"CREATE ROLE productivity_{role} NOLOGIN")
             created_roles.append(role)
         connection = connect(database)

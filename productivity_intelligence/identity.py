@@ -304,10 +304,17 @@ async def identity_middleware(request: Request, call_next):
     if settings.auth_mode == "disabled":
         identity = _demo_identity()
     else:
-        authorization = request.headers.get("authorization", "")
-        scheme, _, credential = authorization.partition(" ")
-        if scheme.lower() != "bearer" or not credential:
+        authorizations = request.headers.getlist("authorization")
+        if len(authorizations) != 1:
             return _unauthorized()
+        scheme, _, credential = authorizations[0].partition(" ")
+        valid_token = re.fullmatch(r"[A-Za-z0-9._~+/=-]{1,8192}", credential)
+        if scheme.lower() != "bearer" or not valid_token:
+            return _unauthorized()
+        # Avoid interpreting different identities or receipts at proxy and app boundaries.
+        keys = request.headers.getlist("idempotency-key")
+        if len(keys) > 1 or (keys and "," in keys[0]):
+            return JSONResponse({"detail": "Ambiguous operation key"}, status_code=400)
         try:
             identity = await run_in_threadpool(_verifier.verify, credential)
         except (GoogleAuthError, ValueError, TypeError):

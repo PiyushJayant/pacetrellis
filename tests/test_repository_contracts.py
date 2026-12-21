@@ -51,6 +51,17 @@ def test_toolbox_configuration_is_valid_and_parameterized():
         for toolset in ("task-tools", "notes-tools", "calendar-tools")
         for name in config["toolsets"][toolset]
     }
+    private = set(config["toolsets"]["private-runtime"])
+    assert private.isdisjoint(agent_tools)
+    assert "action_command" in private
+    for name in private:
+        tool = config["tools"][name]
+        assert [p["name"] for p in tool["parameters"]] == [
+            "tenant_id", "subject_id", "operation", "payload"
+        ]
+        assert tool["statement"].strip() == (
+            f"SELECT public.{name}($1::uuid, $2::uuid, $3::text, $4::jsonb)::text AS result;"
+        )
     assert not agent_tools & {
         "memory_command",
         "watch_command",
@@ -92,6 +103,29 @@ def test_toolbox_configuration_is_valid_and_parameterized():
             int(position) for position in re.findall(r"\$(\d+)", tool["statement"])
         }
         assert positions == set(range(1, len(parameter_names) + 1))
+
+
+def test_dispatch_toolbox_has_its_own_manifest_image_and_credentials():
+    assistant = (ROOT / "mcp_toolbox/tools.yaml").read_text(encoding="utf-8")
+    assert "dispatch_command" not in assistant and "DISPATCH_DB_" not in assistant
+    config = yaml.safe_load((ROOT / "mcp_toolbox/dispatch.yaml").read_text(encoding="utf-8"))
+    assert set(config["tools"]) == {"dispatch_command"}
+    assert config["toolsets"] == {"private-dispatch": ["dispatch_command"]}
+    tool = config["tools"]["dispatch_command"]
+    assert [p["name"] for p in tool["parameters"]] == ["operation", "payload"]
+    assert tool["statement"].strip() == (
+        "SELECT public.dispatch_command($1::text, $2::jsonb)::text AS result;"
+    )
+    assert set(config["sources"]) == {tool["source"]}
+    source = config["sources"][tool["source"]]
+    assert source["user"] == "${DISPATCH_DB_USER}"
+    assert source["password"] == "${DISPATCH_DB_PASSWORD}"
+    image = (ROOT / "Dockerfile.dispatch-toolbox").read_text(encoding="utf-8")
+    toolbox = (ROOT / "Dockerfile.toolbox").read_text(encoding="utf-8")
+    assert image.splitlines()[0] == toolbox.splitlines()[0]
+    assert "COPY mcp_toolbox/dispatch.yaml /app/dispatch.yaml" in image
+    assert "--tools-file=/app/dispatch.yaml" in image
+    assert "tools.yaml" not in image and "dispatch.yaml" not in toolbox
 
 
 def test_identity_and_tenant_boundary_is_fail_closed():

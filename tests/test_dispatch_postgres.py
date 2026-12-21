@@ -2,15 +2,24 @@
 
 import json
 import os
+from pathlib import Path
 from uuid import UUID
 
+import pg8000.dbapi
 import pytest
+import yaml
 from test_release_postgres import OWNER, TENANT, operational_database
 from test_task_goal_postgres import call, key, plan, scalar, task
 from test_workflow_postgres import definition, workflow
 
 pytestmark = pytest.mark.skipif(
     not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL"
+)
+MANIFEST = yaml.safe_load(
+    (Path(__file__).resolve().parents[1] / "mcp_toolbox/dispatch.yaml").read_text(encoding="utf-8")
+)
+DISPATCH_SQL = (
+    MANIFEST["tools"]["dispatch_command"]["statement"].replace("$1", "%s").replace("$2", "%s")
 )
 
 
@@ -21,12 +30,27 @@ def db():
 
 
 def dispatch(conn, operation, payload):
-    conn.cursor().execute("SET LOCAL ROLE productivity_app")
-    result = scalar(
-        conn, "SELECT dispatch_command(%s,%s::jsonb)", (operation, json.dumps(payload))
-    )
+    conn.cursor().execute("SET LOCAL ROLE productivity_dispatch")
+    result = scalar(conn, DISPATCH_SQL, (operation, json.dumps(payload)))
     conn.commit()
-    return result
+    return json.loads(result)
+
+
+def test_dispatch_group_has_only_its_private_entry_point(db):
+    assert not scalar(db, "SELECT rolcanlogin FROM pg_roles WHERE rolname='productivity_dispatch'")
+    for role, sql in (
+        ("productivity_app", "SELECT dispatch_command('scan','{\"limit\":1}')"),
+        ("productivity_dispatch", "SELECT dispatch_task_command('scan','{\"limit\":1}')"),
+        ("productivity_dispatch", "SELECT runtime_command(NULL,NULL,'session_list','{}')"),
+        ("productivity_dispatch", "SELECT * FROM dispatch_jobs"),
+        ("productivity_dispatch", "SELECT * FROM tasks"),
+    ):
+        db.cursor().execute(f"SET LOCAL ROLE {role}")
+        with pytest.raises(pg8000.dbapi.DatabaseError) as denied:
+            db.cursor().execute(sql)
+        assert denied.value.args[0]["C"] == "42501"
+        db.rollback()
+    assert scan(db) == []
 
 
 def scan(conn, limit=20):

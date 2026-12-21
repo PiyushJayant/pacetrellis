@@ -13,6 +13,12 @@ DESTRUCTIVE_TOOL_ID_ARGUMENT = {
     "delete_event": "event_id",
     "delete_events": "event_ids",
 }
+APPROVAL_TARGETS = {
+    **DESTRUCTIVE_TOOL_ID_ARGUMENT,
+    "update_task_status": "task_id",
+    "update_tasks_status": "task_ids",
+}
+TASK_STATES = ("pending", "in_progress", "done")
 _RESOURCE = {
     "task": r"(?:tasks?|to-?dos?)",
     "note": r"notes?",
@@ -128,3 +134,28 @@ def enforce_destructive_confirmation(
             f"IDs by saying 'Confirm delete {resource} {targets or '<IDs>'}'."
         ),
     }
+
+
+def approval_arguments(operation: str, args: dict[str, Any]) -> dict[str, Any]:
+    """Translate a specialist call into an exact, bounded proposal without identity fields."""
+    field = APPROVAL_TARGETS[operation]
+    update = operation not in DESTRUCTIVE_TOOL_ID_ARGUMENT
+    if set(args) != ({field, "status"} if update else {field}):
+        raise ValueError("Unexpected action fields")
+    value = args[field]
+    if field.endswith("_ids"):
+        if not isinstance(value, str) or len(value) > 1024 or not re.fullmatch(
+            r"[1-9][0-9]{0,18}(?:, *[1-9][0-9]{0,18}){0,31}", value
+        ):
+            raise ValueError("Malformed selection")
+        ids = [int(item) for item in value.split(",")]
+    else:
+        ids = [value]
+    if any(type(i) is not int or not 0 < i < 2**63 for i in ids) or len(set(ids)) != len(ids):
+        raise ValueError("Invalid target IDs")
+    payload: dict[str, Any] = {"operation": operation, "ids": ids}
+    if update:
+        if args["status"] not in TASK_STATES:
+            raise ValueError("Unsupported task status")
+        payload["status"] = args["status"]
+    return payload

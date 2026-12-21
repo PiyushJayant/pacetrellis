@@ -9,6 +9,7 @@ from setup.dispatch_plan import main, plan
 ARGS = {
     "project": "test-project", "region": "us-central1",
     "url": "https://worker.example.run.app", "toolbox_url": "https://toolbox.example.run.app",
+    "dispatch_toolbox_url": "https://dispatch-toolbox.example.run.app",
 }
 
 
@@ -30,7 +31,20 @@ def test_offline_command_is_inert_and_ignores_environment(monkeypatch, capsys):
     ]
     env = service["environment_overrides"]
     assert env["ENABLE_WORKFLOW_DISPATCH"] == "false" and env["DISPATCH_QUEUE"] == "workflow"
-    assert env["TOOLBOX_URL"] == env["TOOLBOX_AUDIENCE"] == ARGS["toolbox_url"]
+    assert env["TOOLBOX_URL"] == env["TOOLBOX_AUDIENCE"] == ARGS["dispatch_toolbox_url"]
+    private = result["dispatch_toolbox"]
+    assert private["service_account"] != service["service_account"]
+    assert not private["allow_unauthenticated"] and private["min_instances"] == 0
+    assert private["dockerfile"] == "Dockerfile.dispatch-toolbox"
+    assert private["database"]["group"] == "productivity_dispatch"
+    assert private["database"]["password_secret_setting"] == "DISPATCH_DB_PASSWORD"
+    assert private["url"] == env["TOOLBOX_URL"]
+    assert {
+        "resource": private["url"],
+        "role": "roles/run.invoker",
+        "accounts": [service["service_account"]],
+    } in result["iam"]
+    assert ARGS["toolbox_url"] not in json.dumps(result)
     assert result["scheduler"]["paused"] and result["queue"]["paused"]
     assert result["suspend"] and result["rollback"]
 
@@ -61,6 +75,8 @@ def test_distinct_authenticated_targets_and_bounded_dispatch():
     {"project": "bad"}, {"region": "us"}, {"queue": "../../"}, {"queue": "x" * 101},
     {"url": "http://invalid.run.app"}, {"url": ARGS["toolbox_url"]},
     {"url": "https://worker.run.app/scan"}, {"toolbox_url": "https://toolbox.run.app?token=x"},
+    {"dispatch_toolbox_url": ARGS["toolbox_url"]}, {"dispatch_toolbox_url": ARGS["url"]},
+    {"dispatch_toolbox_url": "https://private.run.app/path"},
 ])
 def test_plan_rejects_invalid_targets(override):
     with pytest.raises(ValueError):

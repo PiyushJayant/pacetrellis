@@ -78,6 +78,28 @@ def test_health_is_public_but_application_route_gets_demo_identity():
     assert response.headers["cache-control"] == "no-store"
 
 
+@pytest.mark.parametrize(
+    "headers,expected",
+    [
+        ([("Authorization", "Bearer a"), ("authorization", "Bearer b")], 401),
+        ([("Authorization", "Bearer a, Bearer b")], 401),
+        ([("Authorization", "Bearer " + "a" * 8193)], 401),
+        ([("Authorization", "Bearer a"), ("Idempotency-Key", "a,b")], 400),
+        ([
+            ("Authorization", "Bearer a"), ("Idempotency-Key", "a"), ("idempotency-key", "b")
+        ], 400),
+    ],
+)
+def test_ambiguous_request_headers_fail_before_identity_lookup(monkeypatch, headers, expected):
+    monkeypatch.setattr(
+        identity, "settings", replace(identity.settings, auth_mode="identity_platform")
+    )
+    monkeypatch.setattr(identity._verifier, "verify", lambda _: pytest.fail("token lookup"))
+    app = FastAPI()
+    app.middleware("http")(identity.identity_middleware)
+    assert TestClient(app).post("/api/approvals", headers=headers).status_code == expected
+
+
 def test_identity_mode_rejects_missing_token_and_cross_user_scope(monkeypatch):
     configured = replace(
         identity.settings,

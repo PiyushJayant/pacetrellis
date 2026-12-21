@@ -2,12 +2,12 @@
 
 from google.adk.agents import LlmAgent
 
+from productivity_intelligence.action_api import approval_instruction, intercept_mutations
 from productivity_intelligence.config import settings
 from productivity_intelligence.context_policy import (
     compact_specialist_history,
     record_model_usage,
 )
-from productivity_intelligence.guardrails import enforce_destructive_confirmation
 from productivity_intelligence.model_config import gemini_generate_content_config
 from productivity_intelligence.response_contract import NOTES_RESPONSE_CONTRACT
 from productivity_intelligence.status import capabilities
@@ -52,9 +52,11 @@ about what should be saved. Do not save the user's instruction itself as the
 note body. When the user supplied clear content, infer a concise title if needed,
 use empty tags when omitted, and create the note without redundant questions.
 
-{NOTES_RESPONSE_CONTRACT}""",
+{NOTES_RESPONSE_CONTRACT}
+
+{approval_instruction()}""",
         tools=notes_tools,
-        before_tool_callback=enforce_destructive_confirmation,
+        before_tool_callback=intercept_mutations,
         before_model_callback=compact_specialist_history,
         after_model_callback=record_model_usage,
     )

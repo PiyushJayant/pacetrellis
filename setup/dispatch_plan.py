@@ -10,28 +10,55 @@ import re
 _ORIGIN = r"https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+run\.app"
 
 
-def plan(project: str, region: str, url: str, toolbox_url: str, queue: str = "workflow") -> dict:
+def plan(
+    project: str, region: str, url: str, toolbox_url: str, dispatch_toolbox_url: str,
+    queue: str = "workflow",
+) -> dict:
     """Build a disabled configuration overlay for the approved assistant image."""
     for name, value, pattern in (
         ("project", project, r"[a-z][a-z0-9-]{4,28}[a-z0-9]"),
         ("region", region, r"[a-z]+-[a-z]+[0-9]+"),
         ("url", url, _ORIGIN),
         ("toolbox-url", toolbox_url, _ORIGIN),
+        ("dispatch-toolbox-url", dispatch_toolbox_url, _ORIGIN),
         ("queue", queue, r"[a-zA-Z0-9_-]{1,100}"),
     ):
         if not re.fullmatch(pattern, value):
             raise ValueError(f"Invalid {name}")
-    if url == toolbox_url:
-        raise ValueError("Dispatch and Toolbox must be separate services")
+    if len({url, toolbox_url, dispatch_toolbox_url}) != 3:
+        raise ValueError("The worker and both Toolbox services require distinct origins")
 
     domain = f"@{project}.iam.gserviceaccount.com"
     runtime, scanner, worker = (f"workflow-{name}{domain}" for name in ("runtime", "scan", "work"))
     queue_path = f"projects/{project}/locations/{region}/queues/{queue}"
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "mode": "offline_plan",
         "cloud_change_performed": False,
         "requires_phase5_approval": True,
+        "dispatch_toolbox": {
+            "url": dispatch_toolbox_url,
+            "dockerfile": "Dockerfile.dispatch-toolbox",
+            "image": "approved private dispatch Toolbox image pinned by digest",
+            "manifest": "mcp_toolbox/dispatch.yaml",
+            "service_account": f"workflow-toolbox{domain}",
+            "allow_unauthenticated": False,
+            "min_instances": 0,
+            "port": 5000,
+            "database": {
+                "group": "productivity_dispatch",
+                "login_setting": "DISPATCH_DB_USER",
+                "password_secret_setting": "DISPATCH_DB_PASSWORD",
+                "requires_separate_login": True,
+                "requires_pinned_secret_version": True,
+            },
+            "preconditions": [
+                "Verify migration 0016 and denial of dispatch access by the assistant role.",
+                "Approve a dedicated database login inheriting only productivity_dispatch.",
+                "Grant only this Toolbox service access to the dedicated password secret.",
+                "Verify worker and assistant cannot invoke each other's Toolbox.",
+            ],
+        },
         "service": {
             "image": "approved assistant image pinned by digest",
             "command": ["uvicorn"],
@@ -52,12 +79,12 @@ def plan(project: str, region: str, url: str, toolbox_url: str, queue: str = "wo
                 "ENVIRONMENT": "production", "APP_MODE": "full", "AUTH_MODE": "identity_platform",
                 "DISPATCH_URL": url, "DISPATCH_QUEUE": queue,
                 "DISPATCH_SCHEDULER_SA": scanner, "DISPATCH_TASKS_SA": worker,
-                "TOOLBOX_URL": toolbox_url, "TOOLBOX_AUDIENCE": toolbox_url,
+                "TOOLBOX_URL": dispatch_toolbox_url, "TOOLBOX_AUDIENCE": dispatch_toolbox_url,
             },
         },
         "iam": [
             {"resource": url, "role": "roles/run.invoker", "accounts": [scanner, worker]},
-            {"resource": toolbox_url, "role": "roles/run.invoker", "accounts": [runtime]},
+            {"resource": dispatch_toolbox_url, "role": "roles/run.invoker", "accounts": [runtime]},
             {"resource": queue_path, "role": "roles/cloudtasks.enqueuer", "accounts": [runtime]},
             {"resource": worker, "role": "roles/iam.serviceAccountUser", "accounts": [runtime]},
         ],
@@ -94,7 +121,7 @@ def plan(project: str, region: str, url: str, toolbox_url: str, queue: str = "wo
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("project", "region", "url", "toolbox-url"):
+    for name in ("project", "region", "url", "toolbox-url", "dispatch-toolbox-url"):
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--queue", default="workflow")
     try:

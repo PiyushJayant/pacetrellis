@@ -18,6 +18,7 @@ from setup.migration_runner import (
 )
 
 SUBJECT_NAMESPACE = uuid.UUID("2ea7b872-6bc4-4a37-9a58-75fd18d94086")
+DISPATCH_ROLE = "productivity_dispatch"
 
 
 def required(name: str) -> str:
@@ -45,6 +46,8 @@ def main() -> None:
     analytics_user = required("ANALYTICS_DB_USER")
     privacy_user = required("PRIVACY_DB_USER")
     cdc_user = required("CDC_DB_USER")
+    if DISPATCH_ROLE in {admin_user, app_user, analytics_user, privacy_user, cdc_user}:
+        raise ValueError("The dispatch group cannot be used as a database login")
     taxonomy_version = required("TAXONOMY_VERSION")
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", taxonomy_version):
         raise ValueError("TAXONOMY_VERSION must be a valid SQL identifier")
@@ -129,11 +132,26 @@ def main() -> None:
             analytics_user: quote_identifier(analytics_user, "ANALYTICS_DB_USER"),
             privacy_user: quote_identifier(privacy_user, "PRIVACY_DB_USER"),
             cdc_user: quote_identifier(cdc_user, "CDC_DB_USER"),
+            DISPATCH_ROLE: quote_identifier(DISPATCH_ROLE, "dispatch group"),
         }
         for role, identifier in role_identifiers.items():
             cursor.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,))
             if cursor.fetchone() is None:
                 cursor.execute(f"CREATE ROLE {identifier} NOLOGIN")
+
+        # Never take over an existing login, privileged group or indirect grant.
+        # The dispatch login and its secret are separate release-time decisions.
+        cursor.execute(
+            "SELECT 1 FROM pg_roles d WHERE d.rolname = %s AND ("
+            "d.rolcanlogin OR d.rolsuper OR d.rolcreatedb OR d.rolcreaterole "
+            "OR d.rolreplication OR d.rolbypassrls "
+            "OR EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member=d.oid) "
+            "OR EXISTS (SELECT 1 FROM pg_roles a WHERE a.rolname IN (%s,%s,%s,%s) "
+            "AND pg_has_role(a.oid,d.oid,'MEMBER')))",
+            (DISPATCH_ROLE, app_user, analytics_user, privacy_user, cdc_user),
+        )
+        if cursor.fetchone() is not None:
+            raise RuntimeError("Unsafe database membership or privileges on the dispatch group")
 
         replacements = {
             "__EMBEDDING_DIMENSIONS__": str(embedding_dimensions),

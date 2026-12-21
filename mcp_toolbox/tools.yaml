@@ -642,6 +642,18 @@ tools:
     statement: >
       SELECT public.task_goal_command($1::uuid, $2::uuid, $3::text, $4::jsonb)::text AS result;
 
+  action_command:
+    kind: postgres-sql
+    source: alloydb-productivity
+    description: Private user decisions for pending specialist actions
+    parameters:
+      - {name: tenant_id, type: string, description: Server tenant}
+      - {name: subject_id, type: string, description: Server subject}
+      - {name: operation, type: string, description: Internal operation}
+      - {name: payload, type: string, description: Validated JSON}
+    statement: >
+      SELECT public.action_command($1::uuid, $2::uuid, $3::text, $4::jsonb)::text AS result;
+
   runtime_command:
     kind: postgres-sql
     source: alloydb-productivity
@@ -665,16 +677,6 @@ tools:
       - {name: payload, type: string, description: Validated JSON}
     statement: >
       SELECT public.workflow_command($1::uuid, $2::uuid, $3::text, $4::jsonb)::text AS result;
-
-  dispatch_command:
-    kind: postgres-sql
-    source: alloydb-productivity
-    description: Private scanner and worker. No caller supplied actor or effects.
-    parameters:
-      - {name: operation, type: string, description: Scanner or worker operation}
-      - {name: payload, type: string, description: A limit or an opaque delivery ID}
-    statement: >
-      SELECT public.dispatch_command($1::text, $2::jsonb)::text AS result;
 
   memory_command:
     kind: postgres-sql
@@ -748,9 +750,9 @@ toolsets:
     - task_goal_command
 
   private-runtime:
+    - action_command
     - memory_command
     - watch_command
     - skill_command
-    - dispatch_command
     - workflow_command
     - runtime_command

@@ -1,0 +1,26 @@
+sources:
+  alloydb-dispatch:
+    kind: alloydb-postgres
+    project: ${GOOGLE_CLOUD_PROJECT}
+    region: ${ALLOYDB_REGION}
+    cluster: ${ALLOYDB_CLUSTER}
+    instance: ${ALLOYDB_INSTANCE}
+    ipType: ${ALLOYDB_IP_TYPE}
+    database: ${ALLOYDB_DATABASE}
+    user: ${DISPATCH_DB_USER}
+    password: ${DISPATCH_DB_PASSWORD}
+
+tools:
+  dispatch_command:
+    kind: postgres-sql
+    source: alloydb-dispatch
+    description: Private scanner and worker. No caller supplied actor or effects.
+    parameters:
+      - {name: operation, type: string, description: Scanner or worker operation}
+      - {name: payload, type: string, description: A limit or an opaque delivery ID}
+    statement: >
+      SELECT public.dispatch_command($1::text, $2::jsonb)::text AS result;
+
+toolsets:
+  private-dispatch:
+    - dispatch_command

@@ -16,7 +16,7 @@ def test_database_identifier_is_strictly_validated():
             quote_identifier(invalid)
 
 
-@pytest.mark.parametrize("dimensions", [768, 512])
+@pytest.mark.parametrize("dimensions", [768, 512, None], ids=["ok", "bad-vector", "unsafe-role"])
 def test_only_emit_verified_evidence_after_postchecks(monkeypatch, tmp_path, capsys, dimensions):
     evidence = tmp_path / "evidence.json"
     monkeypatch.setenv("MIGRATION_EVIDENCE_PATH", str(evidence))
@@ -36,12 +36,18 @@ def test_only_emit_verified_evidence_after_postchecks(monkeypatch, tmp_path, cap
     connector = MagicMock()
     connection = connector.connect.return_value
     cursor = connection.cursor.return_value
-    cursor.fetchone.return_value = [dimensions]
+    # Four application roles and a NOLOGIN group precede the privilege check.
+    cursor.fetchone.side_effect = [None] * 5 + ([None, [dimensions]] if dimensions else [[1]])
     monkeypatch.setattr(migrate, "Connector", lambda: connector)
     monkeypatch.setattr(migrate, "discover_migrations", lambda _: [])
     monkeypatch.setattr(migrate, "plan_migrations", lambda *_: MigrationPlan((), (), (), "test"))
     monkeypatch.setattr(migrate, "apply_migrations", lambda *_: [])
-    if dimensions == 768:
+    if dimensions is None:
+        with pytest.raises(RuntimeError, match="Unsafe database membership"):
+            migrate.main()
+        assert not evidence.exists()
+        assert not any("ALTER ROLE" in call.args[0] for call in cursor.execute.call_args_list)
+    elif dimensions == 768:
         migrate.main()
         result = json.loads(evidence.read_text(encoding="utf-8"))
         assert result["verified"] and result["postchecks_passed"]
@@ -51,5 +57,23 @@ def test_only_emit_verified_evidence_after_postchecks(monkeypatch, tmp_path, cap
         assert not evidence.exists()
         assert "verified" not in capsys.readouterr().out
     assert "pg_advisory_lock" in cursor.execute.call_args_list[0].args[0]
+    statements = [item.args[0] for item in cursor.execute.call_args_list]
+    assert 'CREATE ROLE "productivity_dispatch" NOLOGIN' in statements
+    assert not any('ALTER ROLE "productivity_dispatch"' in sql for sql in statements)
     connection.close.assert_called_once()
     connector.close.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "setting",
+    ["ADMIN_DB_USER", "ALLOYDB_USER", "ANALYTICS_DB_USER", "PRIVACY_DB_USER", "CDC_DB_USER"],
+)
+def test_dispatch_group_is_reserved_and_cannot_become_a_login(monkeypatch, setting):
+    monkeypatch.setattr(
+        migrate, "required", lambda key: "productivity_dispatch" if key == setting else "test"
+    )
+    connector = MagicMock()
+    monkeypatch.setattr(migrate, "Connector", connector)
+    with pytest.raises(ValueError, match="dispatch group"):
+        migrate.main()
+    connector.assert_not_called()
