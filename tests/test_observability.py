@@ -3,12 +3,14 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import replace
+from io import StringIO
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import main
-from productivity_intelligence import identity
+from productivity_intelligence import identity, observability
 from productivity_intelligence.observability import (
     JsonLogFormatter,
     request_observability_middleware,
@@ -66,3 +68,79 @@ def test_log_route_template_excludes_private_ids(caplog):
     assert TestClient(app).get("/goals/private-id").status_code == 200
     records = [r for r in caplog.records if r.name == "productivity.request"]
     assert records[-1].path == "/goals/{goal_id}"
+
+
+@pytest.mark.parametrize("structured", [True, False])
+def test_formatter_removes_third_party_messages_args_and_tracebacks(monkeypatch, structured):
+    stream = StringIO()
+    root, access = logging.getLogger(), logging.getLogger("uvicorn.access")
+    monkeypatch.setattr(root, "handlers", [logging.StreamHandler(stream)])
+    monkeypatch.setattr(root, "level", root.level)
+    monkeypatch.setattr(access, "handlers", [logging.StreamHandler(stream)])
+    monkeypatch.setattr(access, "propagate", False)
+    sdk = logging.getLogger("google.adk.private-agent")
+    monkeypatch.setattr(sdk, "handlers", [])
+    monkeypatch.setattr(sdk, "propagate", False)
+    monkeypatch.setattr(logging, "lastResort", logging.StreamHandler(stream))
+    monkeypatch.setattr(observability, "settings", replace(
+        observability.settings, structured_logging=structured,
+    ))
+    observability.configure_logging()
+    access.warning('%s "%s %s HTTP/%s" %d', "127.0.0.1", "POST",
+                   "/users/private-user?key=private-key", "1.1", 409)
+    try:
+        raise ValueError("private-provider-response")
+    except ValueError:
+        sdk.exception(
+            "Authorization: Bearer %s", "private-token", stack_info=True,
+        )
+    logging.getLogger("productivity.model").warning(
+        "tool budget exhausted", extra={
+            "budget_limit": "repeated_read", "tool_calls": 2,
+            "agent": "private-user", "dispatch_status": "private-credential",
+            "estimated_cost_usd": float("nan"), "path": "/users/private-name",
+            "output_tokens": {"key": "private-value"}, "latency_ms": "private-status",
+        },
+    )
+    output = stream.getvalue()
+    assert "private-" not in output and "NaN" not in output and "Traceback" not in output
+    assert "tool budget exhausted" in output and "repeated_read" in output
+    assert len(output.splitlines()) == 3
+    if structured:
+        assert json.loads(output.splitlines()[-1])["tool_calls"] == 2
+
+
+def test_logger_never_formats_untrusted_arguments_or_literal_text():
+    class Untrusted:
+        def __str__(self):
+            pytest.fail("unsafe interpolation")
+
+    for msg, args in [
+        ("Cannot load Toolbox toolset %s (%s)", (Untrusted(), Untrusted())),
+        ("private-uid Bearer private-token", ()),
+    ]:
+        record = logging.LogRecord("productivity_intelligence.tools", 30, "", 0, msg, args, None)
+        output = JsonLogFormatter().format(record)
+        assert "private-" not in output
+
+
+def test_caller_correlation_value_cannot_inject_log_content(monkeypatch):
+    output = StringIO()
+    logger = logging.getLogger("productivity.request")
+    handler = logging.StreamHandler(output)
+    handler.setFormatter(JsonLogFormatter())
+    monkeypatch.setattr(logger, "handlers", [handler])
+    app = FastAPI()
+    app.middleware("http")(request_observability_middleware)
+
+    @app.get("/private/{record_id}")
+    def sample(record_id: str):
+        return {"ok": True}
+
+    client = TestClient(app)
+    caller = "sensitive.session.credential"
+    response = client.get("/private/user-id", headers={"X-Request-ID": caller})
+    assert response.status_code == 200
+    record = json.loads(output.getvalue())
+    assert record["path"] == "/private/{record_id}"
+    assert record["request_id"] and caller not in output.getvalue()

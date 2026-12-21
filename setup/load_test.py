@@ -4,16 +4,31 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import statistics
+import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from google.cloud import bigquery
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from productivity_intelligence.analytics_contract import (  # noqa: E402
+    EVENT_COUNTS,
+    parse_scan_bytes_per_day,
+    require_query_budget,
+    require_retained_start,
+    validate_rows,
+)
 
 IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,1023}$")
 PROJECT_ID = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
@@ -41,7 +56,9 @@ class LoadTestContract:
             raise ValueError("range_days must be between 1 and 730")
         if not 1 <= self.query_timeout_seconds <= 300:
             raise ValueError("query_timeout_seconds must be between 1 and 300")
-        if self.p95_limit_seconds <= 0 or self.p99_limit_seconds < self.p95_limit_seconds:
+        if not (
+            0 < self.p95_limit_seconds <= self.p99_limit_seconds < math.inf
+        ):
             raise ValueError("latency limits must be positive and p99 must be >= p95")
         if not 0 <= self.max_error_rate_percent <= 100:
             raise ValueError("max_error_rate_percent must be between 0 and 100")
@@ -55,18 +72,25 @@ def percentile(values: list[float], fraction: float) -> float:
     if not values:
         return 0.0
     ordered = sorted(values)
-    rank = max(1, int(len(ordered) * fraction + 0.999999))
+    rank = max(1, math.ceil(len(ordered) * fraction))
     return ordered[rank - 1]
 
 
 def evaluate(
     latencies: list[float], failures: int, contract: LoadTestContract
 ) -> dict[str, object]:
+    contract.validate()
+    if type(failures) is not int or failures < 0 or any(
+        type(t) not in (float, int) or not math.isfinite(t) or t <= 0 for t in latencies
+    ):
+        raise ValueError("Invalid load measurements")
     total = len(latencies) + failures
     error_rate = (failures / total * 100) if total else 100.0
     p95 = percentile(latencies, 0.95)
     p99 = percentile(latencies, 0.99)
     violations: list[str] = []
+    if not latencies or total != contract.samples:
+        violations.append("sample_count")
     if p95 > contract.p95_limit_seconds:
         violations.append("p95_latency")
     if p99 > contract.p99_limit_seconds:
@@ -96,10 +120,22 @@ def run_query(
     sql: str,
     config: bigquery.QueryJobConfig,
     timeout: int,
-) -> float:
-    started = time.monotonic()
-    client.query(sql, job_config=config, location=region).result(timeout=timeout)
-    return time.monotonic() - started
+    start: date,
+    end: date,
+) -> tuple[float, int]:
+    started = time.perf_counter()
+    result = client.query(sql, job_config=config, location=region, job_retry=None).result(
+        timeout=timeout, max_results=(end - start).days + 2
+    )
+    rows = validate_rows(
+        result, start, end, "day", backend="federated", timezone=os.environ["DEFAULT_TIMEZONE"]
+    )
+    if not rows:
+        raise ValueError("No personal activity observed for the load fixture")
+    # A task cohort is another view of the same facts. Counting it again
+    # would allow an undersized fixture to pass.
+    observed = sum(int(row[field]) for row in rows for field in EVENT_COUNTS)
+    return time.perf_counter() - started, observed
 
 
 def _identifier(value: str, label: str) -> str:
@@ -165,8 +201,21 @@ def main() -> None:
     if not args.project or not args.tenant_id or not args.subject_id:
         raise ValueError("project and backend-injected test identities are required")
 
-    end = date.today() + timedelta(days=1)
-    start = end - timedelta(days=contract.range_days)
+    timezone = os.environ["DEFAULT_TIMEZONE"]
+    end = datetime.now(ZoneInfo(timezone)).date()
+    start = end - timedelta(days=contract.range_days - 1)
+    require_retained_start(start, timezone, int(os.environ["PRIVACY_RETENTION_DAYS"]))
+    require_query_budget(
+        contract.range_days, max_days=int(os.environ["ANALYTICS_MAX_RANGE_DAYS"]),
+        timeout_seconds=contract.query_timeout_seconds, max_bytes=contract.maximum_bytes_billed,
+        scan_bytes_per_day=parse_scan_bytes_per_day(os.getenv("ANALYTICS_SCAN_BYTES_PER_DAY")),
+    )
+    release = os.getenv("RELEASE_SHA") or os.getenv("GITHUB_SHA")
+    if release is not None and (
+        not re.fullmatch(r"[0-9a-f]{40}", release) or release == "0" * 40
+        or os.getenv("GITHUB_SHA", release) != release
+    ):
+        raise ValueError("Invalid load release binding")
     sql = (
         f"CALL `{args.project}.{args.dataset}.{args.procedure}`"
         "(@start,@end,'day',@tenant,@subject)"
@@ -181,28 +230,56 @@ def main() -> None:
         use_query_cache=False,
         maximum_bytes_billed=contract.maximum_bytes_billed,
     )
+    config.job_timeout_ms = contract.query_timeout_seconds * 1000
     client = bigquery.Client(project=args.project)
     latencies: list[float] = []
-    failures = 0
-    with ThreadPoolExecutor(max_workers=contract.concurrency) as executor:
-        futures = [
-            executor.submit(
-                run_query,
-                client,
-                args.region,
-                sql,
-                config,
-                contract.query_timeout_seconds,
-            )
-            for _ in range(contract.samples)
-        ]
-        for future in as_completed(futures):
-            try:
-                latencies.append(future.result())
-            except Exception:  # Evidence records counts, never provider error internals.
-                failures += 1
+    sizes: set[int] = set()
+    failures = active = peak = 0
+    lock = threading.Lock()
+
+    def sample() -> tuple[float, int]:
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+        try:
+            return run_query(client, args.region, sql, config,
+                             contract.query_timeout_seconds, start, end)
+        finally:
+            with lock:
+                active -= 1
+
+    began = time.perf_counter()
+    try:
+        with ThreadPoolExecutor(max_workers=contract.concurrency) as executor:
+            futures = [executor.submit(sample) for _ in range(contract.samples)]
+            for future in as_completed(futures):
+                try:
+                    elapsed, count = future.result()
+                except Exception:  # Omit provider internals from evidence.
+                    failures += 1
+                else:
+                    latencies.append(elapsed)
+                    sizes.add(count)
+        duration = time.perf_counter() - began
+    finally:
+        client.close()
     result = evaluate(latencies, failures, contract)
-    result.update({"project": args.project, "region": args.region})
+    verified = sizes == {contract.fixture_events}
+    if not verified:
+        result["status"] = "fail"
+        violations = result["violations"]
+        assert isinstance(violations, list)
+        violations.append("fixture_size")
+    result.update({
+        "project": args.project, "region": args.region, "reporting_timezone": timezone,
+        "start_date": start.isoformat(), "end_date": end.isoformat(),
+        "release_sha": release, "dataset": args.dataset, "procedure": args.procedure,
+        "fixture_size_verified": verified, "fixture_events_observed": (
+            next(iter(sizes)) if len(sizes) == 1 else None
+        ),
+        "elapsed_seconds": duration, "peak_concurrency": peak,
+    })
     write_evidence(result, args.evidence)
     if result["status"] != "pass":
         raise SystemExit(1)

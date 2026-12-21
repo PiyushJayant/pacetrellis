@@ -88,30 +88,52 @@ create_threshold_policy \
   "{\"alignmentPeriod\":\"${MONITORING_ALIGNMENT_SECONDS}s\",\"perSeriesAligner\":\"ALIGN_MAX\",\"crossSeriesReducer\":\"REDUCE_MAX\"}" \
   "${MONITORING_ALLOYDB_CPU_THRESHOLD}"
 
+configure_log_metric() {
+  local metric="$1" filter current action=create
+  local run="resource.type=\"cloud_run_revision\" AND resource.labels.location=\"${REGION}\""
+  local assistant="${run} AND resource.labels.service_name=\"${ASSISTANT_SERVICE_NAME}\""
+  case "${metric}" in
+    startup_failures)
+      filter="${run} AND textPayload:\"STARTUP TCP probe failed\""
+      ;;
+    toolbox_authorization_failures)
+      filter="${run} AND resource.labels.service_name=\"${TOOLBOX_SERVICE_NAME}\" AND (httpRequest.status=401 OR httpRequest.status=403)"
+      ;;
+    mcp_failures)
+      # Private command transports emit INFO with a numeric status. Expected
+      # conflicts and authorization denials are not dependency outages.
+      filter="${assistant} AND ("
+      filter+='(severity>=WARNING AND jsonPayload.logger="productivity_intelligence.tools" '
+      filter+='AND jsonPayload.message:"Cannot load Toolbox toolset") OR '
+      filter+='((jsonPayload.logger="productivity_intelligence.runtime_store" OR '
+      filter+='jsonPayload.logger="productivity_intelligence.task_goals") AND jsonPayload.status=503) OR '
+      filter+='textPayload:"Cannot load Toolbox toolset" OR '
+      filter+='(severity>=ERROR AND (textPayload:"MCP" OR jsonPayload.message:"MCP")))'
+      ;;
+    bigquery_errors)
+      filter="${assistant} AND ("
+      filter+='(severity>=WARNING AND jsonPayload.logger="productivity_intelligence.analytics_tools" '
+      filter+='AND jsonPayload.message="Bounded productivity analytics query failed") OR '
+      filter+='textPayload:"Bounded productivity analytics query failed" OR '
+      filter+='(severity>=ERROR AND (textPayload:"BigQuery" OR jsonPayload.message:"BigQuery")))'
+      ;;
+    *) return 1 ;;
+  esac
+  if current="$(gcloud logging metrics describe "productivity_${metric}" \
+      --project="${PROJECT_ID}" --format='value(filter)' 2>/dev/null)"; then
+    [[ "${current}" != "${filter}" ]] || return 0
+    action=update
+  fi
+  gcloud logging metrics "${action}" "productivity_${metric}" --project="${PROJECT_ID}" \
+    --description="Productivity deployment ${metric//_/ }" --log-filter="${filter}"
+}
+
 for metric in startup_failures toolbox_authorization_failures mcp_failures bigquery_errors; do
-  if [[ "${ENABLE_LOG_METRICS}" != "true" ]]; then
+  if [[ "${ENABLE_LOG_METRICS}" == "true" ]]; then
+    configure_log_metric "${metric}"
+  else
     gcloud logging metrics delete "productivity_${metric}" --project="${PROJECT_ID}" \
       --quiet >/dev/null 2>&1 || true
-    continue
-  fi
-  if ! gcloud logging metrics describe "productivity_${metric}" \
-      --project="${PROJECT_ID}" >/dev/null 2>&1; then
-    case "${metric}" in
-      startup_failures)
-        filter='resource.type="cloud_run_revision" textPayload:"STARTUP TCP probe failed"'
-        ;;
-      toolbox_authorization_failures)
-        filter="resource.type=\"cloud_run_revision\" resource.labels.service_name=\"${TOOLBOX_SERVICE_NAME}\" httpRequest.status>=401 httpRequest.status<404"
-        ;;
-      mcp_failures)
-        filter="resource.type=\"cloud_run_revision\" resource.labels.service_name=\"${ASSISTANT_SERVICE_NAME}\" severity>=ERROR (textPayload:MCP OR jsonPayload.message:MCP)"
-        ;;
-      bigquery_errors)
-        filter="resource.type=\"cloud_run_revision\" resource.labels.service_name=\"${ASSISTANT_SERVICE_NAME}\" severity>=ERROR (textPayload:BigQuery OR jsonPayload.message:BigQuery)"
-        ;;
-    esac
-    gcloud logging metrics create "productivity_${metric}" --project="${PROJECT_ID}" \
-      --description="Productivity deployment ${metric//_/ }" --log-filter="${filter}"
   fi
 done
 

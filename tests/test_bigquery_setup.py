@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import os
+import sys
+from datetime import datetime
+from unittest.mock import Mock
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 from google.api_core.exceptions import NotFound
 from test_release_postgres import OWNER, TENANT, operational_database
 
-from setup import bigquery_setup
+from setup import bigquery_setup, load_test
 
 
 class CompletedQuery:
@@ -123,6 +127,22 @@ def test_federated_payload_is_private_and_distinguishes_cohorts_from_activity(mo
         cursor.execute("SET LOCAL ROLE productivity_analytics")
         cursor.execute(query)
         assert not cursor.fetchall()
+
+
+def test_load_query_uses_an_inclusive_local_range_and_requires_activity(monkeypatch):
+    client = Mock()
+    client.query.return_value.result.return_value = []
+    monkeypatch.setattr(load_test.bigquery, "Client", lambda project: client)
+    monkeypatch.setattr(sys, "argv", ["load_test", "--execute"])
+    for key, value in {
+        "PHASE5_ACTIVE": "true", "LOAD_TEST_RANGE_DAYS": "1", "LOAD_TEST_SAMPLES": "1",
+        "LOAD_TEST_SUBJECT_ID": str(uuid4()), "LOAD_TEST_TENANT_ID": str(uuid4()),
+    }.items():
+        monkeypatch.setenv(key, value)
+    with pytest.raises(SystemExit, match="1"):
+        load_test.main()
+    params = client.query.call_args.kwargs["job_config"].query_parameters
+    assert params[0].value == params[1].value == datetime.now(ZoneInfo("Asia/Kolkata")).date()
 
 
 def test_existing_dataset_cmek_is_reconciled(monkeypatch):

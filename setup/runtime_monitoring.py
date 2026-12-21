@@ -11,20 +11,35 @@ from typing import Any
 
 from setup.observability_contract import ObservabilityContract, from_environment
 
+_SERVICE = re.compile(r"[a-z](?:[a-z0-9-]{0,47}[a-z0-9])?")
+
 
 def manifest(
-    service: str, queue: str, region: str, contract: ObservabilityContract
+    service: str,
+    queue: str,
+    region: str,
+    contract: ObservabilityContract,
+    *,
+    assistant_service: str | None = None,
 ) -> dict[str, Any]:
     contract.validate()
     if not (
-        re.fullmatch(r"[a-z](?:[a-z0-9-]{0,47}[a-z0-9])?", service)
+        _SERVICE.fullmatch(service)
+        and (assistant_service is None or _SERVICE.fullmatch(assistant_service))
+        and assistant_service != service
         and re.fullmatch(r"[A-Za-z0-9_-]{1,100}", queue)
         and re.fullmatch(r"[a-z]+-[a-z]+[0-9]+", region)
     ):
         raise ValueError("Invalid service, queue or region")
     location = f'resource.labels.location="{region}"'
-    run = f'resource.type="cloud_run_revision" AND resource.labels.service_name="{service}"'
-    run = f"{run} AND {location}"
+
+    def run_scope(name: str) -> str:
+        return (
+            f'resource.type="cloud_run_revision" AND resource.labels.service_name="{name}"'
+            f" AND {location}"
+        )
+
+    run = run_scope(service)
     tasks = f'resource.type="cloud_tasks_queue" AND resource.labels.queue_id="{queue}"'
     tasks = f"{tasks} AND {location}"
     log_metrics: list[dict[str, Any]] = []
@@ -65,15 +80,27 @@ def manifest(
         "SUM",
     )
 
-    def logged(title: str, suffix: str, selector: str, field: str = "") -> None:
-        name = f"productivity_{service.replace('-', '_')}_{suffix}"
+    def logged(
+        title: str, suffix: str, selector: str, field: str = "", *,
+        source: str = service, logger: str = "productivity_intelligence.dispatch",
+    ) -> None:
+        name = f"productivity_{source.replace('-', '_')}_{suffix}"
+        scope = run_scope(source)
+        if field:
+            selector += f" AND jsonPayload.{field}:*"
         resource: dict[str, Any] = {
             "name": name,
             "description": title,
-            "filter": f'{run} AND jsonPayload.logger="productivity_intelligence.dispatch" '
-            f"AND {selector}",
+            "filter": f'{scope} AND jsonPayload.logger="{logger}" AND {selector}',
         }
         if field:
+            # Integer tool counts need separate buckets near the cap. Other
+            # distributions cover a much wider range of latencies and batch sizes.
+            buckets = (
+                {"linearBuckets": {"numFiniteBuckets": 32, "width": 1, "offset": -0.5}}
+                if field == "tool_calls"
+                else {"exponentialBuckets": {"numFiniteBuckets": 18, "growthFactor": 2, "scale": 1}}
+            )
             resource.update(
                 metricDescriptor={
                     "metricKind": "DELTA",
@@ -81,18 +108,12 @@ def manifest(
                     "unit": "ms" if field == "latency_ms" else "1",
                 },
                 valueExtractor=f"EXTRACT(jsonPayload.{field})",
-                bucketOptions={
-                    "exponentialBuckets": {
-                        "numFiniteBuckets": 18,
-                        "growthFactor": 2,
-                        "scale": 1,
-                    }
-                },
+                bucketOptions=buckets,
             )
         log_metrics.append(resource)
         chart(
             title,
-            run,
+            scope,
             "logging.googleapis.com/user/" + name,
             "PERCENTILE_95" if field else "RATE",
             "MAX" if field else "SUM",
@@ -128,6 +149,27 @@ def manifest(
             "scan_retry",
             'jsonPayload.workflow_operation="scan.retry"',
         )
+        if assistant_service:
+            # Model callbacks emit cumulative counters at each completion, not
+            # a final request total. A tool stop can also cause a later model
+            # stop, so count only the first blocked tool callback.
+            logged(
+                "Tool reservations observed at model completion p95",
+                "tool_calls",
+                'jsonPayload.message="model response completed"',
+                "tool_calls",
+                source=assistant_service,
+                logger="productivity.model",
+            )
+            for reason, label in (("tool_calls", "tool cap"), ("repeated_read", "repeated read")):
+                logged(
+                    f"Requests stopped by {label} per second",
+                    f"blocked_{reason}",
+                    'severity>=WARNING AND jsonPayload.message="tool budget exhausted" '
+                    f'AND jsonPayload.budget_limit="{reason}"',
+                    source=assistant_service,
+                    logger="productivity.model",
+                )
 
     return {
         "schema_version": 1,
@@ -147,9 +189,13 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     for option in ("service", "queue", "region"):
         parser.add_argument("--" + option, required=True)
+    parser.add_argument("--assistant-service", help="Include model and tool budget metrics")
     parser.add_argument("--evidence", type=Path)
     args = parser.parse_args()
-    plan = manifest(args.service, args.queue, args.region, from_environment())
+    plan = manifest(
+        args.service, args.queue, args.region, from_environment(),
+        assistant_service=args.assistant_service,
+    )
     rendered = json.dumps(plan, indent=2, sort_keys=True) + "\n"
     if args.evidence:
         args.evidence.write_text(rendered, encoding="utf-8")
