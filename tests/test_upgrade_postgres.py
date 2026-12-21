@@ -51,7 +51,7 @@ def upgrade(database):
     baseline = migrations[:MERGED_COUNT]
     assert migration_manifest_sha256(baseline) == MERGED_MANIFEST
     pending = [item.version for item in migrations[MERGED_COUNT:]]
-    assert pending[-1] == "0023_workflow_dispatch"
+    assert pending[-1] == "0025_bounded_retention"
     with closing(connect(database)) as deployer:
         deployer.autocommit = True
         cursor = deployer.cursor()
@@ -108,3 +108,8 @@ def test_upgrade_from_merged_release_preserves_data_and_pending_actions():
         assert dispatch(db, "work", job)["status"] == "completed"
         assert dispatch(db, "work", job)["status"] == "duplicate"
         assert overview(db)["goals"][0]["state"] == "completed"
+
+        # Both signatures must remain callable during the maintenance job rollout.
+        db.cursor().execute("SET LOCAL ROLE productivity_privacy")
+        assert scalar(db, "SELECT rollup_and_purge_activity(90)") == 0
+        assert scalar(db, "SELECT rollup_and_purge_activity(90, 1)") == 0

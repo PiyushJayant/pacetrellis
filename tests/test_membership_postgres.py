@@ -67,6 +67,49 @@ def test_admin_functions_reject_missing_and_revoked_actors():
         )
 
 
+@pytest.mark.parametrize("disable", [True, False])
+def test_privileged_erasure_never_requires_reinstating_a_revoked_member(disable):
+    with operational_database() as connection:
+        cursor = app_cursor(connection)
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "INSERT INTO notes(title, content, tenant_id, created_by_subject_id) "
+            "VALUES ('private', 'lesson', %s, %s)", (TENANT, MEMBER)
+        )
+        cursor.execute("SET LOCAL ROLE productivity_app")
+        cursor.execute(REVOKE, (TENANT, ADMIN, MEMBER))
+        if disable:
+            cursor.execute("RESET ROLE")
+            cursor.execute("UPDATE subjects SET disabled_at=now() WHERE id=%s", (MEMBER,))
+            cursor.execute("SET LOCAL ROLE productivity_app")
+        rejected(cursor, REQUEST, (TENANT, MEMBER, MEMBER))
+        rejected(cursor, REQUEST, (TENANT, ADMIN, OTHER))
+        rejected(cursor, UPDATE, (TENANT, OWNER, MEMBER, "viewer"))
+        cursor.execute(REQUEST, (TENANT, ADMIN, MEMBER))
+        request = cursor.fetchone()[0]
+        cursor.execute("SELECT tenant_actor_role(%s, %s)", (TENANT, MEMBER))
+        assert cursor.fetchone()[0] is None
+        cursor.execute("SET LOCAL ROLE productivity_privacy")
+        cursor.execute(ERASE, (request,))
+        cursor.execute("RESET ROLE")
+        cursor.execute("SELECT count(*) FROM notes WHERE created_by_subject_id=%s", (MEMBER,))
+        assert cursor.fetchone()[0] == 0
+        cursor.execute("SELECT count(*) FROM tenant_memberships WHERE subject_id=%s", (MEMBER,))
+        assert cursor.fetchone()[0] == 0
+        cursor.execute("SELECT status FROM privacy_erasure_requests WHERE id=%s", (request,))
+        assert cursor.fetchone()[0] == "completed"
+
+
+def test_revoked_admin_still_requires_an_owner_for_erasure():
+    with operational_database() as connection:
+        cursor = app_cursor(connection)
+        cursor.execute(UPDATE, (TENANT, OWNER, MEMBER, "admin"))
+        cursor.execute(REVOKE, (TENANT, OWNER, ADMIN))
+        rejected(cursor, REQUEST, (TENANT, MEMBER, ADMIN))
+        cursor.execute(REQUEST, (TENANT, OWNER, ADMIN))
+        assert cursor.fetchone()[2] == "pending"
+
+
 def test_provisioning_preserves_owner_and_global_disablement():
     with operational_database() as connection:
         cursor = app_cursor(connection)

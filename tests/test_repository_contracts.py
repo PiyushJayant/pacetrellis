@@ -89,6 +89,8 @@ def test_toolbox_configuration_is_valid_and_parameterized():
             assert parameter_names[-2:] == ["tenant_id", "subject_id"]
             tenant_index = len(parameter_names) - 1
             actor_index = len(parameter_names)
+            assert f"tenant_id = ${tenant_index}::uuid" in tool["statement"]
+            assert f"created_by_subject_id = ${actor_index}::uuid" in tool["statement"]
             lookup = (
                 f"(SELECT public.tenant_actor_role(${tenant_index}::uuid, "
                 f"${actor_index}::uuid))"

@@ -137,3 +137,75 @@ def test_bootstrap_and_toolbox_role_without_subject_table_access():
         assert not cursor.fetchall()
         connection.rollback()
         cursor.close()
+
+
+@pytest.mark.skipif(not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL")
+def test_personal_specialist_tools_require_both_creator_and_tenant():
+    """Run the actual Toolbox statements, including bulk calls with a mixed selection."""
+    tools = yaml.safe_load(Path("mcp_toolbox/tools.yaml").read_text(encoding="utf-8"))["tools"]
+    peer, other = str(uuid.uuid4()), str(uuid.uuid4())
+    with operational_database() as connection:
+        cursor = connection.cursor()
+        cursor.execute(
+            "SELECT * FROM provision_tenant_member(%s,%s,%s,'test','peer','member')",
+            (TENANT, OWNER, peer),
+        )
+        cursor.execute("INSERT INTO tenants(id,name) VALUES(%s,'other')", (other,))
+        cursor.execute(
+            "INSERT INTO tenant_memberships(tenant_id,subject_id,role) VALUES(%s,%s,'owner')",
+            (other, OWNER),
+        )
+        # Give every synthetic vector a perfect match, so only the ownership
+        # predicates can exclude someone else's notes from semantic search.
+        cursor.execute(
+            "CREATE FUNCTION test_distance(vector,vector) RETURNS double precision "
+            "LANGUAGE sql AS $$ SELECT 0::double precision $$"
+        )
+        cursor.execute(
+            "CREATE OPERATOR public.<=> (LEFTARG=vector,RIGHTARG=vector,FUNCTION=test_distance)"
+        )
+        cursor.execute("SET LOCAL ROLE productivity_app")
+
+        def ids(tool, *args, tenant=TENANT, actor=OWNER):
+            params = (*args, tenant, actor)
+            if tool.startswith("create_"):
+                params += ("a" * 64, "b" * 64)
+            statement = render(tools[tool]["statement"]).replace("${EMBEDDING_MODEL}", "test-model")
+            cursor.execute(statement, params)
+            return [row[0] for row in cursor.fetchall()]
+
+        for kind, fields, query in (
+            ("task", ("Task", "", "medium", "", ""), "all"),
+            ("note", ("Note", "Private", "study"), "study"),
+            ("event", ("Event", "2027-01-01", "10:00", 30, ""), "2027-01-01"),
+        ):
+            create, listing = f"create_{kind}", f"list_{kind}s"
+            (own,) = ids(create, *fields)
+            (theirs,) = ids(create, *fields, actor=peer)
+            (elsewhere,) = ids(create, *fields, tenant=other)
+            assert ids(listing, query) == [own]
+            assert ids(listing, query, actor=peer) == [theirs]
+            assert ids(listing, query, tenant=other) == [elsewhere]
+            if kind == "note":
+                assert ids("search_notes_semantic", "private") == [own]
+                assert ids("search_notes_semantic", "private", actor=peer) == [theirs]
+
+            selection = f"{own},{theirs},{elsewhere}"
+            if kind == "task":
+                assert ids("update_task_status", theirs, "done") == []
+                assert ids("update_task_status", elsewhere, "done") == []
+                assert ids("update_tasks_status", selection, "done") == [own]
+                assert ids(listing, "pending", actor=peer) == [theirs]
+                assert ids(listing, "pending", tenant=other) == [elsewhere]
+            assert ids(f"delete_{kind}", theirs) == []
+            assert ids(f"delete_{kind}", elsewhere) == []
+            assert ids(f"delete_{kind}s", selection) == [own]
+            assert ids(listing, query) == []
+            assert ids(listing, query, actor=peer) == [theirs]
+            assert ids(listing, query, tenant=other) == [elsewhere]
+
+        cursor.execute("SELECT * FROM revoke_tenant_member(%s,%s,%s)", (TENANT, OWNER, peer))
+        assert ids("list_tasks", "all", actor=peer) == []
+        assert ids("list_notes", "", actor=peer) == []
+        assert ids("search_notes_semantic", "private", actor=peer) == []
+        assert ids("list_events", "", actor=peer) == []

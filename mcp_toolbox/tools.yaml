@@ -12,6 +12,9 @@ sources:
 
 tools:
 
+  # Membership grants access to a tenant. Personal records also require
+  # the server-bound creator, including for tenant owners and admins.
+
   # ── Task Tools ────────────────────────────────────────────────────────────────
 
   create_task:
@@ -79,7 +82,7 @@ tools:
     kind: postgres-sql
     source: alloydb-productivity
     description: >
-      List tasks from the database. Pass a specific status to filter
+      List the current user's tasks. Pass a specific status to filter
       (pending, in_progress, done), or pass 'all' for recent tasks. Returns at
       most ${DEFAULT_PAGE_SIZE} records for user-friendly presentation.
     parameters:
@@ -102,9 +105,10 @@ tools:
         created_at
       FROM tasks
       WHERE tenant_id = $2::uuid
+        AND created_by_subject_id = $3::uuid
         AND ($1 = 'all' OR status = $1)
         AND (SELECT public.tenant_actor_role($2::uuid, $3::uuid)) IS NOT NULL
-      ORDER BY created_at DESC
+      ORDER BY created_at DESC, id DESC
       LIMIT ${DEFAULT_PAGE_SIZE};
 
   update_task_status:
@@ -130,6 +134,7 @@ tools:
       UPDATE tasks
       SET status = $2
       WHERE id = $1 AND tenant_id = $3::uuid
+        AND created_by_subject_id = $4::uuid
         AND (SELECT public.tenant_actor_role($3::uuid, $4::uuid)) IN ('owner', 'admin', 'member')
       RETURNING id, title, status;
 
@@ -161,6 +166,7 @@ tools:
         FROM unnest(string_to_array($1, ',')) AS selected(value)
       ) AS requested
       WHERE tasks.id = requested.id AND tasks.tenant_id = $3::uuid
+        AND tasks.created_by_subject_id = $4::uuid
         AND (SELECT public.tenant_actor_role($3::uuid, $4::uuid)) IN ('owner', 'admin', 'member')
       RETURNING tasks.id, tasks.title, tasks.status;
 
@@ -183,6 +189,7 @@ tools:
     statement: >
       DELETE FROM tasks
       WHERE id = $1 AND tenant_id = $2::uuid
+        AND created_by_subject_id = $3::uuid
         AND (SELECT public.tenant_actor_role($2::uuid, $3::uuid)) IN ('owner', 'admin', 'member')
       RETURNING id, title;
 
@@ -210,6 +217,7 @@ tools:
         FROM unnest(string_to_array($1, ',')) AS selected(value)
       ) AS requested
       WHERE tasks.id = requested.id AND tasks.tenant_id = $2::uuid
+        AND tasks.created_by_subject_id = $3::uuid
         AND (SELECT public.tenant_actor_role($2::uuid, $3::uuid)) IN ('owner', 'admin', 'member')
       RETURNING tasks.id, tasks.title;
 
@@ -261,7 +269,7 @@ tools:
     kind: postgres-sql
     source: alloydb-productivity
     description: >
-      Search notes using AlloyDB AI semantic vector similarity. Use for
+      Search the current user's notes using AlloyDB AI vector similarity. Use for
       conceptual queries, not tag filtering. Returns up to 5 relevant notes
       with a cosine relevance score.
     parameters:
@@ -281,20 +289,21 @@ tools:
             AS relevance_score
         FROM notes
         WHERE embedding IS NOT NULL AND tenant_id = $2::uuid
+          AND created_by_subject_id = $3::uuid
           AND (SELECT public.tenant_actor_role($2::uuid, $3::uuid)) IS NOT NULL
       )
       SELECT id, title, content, tags, created_at,
         ROUND(relevance_score::numeric, 3) AS relevance_score
       FROM ranked
       WHERE relevance_score >= 0.50
-      ORDER BY relevance_score DESC
+      ORDER BY relevance_score DESC, id DESC
       LIMIT 5;
 
   list_notes:
     kind: postgres-sql
     source: alloydb-productivity
     description: >
-      List recent notes, optionally filtered by a tag. Pass an empty string for
+      List the current user's notes, optionally filtered by a tag. Pass an empty string for
       all tags. Returns at most ${DEFAULT_PAGE_SIZE} records.
     parameters:
       - name: tag
@@ -310,9 +319,10 @@ tools:
       SELECT id, title, content, tags, created_at
       FROM notes
       WHERE tenant_id = $2::uuid
+        AND created_by_subject_id = $3::uuid
         AND ($1 = '' OR tags ILIKE '%' || $1 || '%')
         AND (SELECT public.tenant_actor_role($2::uuid, $3::uuid)) IS NOT NULL
-      ORDER BY created_at DESC
+      ORDER BY created_at DESC, id DESC
       LIMIT ${DEFAULT_PAGE_SIZE};
 
   delete_note:
@@ -334,6 +344,7 @@ tools:
     statement: >
       DELETE FROM notes
       WHERE id = $1 AND tenant_id = $2::uuid
+        AND created_by_subject_id = $3::uuid
         AND (SELECT public.tenant_actor_role($2::uuid, $3::uuid)) IN ('owner', 'admin', 'member')
       RETURNING id, title;
 
@@ -361,6 +372,7 @@ tools:
         FROM unnest(string_to_array($1, ',')) AS selected(value)
       ) AS requested
       WHERE notes.id = requested.id AND notes.tenant_id = $2::uuid
+        AND notes.created_by_subject_id = $3::uuid
         AND (SELECT public.tenant_actor_role($2::uuid, $3::uuid)) IN ('owner', 'admin', 'member')
       RETURNING notes.id, notes.title;
 
@@ -417,7 +429,7 @@ tools:
     kind: postgres-sql
     source: alloydb-productivity
     description: >
-      List calendar events. Filter by a specific date (YYYY-MM-DD),
+      List the current user's calendar events. Filter by a specific date (YYYY-MM-DD),
       or pass an empty string to list events chronologically. Returns at most
       ${DEFAULT_PAGE_SIZE} records.
     parameters:
@@ -436,9 +448,10 @@ tools:
         duration_minutes, description, created_at
       FROM events
       WHERE tenant_id = $2::uuid
+        AND created_by_subject_id = $3::uuid
         AND (NULLIF($1, '') IS NULL OR date = NULLIF($1, '')::date)
         AND (SELECT public.tenant_actor_role($2::uuid, $3::uuid)) IS NOT NULL
-      ORDER BY date ASC, time ASC
+      ORDER BY date ASC, time ASC, id ASC
       LIMIT ${DEFAULT_PAGE_SIZE};
 
   delete_event:
@@ -460,6 +473,7 @@ tools:
     statement: >
       DELETE FROM events
       WHERE id = $1 AND tenant_id = $2::uuid
+        AND created_by_subject_id = $3::uuid
         AND (SELECT public.tenant_actor_role($2::uuid, $3::uuid)) IN ('owner', 'admin', 'member')
       RETURNING id, title;
 
@@ -487,6 +501,7 @@ tools:
         FROM unnest(string_to_array($1, ',')) AS selected(value)
       ) AS requested
       WHERE events.id = requested.id AND events.tenant_id = $2::uuid
+        AND events.created_by_subject_id = $3::uuid
         AND (SELECT public.tenant_actor_role($2::uuid, $3::uuid)) IN ('owner', 'admin', 'member')
       RETURNING events.id, events.title;
 

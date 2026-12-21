@@ -42,40 +42,57 @@ def _connect(connector: Connector):
 
 
 def run_retention(connection: Any) -> dict[str, int]:
+    """Limit purge and export independently so neither backlog starves the other."""
     batch_size = bounded_integer("PRIVACY_BATCH_SIZE", 1, 10_000)
     max_batches = bounded_integer("PRIVACY_MAX_BATCHES", 1, 1_000)
     retention_days = bounded_integer("PRIVACY_RETENTION_DAYS", 1, 3_650)
     key = required("PSEUDONYMIZATION_KEY")
+    purged = 0
     exported = 0
     batches = 0
-    for _ in range(max_batches):
-        cursor = connection.cursor()
-        cursor.execute("SELECT * FROM list_pending_analytics_export(%s)", (batch_size,))
-        rows = cursor.fetchall()
-        if not rows:
-            connection.commit()
-            break
-        updates = [
-            {
-                "event_id": event_id,
-                "tenant_token": tenant_token(key, tenant_id),
-                "subject_token": subject_token(key, tenant_id, subject_id),
-            }
-            for event_id, tenant_id, subject_id in rows
-        ]
-        cursor.execute(
-            "SELECT apply_activity_export_tokens(%s::jsonb)",
-            (json.dumps(updates, separators=(",", ":")),),
-        )
-        exported += int(cursor.fetchone()[0])
-        batches += 1
-        connection.commit()
-        if len(rows) < batch_size:
-            break
     cursor = connection.cursor()
-    cursor.execute("SELECT rollup_and_purge_activity(%s)", (retention_days,))
-    purged = int(cursor.fetchone()[0])
-    connection.commit()
+    try:
+        for _ in range(max_batches):
+            cursor.execute(
+                "SELECT rollup_and_purge_activity(%s, %s)", (retention_days, batch_size)
+            )
+            deleted = int(cursor.fetchone()[0])
+            connection.commit()
+            purged += deleted
+            if deleted < batch_size:
+                break
+
+        for _ in range(max_batches):
+            cursor.execute(
+                "SELECT * FROM list_pending_analytics_export(%s, %s)",
+                (batch_size, retention_days),
+            )
+            rows = cursor.fetchall()
+            if not rows:
+                connection.commit()
+                break
+            updates = [
+                {
+                    "event_id": event_id,
+                    "tenant_token": tenant_token(key, tenant_id),
+                    "subject_token": subject_token(key, tenant_id, subject_id),
+                }
+                for event_id, tenant_id, subject_id in rows
+            ]
+            cursor.execute(
+                "SELECT apply_activity_export_tokens(%s::jsonb)",
+                (json.dumps(updates, separators=(",", ":")),),
+            )
+            exported += int(cursor.fetchone()[0])
+            connection.commit()
+            batches += 1
+            if len(rows) < batch_size:
+                break
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        cursor.close()
     return {"exported": exported, "purged": purged, "batches": batches}
 
 
