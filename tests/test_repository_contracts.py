@@ -427,7 +427,9 @@ def test_complete_suspend_is_reversible_and_quiesces_request_driven_cost():
     assert '"${ASSISTANT_SERVICE_NAME}" 0' in suspend
     assert '"${TOOLBOX_SERVICE_NAME}" 0' in suspend
     assert "suspend_alloydb" in suspend
-    assert "restore_assistant_public_access" in resume
+    assert "if ! production_release; then\n    restore_assistant_public_access\n  fi" in resume
+    assert resume.count("restore_assistant_public_access") == 1
+    assert 'COST_PROFILE=${COST_PROFILE},BIGQUERY_DATASET=' in deploy
     assert "resume_alloydb" in resume
     assert 'if [[ "${ENABLE_SCHEDULED_PRIVACY}" == "true" ]]' in resume
     assert 'instances+=("${ALLOYDB_READ_POOL}")' in deploy

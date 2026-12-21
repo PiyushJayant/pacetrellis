@@ -23,7 +23,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: phase5-${{ github.ref }}
+  group: phase5-production
   cancel-in-progress: false
 
 jobs:
@@ -33,6 +33,8 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
@@ -43,7 +45,14 @@ jobs:
         if: contains(fromJSON('["migrate","deploy","verify","promote"]'), inputs.action)
         env:
           BUILD_RUN_ID: ${{ inputs.build_run_id }}
-        run: '[[ "$BUILD_RUN_ID" =~ ^[1-9][0-9]*$ ]]'
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$BUILD_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID" |
+            jq -e --arg sha "$GITHUB_SHA" '
+              .head_sha == $sha and .event == "workflow_dispatch" and
+              .path == ".github/workflows/phase5-cloud-validation.yml" and
+              .conclusion == "success"'
       - name: Download the commit-specific release manifest
         if: contains(fromJSON('["migrate","deploy","verify","promote"]'), inputs.action)
         uses: actions/download-artifact@v6
@@ -73,7 +82,22 @@ jobs:
           APPROVED_ACTION: ${{ inputs.action }}
           REVISION: ${{ inputs.revision }}
           SMOKE_ID_TOKEN: ${{ contains(fromJSON('["verify","promote","full"]'), inputs.action) && secrets.SMOKE_ID_TOKEN || '' }}
-        run: bash setup/phase5.sh "$APPROVED_ACTION" "$REVISION"
+          RUNTIME_RESTORE_JSON: ${{ inputs.action == 'promote' && secrets.RUNTIME_RESTORE_JSON || '' }}
+        run: |
+          if [[ "$APPROVED_ACTION" == "promote" ]]; then
+            umask 077
+            [[ -n "$RUNTIME_RESTORE_JSON" ]] || {
+              echo "Missing approved RUNTIME_RESTORE_JSON evidence" >&2
+              exit 1
+            }
+            printf '%s' "$RUNTIME_RESTORE_JSON" > "$RUNNER_TEMP/runtime-restore.json"
+            unset RUNTIME_RESTORE_JSON
+            bash setup/phase5.sh runtime-probe "$RUNNER_TEMP/runtime-probe.json"
+            bash setup/phase5.sh runtime-promote "$RUNNER_TEMP/runtime-probe.json" \
+              "$RUNNER_TEMP/runtime-restore.json"
+          else
+            bash setup/phase5.sh "$APPROVED_ACTION" "$REVISION"
+          fi
       - name: Publish release manifest
         if: inputs.action == 'build' || inputs.action == 'full'
         uses: actions/upload-artifact@v6

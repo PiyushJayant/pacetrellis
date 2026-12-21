@@ -1,0 +1,86 @@
+# Offline rollout and component recovery
+
+Use [setup.rollout](../setup/rollout.py) to review one assistant traffic step or one component rollback. It reads local files and nonsecret environment settings. There is no apply mode. Every result includes `execution_authorized=false`, `cloud_accessed=false` and `requires_phase5_approval=true`. Keep the billing gate closed.
+
+**Do not use the existing `runtime-promote` action for a partial step.** It moves 100% of assistant traffic and cannot continue a split rollout. A separately approved change procedure and live verification are still required for each step. The offline plan does not modify that shell action.
+
+## Prepare a trusted review
+
+1. The release owner obtains the successful protected build record, repository, run ID, commit and image digests from the independent build system. Verify the workflow identity, trusted source, artifact origin and any signatures before accepting a record. Use the five-line `release-manifest.txt` from that build for staging. Keep it at the checkout root.
+2. The recovery owner identifies one previously verified, compatible baseline. Save its record as `baseline.json`. The operator records current state and the requested action in `change.json`. Keep these files in the same local review directory. Preserve all evidence bytes, including line endings. Do not include credentials, user records or raw logs.
+3. Supply the lowercase SHA-256 of each file from its **separate protected approval record** in `ROLLOUT_BASELINE_SHA256` and `ROLLOUT_CHANGE_SHA256`. Never derive the trust settings from the submitted files. Matching digests establish byte identity. Independent review establishes who produced the evidence and whether the measurements are trustworthy.
+4. Set `GOOGLE_CLOUD_PROJECT`, `REGION`, `ASSISTANT_SERVICE_NAME`, `TOOLBOX_SERVICE_NAME` and `AR_REPO` from the approved inventory. For worker recovery also supply `WORKER_SERVICE_NAME`. Reporting and stage checks require `BIGQUERY_DATASET` and `BIGQUERY_ANALYTICS_PROCEDURE`. Staging also uses `DEFAULT_TIMEZONE`, `MIGRATION_JOB_NAME`, `ALLOYDB_CLUSTER`, `ALLOYDB_INSTANCE`, `DR_RESTORE_CLUSTER` and `DR_RESTORE_INSTANCE`. Use the verified interpreter. The planner never sources a deployment file.
+
+## Evidence files
+
+JSON is UTF-8 with unique keys, finite numbers and timezone-aware ISO timestamps. Each evidence file is limited to 64 KiB. The following fields are required in both records.
+
+| Field | Required value |
+|---|---|
+| `schema_version`, `evidence_type`, `generated_at` | Integer 1, type `rollout_baseline` or the requested action `stage` / `rollback`, and the review time. Baseline review within 30 days. Observation within one hour and no earlier than the baseline review. |
+| `project`, `region`, `component`, `target` | Exact approved scope from the table below. Use one component per directory. |
+| `revision`, `image` | For Cloud Run services only. Use a service-prefixed revision and full Artifact Registry URI ending in `@sha256:` and 64 lowercase hex digits. Baseline and observed revisions must differ. |
+| `ddl_sha256` | For reporting only. Supply the checksum of the complete federated procedure definition. The two records must identify different definitions. |
+
+Include the following build fields in the baseline and in a stage request. A rollback needs **only the prior build**. It remains available if the candidate failed or candidate evidence is missing.
+
+| Field | Required value |
+|---|---|
+| `repository`, `workflow` | `PiyushJayant/productivity-intelligence-platform`, `.github/workflows/phase5-cloud-validation.yml` |
+| `event`, `build_action`, `conclusion` | `workflow_dispatch`, `build` or `full`, `success` |
+| `run_id`, `release_sha` | Positive integer and full 40-character lowercase commit SHA |
+
+The change record also includes `baseline_sha256` matching the independently approved baseline and `compatible: true` after checking both revisions against the shared schema, permissions and reporting contracts. Include the observed candidate revision and digest for a stage, or the currently affected version for rollback.
+
+## Review the next stage
+
+Place the [probe](../setup/runtime_probe.py), [restore result](../setup/dr_contract.py) and [load result](../setup/load_test.py) in the directory as `probe.json`, `restore.json` and `load.json`. Record their exact digests as `probe_sha256`, `restore_sha256` and `load_sha256` in the change record. Include `release_manifest_sha256` for the checkout manifest. [Runtime release validation](../setup/runtime_release.py) rechecks the five bounded responses, revision, migration manifest, project, out-of-place restore, RTO and RPO. A new load result must identify this commit, project, region, dataset, procedure and reporting timezone. The reviewer rechecks the runner's query limits, inclusive date range and consistency of elapsed time, peak concurrency and reported mean latency. A run crossing midnight may use the previous local end date.
+
+The current progression is **0 → 5 → 25 → 100%**. Record the next `percent`, the exact current two-revision `traffic` map (including a zero for the initial candidate) and one ordered measurement window per completed nonzero stage. For example, a request for 25% contains these additional fields.
+
+```json
+{
+  "percent": 25,
+  "traffic": {"assistant-00001": 95, "assistant-00002": 5},
+  "windows": [{
+    "percent": 5,
+    "started_at": "2030-03-04T10:00:00Z",
+    "ended_at": "2030-03-04T10:06:00Z",
+    "requests": 120,
+    "errors": 0,
+    "critical_incidents": 0,
+    "p95_ms": 950,
+    "p99_ms": 1500
+  }]
+}
+```
+
+The initial 5% request has `windows: []`. The 100% request includes the 5% and 25% windows. Use actual candidate measurements. Count any authorization leak, lost decision, duplicate effect, queue outage or budget violation as a critical incident.
+
+**Provisional offline thresholds** require operator review before adoption. The measured load run must span at least 30 seconds with peak concurrency of at least five and at least 100 successes out of at most 200 attempts. The default 20-sample diagnostic is insufficient. Require verified personal fixture activity of exactly 1M or 10M events, p95 at most 5 seconds, p99 at most 10 seconds and at most 1% failures. Stricter reported limits still apply. Each non-overlapping canary window must fall within the past hour and cover at least five minutes and 100 requests, with zero errors or incidents, p95 at most 2 seconds and p99 at most 5 seconds.
+
+With the independently verified input values in the PowerShell session, review one step and check its exit status.
+
+```powershell
+& $python -m setup.rollout stage --bundle $reviewDirectory --component assistant --commit $candidateSha --run-id $candidateRunId --percent 25
+if ($LASTEXITCODE -ne 0) { throw 'Stop and reconcile stage evidence.' }
+```
+
+## Review one rollback
+
+Use only `baseline.json`, `change.json` and, for reporting, `prior.sql`. Set `evidence_type` to `rollback` in the change record. Supply the last verified baseline's SHA and build run ID. This example reviews the worker.
+
+```powershell
+& $python -m setup.rollout rollback --bundle $reviewDirectory --component worker --commit $baselineSha --run-id $baselineRunId
+if ($LASTEXITCODE -ne 0) { throw 'Stop and reconcile recovery evidence.' }
+```
+
+| Component | Exact target and artifact | Additional recovery checks |
+|---|---|---|
+| `assistant` | Assistant service, assistant image | Verify the previous revision and its rollback tag before independently approved recovery. |
+| `worker` | Dedicated worker service, assistant image | Require `scheduler_paused: true`, `queue_paused: true`, `in_flight: 0`. Verify worker entry point and private caller identities. |
+| `toolbox` | Application Toolbox service, same-named image | Check application grants and that the assistant still cannot invoke dispatch operations. |
+| `dispatch-toolbox` | Toolbox service name with `-dispatch`, same-named image | Require the same pause and drain fields as the worker. Confirm the isolated dispatch role. |
+| `reporting` | `project.dataset.procedure`, approved federated SQL | Include exact UTF-8 `prior.sql` bytes for the named procedure. Confirm its digest, review all SQL, and compare personal and cross-subject results on an isolated copy. |
+
+Reject any target mismatch, stale report, unexpected traffic split or missing approval. A valid plan identifies the selected target and lists the other components left unchanged. Recheck actual state before any separately approved action. Traffic recovery leaves shared SQL history, persisted writes, queues and other services intact. Keep triggers paused until job IDs, leases and decisions reconcile. The planner never reverses migrations, runs SQL, changes CDC, replays jobs or issues cloud commands. [Synthetic regression tests](../tests/test_rollout.py) exercise each target and failure boundary.

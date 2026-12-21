@@ -99,7 +99,10 @@ def emit(payload: dict[str, object], output_path: str = "") -> None:
     print(rendered, end="")
 
 
-def result_evidence(plan: DrPlan) -> dict[str, object]:
+def result_evidence(plan: DrPlan, *, commit: str = "") -> dict[str, object]:
+    plan.validate()
+    if commit and (not re.fullmatch("[a-f0-9]{40}", commit) or commit == "0" * 40):
+        raise ValueError("Expected a full release commit SHA")
     operation = os.getenv("DR_RESULT_OPERATION", "")
     if operation not in {"ha_failover", "pitr_restore"}:
         raise ValueError("DR_RESULT_OPERATION must be ha_failover or pitr_restore")
@@ -119,8 +122,15 @@ def result_evidence(plan: DrPlan) -> dict[str, object]:
     if not verified:
         violations.append("recovery_verification")
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "evidence_type": "disaster_recovery_result",
+        "release_sha": commit or None,
+        "project": plan.project,
+        "region": plan.region,
+        "source_cluster": plan.source_cluster,
+        "source_instance": plan.source_instance,
+        "restore_cluster": plan.restore_cluster,
+        "restore_instance": plan.restore_instance,
         "generated_at": datetime.now(UTC).isoformat(),
         "operation": operation,
         "operation_id": operation_id,
@@ -140,9 +150,10 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--evidence", default=os.getenv("DR_EVIDENCE_PATH", ""))
     parser.add_argument("--result", action="store_true")
+    parser.add_argument("--commit", default="", help="Release SHA for a promotion drill")
     args = parser.parse_args()
     plan = from_environment()
-    payload = result_evidence(plan) if args.result else plan.evidence()
+    payload = result_evidence(plan, commit=args.commit) if args.result else plan.evidence()
     emit(payload, args.evidence)
     if payload.get("status") == "fail":
         raise SystemExit(1)

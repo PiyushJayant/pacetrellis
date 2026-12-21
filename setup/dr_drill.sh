@@ -20,7 +20,7 @@ case "${ACTION}" in
     "${PYTHON_BIN}" "${SCRIPT_DIR}/dr_contract.py"
     ;;
   evidence)
-    "${PYTHON_BIN}" "${SCRIPT_DIR}/dr_contract.py" --result
+    "${PYTHON_BIN}" "${SCRIPT_DIR}/dr_contract.py" --result --commit "${2:-}"
     ;;
   ha-failover)
     require_phase5
@@ -75,7 +75,7 @@ case "${ACTION}" in
     echo "[OK] Deleted isolated DR restore cluster ${DR_RESTORE_CLUSTER}."
     ;;
   *)
-    echo "Usage: setup/dr_drill.sh plan|evidence|ha-failover|pitr-restore|cleanup-restore" >&2
+    echo "Usage: setup/dr_drill.sh plan|evidence [release-sha]|ha-failover|pitr-restore|cleanup-restore" >&2
     exit 2
     ;;
 esac

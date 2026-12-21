@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -13,11 +14,20 @@ from datetime import UTC, datetime
 from http.client import HTTPSConnection
 from pathlib import Path
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from setup.migration_runner import discover_migrations, migration_manifest_sha256
 
 ROOT = Path(__file__).resolve().parents[1]
-PATHS = ("/api/console/overview", "/api/approvals", "/api/watches")
+PROBE_VERSION = 2
+RESPONSES = {
+    "/api/console/overview": ("goals", 100, {"updated_at"}),
+    "/api/approvals": ("approvals", 50, set()),
+    "/api/watches": ("subscriptions", 2, set()),
+    "/api/bookings": ("bookings", 50, set()),
+    "/api/console/tasks": ("tasks", 20, {"next_before_id"}),
+}
+PATHS = tuple(RESPONSES)
 LIMIT = 256 * 1024
 GATES = {
     "PHASE5_ACTIVE": "true",
@@ -45,33 +55,51 @@ def _command(*args: str) -> str:
     ).stdout.strip()
 
 
-def _candidate(sha: str) -> tuple[str, str, str]:
-    """Resolve the tag and immutable digest from the approved project, never a URL argument."""
-    project, region, service, repo = (
+def release_manifest(sha: str) -> tuple[str, list[str]]:
+    """Bind the exact approved bytes to the configured project and four named images."""
+    project, region, service, repo, toolbox, migration = (
         os.environ[key]
-        for key in ("GOOGLE_CLOUD_PROJECT", "REGION", "ASSISTANT_SERVICE_NAME", "AR_REPO")
+        for key in (
+            "GOOGLE_CLOUD_PROJECT", "REGION", "ASSISTANT_SERVICE_NAME",
+            "AR_REPO", "TOOLBOX_SERVICE_NAME", "MIGRATION_JOB_NAME",
+        )
     )
+    names = (service, toolbox, migration, toolbox + "-dispatch")
     if not all(
         re.fullmatch(r"[a-z][a-z0-9-]{1,61}[a-z0-9]", name)
-        for name in (project, region, service, repo)
-    ):
+        for name in (project, region, service, repo, toolbox, migration)
+    ) or len(set(names)) != len(names):
         raise ValueError()
-    release, assistant, _, _ = (ROOT / "release-manifest.txt").read_text().splitlines()
-    image = f"{region}-docker.pkg.dev/{project}/{repo}/{service}"
-    if release != sha or not re.fullmatch(re.escape(image) + r"@sha256:[0-9a-f]{64}", assistant):
+    path = ROOT / "release-manifest.txt"
+    if not path.is_file() or path.stat().st_size > 4096:
         raise ValueError()
-    digest = _command(
-        "gcloud",
-        "artifacts",
-        "docker",
-        "images",
-        "describe",
-        f"{image}:{sha}",
-        f"--project={project}",
-        "--format=value(image_summary.digest)",
-    )
-    if assistant != f"{image}@{digest}":
+    raw = path.read_bytes()
+    release, *images = raw.decode("ascii").splitlines()
+    if release != sha or len(images) != len(names):
         raise ValueError()
+    for name, pinned in zip(names, images, strict=True):
+        image = f"{region}-docker.pkg.dev/{project}/{repo}/{name}"
+        if not re.fullmatch(re.escape(image) + r"@sha256:[0-9a-f]{64}", pinned):
+            raise ValueError()
+    return hashlib.sha256(raw).hexdigest(), images
+
+
+def _candidate(sha: str) -> tuple[str, str, str]:
+    """Resolve the tag and immutable digest from the approved project, never a URL argument."""
+    checksum, images = release_manifest(sha)
+    project = os.environ["GOOGLE_CLOUD_PROJECT"]
+    region = os.environ["REGION"]
+    service = os.environ["ASSISTANT_SERVICE_NAME"]
+    for pinned in images:
+        image = pinned.split("@")[0]
+        actual = _command(
+            "gcloud", "artifacts", "docker", "images", "describe", f"{image}:{sha}",
+            f"--project={project}", "--format=value(image_summary.digest)",
+        )
+        if pinned != f"{image}@{actual}":
+            raise ValueError()
+    assistant = images[0]
+    digest = assistant.split("@")[1]
     scope = (f"--project={project}", f"--region={region}")
     data = json.loads(
         _command("gcloud", "run", "services", "describe", service, *scope, "--format=json")
@@ -94,7 +122,7 @@ def _candidate(sha: str) -> tuple[str, str, str]:
     )
     if actual not in {assistant, digest}:
         raise ValueError()
-    return revision, url.removeprefix("https://"), digest
+    return revision, url.removeprefix("https://"), checksum
 
 
 def _read(host: str, path: str, token: str) -> tuple[int, bytes]:
@@ -112,15 +140,52 @@ def _read(host: str, path: str, token: str) -> tuple[int, bytes]:
         conn.close()
 
 
+def _booking(row: dict) -> bool:
+    if set(row) != {
+        "booking_id", "title", "description", "start", "timezone", "duration_minutes",
+        "study", "expires_at", "state", "event_id",
+    }:
+        return False
+    study = row["study"]
+    if study is not None and not (
+        isinstance(study, dict) and set(study) == {"goal_id", "task_id", "version"}
+        and UUID(study["goal_id"])
+        and all(type(study[k]) is int and 0 < study[k] < 2**63 for k in ("task_id", "version"))
+    ):
+        return False
+    UUID(row["booking_id"])
+    return (
+        row["state"] == "pending" and row["event_id"] is None
+        and isinstance(row["title"], str) and 0 < len(row["title"].strip())
+        and len(row["title"]) <= 180
+        and isinstance(row["description"], str) and len(row["description"]) <= 1000
+        and type(row["duration_minutes"]) is int and 1 <= row["duration_minutes"] <= 1440
+        and all(datetime.fromisoformat(row[k]).tzinfo is not None for k in ("start", "expires_at"))
+        and isinstance(row["timezone"], str) and 1 <= len(row["timezone"]) <= 64
+        and ZoneInfo(row["timezone"]).key == row["timezone"]
+    )
+
+
+def _tasks(rows: list[dict], cursor: object) -> bool:
+    previous = 2**53
+    for row in rows:
+        if not (
+            set(row) == {"task_id", "title", "status"}
+            and type(row["task_id"]) is int and 0 < row["task_id"] < previous
+            and isinstance(row["title"], str) and 1 <= len(row["title"]) <= 180
+            and row["status"] in {"pending", "in_progress"}
+        ):
+            return False
+        previous = row["task_id"]
+    return cursor is None or (type(cursor) is int and len(rows) == 20 and cursor == previous)
+
+
 def _shape(path: str, raw: bytes) -> bool:
     if len(raw) > LIMIT or not raw:
         return False
     data = json.loads(raw)
-    key, limit = dict(
-        zip(PATHS, [("goals", 100), ("approvals", 50), ("subscriptions", 2)], strict=True)
-    )[path]
-    expected = {key, "updated_at"} if key == "goals" else {key}
-    if not isinstance(data, dict) or set(data) != expected:
+    key, limit, extra = RESPONSES[path]
+    if not isinstance(data, dict) or set(data) != {key} | extra:
         return False
     rows = data[key]
     if (
@@ -147,6 +212,10 @@ def _shape(path: str, raw: bytes) -> bool:
             and 1 <= len(r["ids"]) <= 32
             for r in rows
         )
+    if key == "bookings":
+        return all(_booking(r) for r in rows)
+    if key == "tasks":
+        return _tasks(rows, data["next_before_id"])
     return all(
         r["source"] in {"task", "calendar"}
         and type(r["muted"]) is bool
@@ -157,13 +226,14 @@ def _shape(path: str, raw: bytes) -> bool:
 
 def probe(execute: bool = False) -> dict:
     result: dict = {
-        "schema_version": 1,
+        "schema_version": PROBE_VERSION,
         "evidence_type": "runtime_probe",
         "generated_at": datetime.now(UTC).isoformat(),
         "mode": "execute" if execute else "plan",
         "cloud_accessed": False,
         "cloud_change_performed": False,
         "release_sha": "0" * 40,
+        "release_manifest_sha256": None,
         "migration_manifest_sha256": migration_manifest_sha256(discover_migrations(ROOT / "setup")),
         "candidate_revision": "offline-candidate",
         "latency_limit_ms": 2000,
@@ -187,12 +257,22 @@ def probe(execute: bool = False) -> dict:
         result["latency_limit_ms"] = limit
         failure = "release"
         sha = _command("git", "rev-parse", "HEAD")
-        if not re.fullmatch("[0-9a-f]{40}", sha):
+        if (
+            not re.fullmatch("[0-9a-f]{40}", sha)
+            or sha == "0" * 40
+            or os.getenv("GITHUB_SHA", sha) != sha
+            or _command("git", "rev-parse", "--show-prefix")
+            or _command(
+                "git", "--no-optional-locks", "status", "--porcelain=v1",
+                "--untracked-files=all", "--ignore-submodules=none",
+            )
+        ):
             raise ValueError()
         result.update(release_sha=sha, cloud_accessed=True)
         failure = "candidate"
         target = _candidate(sha)
         result["candidate_revision"] = target[0]
+        result["release_manifest_sha256"] = target[2]
         for path in PATHS:
             failure = "transport"
             start = time.monotonic()

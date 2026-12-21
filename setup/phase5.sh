@@ -6,6 +6,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=setup/common.sh
 source "${SCRIPT_DIR}/common.sh"
 
+# Billing and project lookups do not need the synthetic end-user credential.
+export -n SMOKE_ID_TOKEN
+
 require_phase5_acknowledgement() {
   [[ "${ENABLE_BILLABLE_PHASE}" == "true" ]] || {
     echo "Phase 5 disabled: set ENABLE_BILLABLE_PHASE=true in .env." >&2
@@ -45,8 +48,8 @@ Usage: setup/phase5.sh ACTION
   verify     run authenticated cloud smoke tests
   runtime-probe [OUTPUT_PATH]  check the approved candidate's authenticated runtime reads
   runtime-promote PROBE_JSON RESTORE_JSON  validate evidence, smoke test and promote
-  promote    promote the verified candidate to 100 percent traffic
-  rollback   send 100 percent traffic to an explicit prior revision
+  promote    smoke and promote a non-production candidate only
+  rollback   send traffic to the explicit prior revision (production requires the rollback tag)
   security   provision enabled CMEK and VPC-SC controls
   privacy    deploy the disabled-by-default privacy maintenance job
   privacy-erase REQUEST_UUID  execute one confirmed erasure request
@@ -64,7 +67,8 @@ Usage: setup/phase5.sh ACTION
   dr-ha      execute an approved HA failover drill
   dr-pitr    execute an approved out-of-place PITR drill
   dr-cleanup delete the explicitly named PITR restore cluster
-  full       provision, configure identity, build, migrate, deploy, verify and promote
+  full       provision, configure identity, build, migrate, deploy and verify
+             production traffic stays on its baseline until runtime-promote
 
 All cloud-changing or authenticated actions can incur GCP charges and require both:
   ENABLE_BILLABLE_PHASE=true
@@ -117,6 +121,9 @@ EOF
   identity|provision|build|migrate|deploy|verify|promote|rollback|security|privacy|privacy-erase|native|cdc-provision|cdc-start|cdc-pause|cdc-reconcile|load|monitoring-validate|dr-ha|dr-pitr|dr-cleanup|full)
     require_command gcloud
     require_phase5_acknowledgement
+    if [[ "${ACTION}" =~ ^(verify|promote|full)$ ]]; then
+      export SMOKE_ID_TOKEN
+    fi
     case "${ACTION}" in
       identity) "${PYTHON_BIN}" "${SCRIPT_DIR}/identity_setup.py" --apply ;;
       provision) bash "${SCRIPT_DIR}/provision.sh" ;;

@@ -13,7 +13,7 @@ from typing import Never
 
 from setup.dr_contract import RESOURCE_ID
 from setup.migration_runner import discover_migrations, migration_manifest_sha256
-from setup.runtime_probe import PATHS
+from setup.runtime_probe import PATHS, PROBE_VERSION, release_manifest
 
 
 def _require(condition: bool) -> None:
@@ -27,21 +27,24 @@ def _unique(pairs: list[tuple[str, object]]) -> dict:
     return result
 
 
-def _load(path: Path, kind: str, now: datetime, age: timedelta) -> dict:
+def _load(path: Path, kind: str, now: datetime, age: timedelta, version: int = 1) -> dict:
     _require(path.is_file() and path.stat().st_size <= 65536)
     data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique)
     _require(isinstance(data, dict) and data["evidence_type"] == kind)
-    _require(type(data["schema_version"]) is int and data["schema_version"] == 1)
+    _require(type(data["schema_version"]) is int and data["schema_version"] == version)
     generated = datetime.fromisoformat(data["generated_at"])
     _require(generated.tzinfo is not None and now - age <= generated <= now)
     return data
 
 
 def _probe(path: Path, revision: str, commit: str, now: datetime) -> None:
-    data = _load(path, "runtime_probe", now, timedelta(hours=1))
+    data = _load(path, "runtime_probe", now, timedelta(hours=1), version=PROBE_VERSION)
     _require(RESOURCE_ID.fullmatch(revision) is not None and revision != "offline-candidate")
+    _require(revision.startswith(os.environ["ASSISTANT_SERVICE_NAME"] + "-"))
     _require(re.fullmatch("[a-f0-9]{40}", commit) is not None and commit != "0" * 40)
     _require(data["candidate_revision"] == revision and data["release_sha"] == commit)
+    checksum, _ = release_manifest(commit)
+    _require(data["release_manifest_sha256"] == checksum)
     manifest = migration_manifest_sha256(discover_migrations(Path(__file__).resolve().parent))
     _require(data["migration_manifest_sha256"] == manifest)
     _require(data["mode"] == "execute" and data["cloud_accessed"] is True)
@@ -58,8 +61,21 @@ def _probe(path: Path, revision: str, commit: str, now: datetime) -> None:
         _require(type(elapsed) in (int, float) and math.isfinite(elapsed) and 0 <= elapsed <= limit)
 
 
-def _restore(path: Path, now: datetime) -> None:
-    data = _load(path, "disaster_recovery_result", now, timedelta(days=30))
+def _restore(path: Path, commit: str, now: datetime) -> None:
+    data = _load(path, "disaster_recovery_result", now, timedelta(days=30), version=2)
+    _require(data["release_sha"] == commit)
+    for field, setting in (
+        ("project", "GOOGLE_CLOUD_PROJECT"),
+        ("region", "REGION"),
+        ("source_cluster", "ALLOYDB_CLUSTER"),
+        ("source_instance", "ALLOYDB_INSTANCE"),
+        ("restore_cluster", "DR_RESTORE_CLUSTER"),
+        ("restore_instance", "DR_RESTORE_INSTANCE"),
+    ):
+        expected = os.environ[setting]
+        _require(RESOURCE_ID.fullmatch(expected) is not None and data[field] == expected)
+    _require(data["source_cluster"] != data["restore_cluster"])
+    _require(data["restore_cluster"].endswith("-dr-restore"))
     _require(data["operation"] == "pitr_restore" and data["recovery_verified"] is True)
     _require(isinstance(data["operation_id"], str) and bool(data["operation_id"].strip()))
     _require(data["status"] == "pass" and data["violations"] == [])
@@ -108,7 +124,7 @@ def main() -> None:
     try:
         _probe(args.probe, args.revision, args.commit, now)
         failure = "restore"
-        _restore(args.restore, now)
+        _restore(args.restore, args.commit, now)
     except (ValueError, OSError, TypeError, KeyError, OverflowError, RuntimeError):
         _report(failure)
     _report(None)

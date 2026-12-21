@@ -1,5 +1,6 @@
 """Synthetic candidate responses only. Never invoke network, gcloud or Git."""
 
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -13,10 +14,20 @@ SHA = "a" * 40
 DIGEST = "sha256:" + "b" * 64
 HOST = "candidate---assistant.example.run.app"
 TOKEN = "synthetic.token.only"
+BOOKING = {
+    "booking_id": "11111111-1111-4111-8111-111111111111", "title": "private title",
+    "description": "private description", "start": "2027-02-03T00:00:00Z",
+    "timezone": "UTC", "duration_minutes": 60, "state": "pending", "event_id": None,
+    "expires_at": "2027-01-01T00:05:00Z",
+    "study": {"goal_id": "22222222-2222-4222-8222-222222222222", "task_id": 123456, "version": 1},
+}
+TASK = {"task_id": 5195904627639181, "title": "private lesson", "status": "in_progress"}
 PAYLOADS = {
-    probe.PATHS[0]: {"goals": [], "updated_at": "2026-12-20T00:00:00Z"},
-    probe.PATHS[1]: {"approvals": []},
-    probe.PATHS[2]: {"subscriptions": [{"source": "task", "muted": True, "timezone": "UTC"}]},
+    "/api/console/overview": {"goals": [], "updated_at": "2026-12-20T00:00:00Z"},
+    "/api/approvals": {"approvals": []},
+    "/api/watches": {"subscriptions": [{"source": "task", "muted": True, "timezone": "UTC"}]},
+    "/api/bookings": {"bookings": [BOOKING]},
+    "/api/console/tasks": {"tasks": [TASK], "next_before_id": None},
 }
 
 
@@ -29,11 +40,16 @@ def fake(monkeypatch, tmp_path):
         "REGION": "us-central1",
         "AR_REPO": "test-repo",
         "ASSISTANT_SERVICE_NAME": "assistant",
+        "TOOLBOX_SERVICE_NAME": "toolbox",
+        "MIGRATION_JOB_NAME": "migrate",
+        "GITHUB_SHA": SHA,
         "MONITORING_P95_LATENCY_MS": "2000",
     }.items():
         monkeypatch.setenv(name, value)
-    image = "us-central1-docker.pkg.dev/test-project/test-repo/assistant"
-    (tmp_path / "release-manifest.txt").write_text(f"{SHA}\n{image}@{DIGEST}\ntoolbox\nmigrate\n")
+    registry = "us-central1-docker.pkg.dev/test-project/test-repo"
+    names = ("assistant", "toolbox", "migrate", "toolbox-dispatch")
+    images = "".join(f"{registry}/{name}@{DIGEST}\n" for name in names)
+    (tmp_path / "release-manifest.txt").write_text(f"{SHA}\n{images}")
     monkeypatch.setattr(probe, "ROOT", tmp_path)
     monkeypatch.setattr(probe, "discover_migrations", lambda _: [])
     candidate = {"revisionName": "assistant-001", "url": f"https://{HOST}", "tag": "candidate"}
@@ -41,7 +57,7 @@ def fake(monkeypatch, tmp_path):
     def command(args, **kwargs):
         assert "SMOKE_ID_TOKEN" not in kwargs["env"] and TOKEN not in str(args)
         if args[0] == "git":
-            return MagicMock(stdout=SHA)
+            return MagicMock(stdout=SHA if "HEAD" in args else "")
         assert "--project=test-project" in args
         if "services" in args:
             return MagicMock(stdout=json.dumps({"status": {"traffic": [candidate]}}))
@@ -67,18 +83,62 @@ def test_plan_has_no_cloud_or_credential_dependency(monkeypatch, capsys):
     assert result["checks"] == [] and len(result["migration_manifest_sha256"]) == 64
 
 
-def test_probe_pins_target_and_emits_only_sanitized_measurements(fake):
+def test_probe_pins_target_and_emits_only_sanitized_measurements(fake, tmp_path):
     _, http = fake
     result = probe.probe(True)
     assert result["passed"] and result["failure"] is None
     assert result["release_sha"] == SHA and result["candidate_revision"] == "assistant-001"
-    assert TOKEN not in str(result) and HOST not in str(result) and "UTC" not in str(result)
-    assert [check["path"] for check in result["checks"]] == list(probe.PATHS)
-    assert http.call_count == http.return_value.close.call_count == 3
+    digest = hashlib.sha256((tmp_path / "release-manifest.txt").read_bytes()).hexdigest()
+    assert result["schema_version"] == 2 and result["release_manifest_sha256"] == digest
+    for sensitive in (
+        TOKEN, HOST, "UTC", "private", "test-project", DIGEST,
+        BOOKING["booking_id"], BOOKING["study"]["goal_id"], str(TASK["task_id"]),
+    ):
+        assert sensitive not in str(result)
+    assert [check["path"] for check in result["checks"]] == list(PAYLOADS)
+    assert http.call_count == http.return_value.close.call_count == 5
     http.assert_called_with(HOST, timeout=5)
     for call, path in zip(http.return_value.request.call_args_list, probe.PATHS, strict=True):
         assert call.args == ("GET", path)
         assert call.kwargs["headers"]["Authorization"] == "Bearer " + TOKEN
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"bookings": [BOOKING] * 51},
+        {"bookings": [dict(BOOKING, state="approved", event_id=99)]},
+        {"bookings": [dict(BOOKING, timezone="Invalid/Test")]},
+        {"bookings": [dict(BOOKING, start="2027-01-01T00:00:00")]},
+        {"bookings": [dict(BOOKING, duration_minutes=True)]},
+        {"bookings": [dict(BOOKING, study=dict(BOOKING["study"], task_id=False))]},
+        {"bookings": [dict(BOOKING, tenant_id="private")]},
+        {"tasks": [TASK]},
+        {"tasks": [dict(TASK, task_id=2**53)], "next_before_id": None},
+        {"tasks": [dict(TASK, status="done")], "next_before_id": None},
+        {"tasks": [TASK, TASK], "next_before_id": None},
+        {"tasks": [TASK], "next_before_id": TASK["task_id"]},
+        {"tasks": [dict(TASK, task_id=i) for i in range(21, 0, -1)], "next_before_id": 1},
+    ],
+)
+def test_invalid_inbox_or_task_page_stops_probe_without_content(fake, payload):
+    path = "/api/bookings" if "bookings" in payload else "/api/console/tasks"
+    responses = {**PAYLOADS, path: payload}
+    fake[1].return_value.getresponse.return_value.read.side_effect = [
+        json.dumps(data).encode() for data in responses.values()
+    ]
+    result = probe.probe(True)
+    assert not result["passed"] and result["failure"] == "response"
+    assert result["checks"][-1]["path"] == path
+    assert "private" not in str(result) and BOOKING["booking_id"] not in str(result)
+
+
+def test_empty_lists_chat_booking_and_task_page_cursor_are_supported():
+    for bookings in ([], [dict(BOOKING, study=None)]):
+        assert probe._shape("/api/bookings", json.dumps({"bookings": bookings}).encode())
+    for tasks, cursor in (([], None), ([dict(TASK, task_id=i) for i in range(20, 0, -1)], 1)):
+        body = json.dumps({"tasks": tasks, "next_before_id": cursor}).encode()
+        assert probe._shape("/api/console/tasks", body)
 
 
 @pytest.mark.parametrize("gate", [*probe.GATES, "SMOKE_ID_TOKEN", "MONITORING_P95_LATENCY_MS"])
@@ -122,6 +182,41 @@ def test_stale_revision_digest_blocks_probe(fake, monkeypatch):
     fake[1].assert_not_called()
 
 
+@pytest.mark.parametrize("drift", ["checkout", "staged", "untracked", "commit"])
+def test_probe_rejects_checkout_drift_before_cloud(fake, monkeypatch, drift):
+    original = probe._command
+
+    def changed(*args):
+        assert args[0] == "git"
+        if "status" in args:
+            return {"staged": "M  app.py", "untracked": "?? new.py"}.get(drift, "")
+        if "--show-prefix" in args and drift == "checkout":
+            return "other/"
+        return original(*args)
+
+    if drift == "commit":
+        monkeypatch.setenv("GITHUB_SHA", "b" * 40)
+    monkeypatch.setattr(probe, "_command", changed)
+    result = probe.probe(True)
+    assert result["failure"] == "release" and not result["cloud_accessed"]
+    fake[1].assert_not_called()
+
+
+@pytest.mark.parametrize("change", ["missing", "wrong_name", "retagged"])
+def test_dispatch_image_is_part_of_the_release_contract(fake, tmp_path, change):
+    manifest = tmp_path / "release-manifest.txt"
+    lines = manifest.read_text().splitlines()
+    if change == "missing":
+        lines.pop()
+    elif change == "wrong_name":
+        lines[-1] = lines[1]
+    else:
+        lines[-1] = lines[-1][:-1] + "c"
+    manifest.write_text("\n".join(lines))
+    assert probe.probe(True)["failure"] == "candidate"
+    fake[1].assert_not_called()
+
+
 def test_oversized_body_fails_without_storing_user_content(fake):
     read = fake[1].return_value.getresponse.return_value.read
     read.side_effect = [b"x" * (probe.LIMIT + 1)]
@@ -146,6 +241,17 @@ def test_redirect_is_rejected_and_evidence_has_no_sensitive_details(fake, monkey
 def test_rejects_tag_change_between_requests(fake):
     def change(*args):
         fake[0]["revisionName"] = "assistant-002"
+
+    fake[1].return_value.close.side_effect = change
+    assert probe.probe(True)["failure"] == "candidate_changed"
+
+
+def test_rejects_manifest_byte_drift_even_if_digests_match(fake, tmp_path):
+    manifest = tmp_path / "release-manifest.txt"
+    original = manifest.read_bytes()
+
+    def change():
+        manifest.write_bytes(original.rstrip())
 
     fake[1].return_value.close.side_effect = change
     assert probe.probe(True)["failure"] == "candidate_changed"

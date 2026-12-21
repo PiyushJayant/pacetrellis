@@ -13,14 +13,44 @@ export -n SMOKE_ID_TOKEN
 if [[ "${ACTION}" != "suspend" && "${ACTION}" != "cost-status" ]]; then
   require_phase5
 fi
+
+# A partial production configuration must never fall through to the demo path.
+production_release() {
+  [[ "${ENVIRONMENT,,}" == "production" || "${COST_PROFILE,,}" == "production" ]]
+}
+
+if [[ "${ACTION}" == "promote" ]] && production_release; then
+  echo "Error: use runtime-promote with candidate and restore evidence in production." >&2
+  exit 1
+fi
 if [[ "${ACTION}" =~ ^(full|verify|promote|runtime-promote)$ && "${AUTH_MODE}" == "identity_platform" &&
       -z "${SMOKE_ID_TOKEN:-}" ]]; then
   echo "Error: authenticated verification requires a fresh SMOKE_ID_TOKEN." >&2
   exit 1
 fi
 RELEASE_FILE="${REPO_ROOT}/release-manifest.txt"
+
+release_commit() {
+  local commit changes prefix
+  prefix="$(git -C "${REPO_ROOT}" rev-parse --show-prefix)" || return 1
+  commit="$(git -C "${REPO_ROOT}" rev-parse HEAD)" || return 1
+  if [[ -n "${prefix}" || ! "${commit}" =~ ^[0-9a-f]{40}$ ||
+        "${commit}" == "0000000000000000000000000000000000000000" ||
+        ( -n "${GITHUB_SHA:-}" && "${GITHUB_SHA}" != "${commit}" ) ]]; then
+    echo "Error: release requires the exact approved checkout at its repository root." >&2
+    return 1
+  fi
+  changes="$(git --no-optional-locks -C "${REPO_ROOT}" status --porcelain=v1 \
+    --untracked-files=all --ignore-submodules=none)" || return 1
+  if [[ -n "${changes}" ]]; then
+    echo "Error: release requires a clean checkout, including untracked files." >&2
+    return 1
+  fi
+  printf '%s\n' "${commit}"
+}
+
 if [[ "${ACTION}" =~ ^(build|full|toolbox|migrate|assistant|lifecycle|privacy|deploy|verify|promote|runtime-promote)$ ]]; then
-  BUILD_TAG="$(git -C "${REPO_ROOT}" rev-parse HEAD)"
+  BUILD_TAG="$(release_commit)"
 else
   BUILD_TAG="not-required"
 fi
@@ -28,6 +58,7 @@ IMAGE_ROOT="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}"
 ASSISTANT_IMAGE="${IMAGE_ROOT}/${ASSISTANT_SERVICE_NAME}:${BUILD_TAG}"
 TOOLBOX_IMAGE="${IMAGE_ROOT}/${TOOLBOX_SERVICE_NAME}:${BUILD_TAG}"
 MIGRATION_IMAGE="${IMAGE_ROOT}/${MIGRATION_JOB_NAME}:${BUILD_TAG}"
+DISPATCH_TOOLBOX_IMAGE="${IMAGE_ROOT}/${TOOLBOX_SERVICE_NAME}-dispatch:${BUILD_TAG}"
 
 image_exists() {
   gcloud artifacts docker images describe "$1" --project="${PROJECT_ID}" \
@@ -35,13 +66,13 @@ image_exists() {
 }
 
 build_image() {
-  local image="$1" config="$2"
+  local image="$1" source_dir="$2" config="$3"
   if [[ "${SKIP_EXISTING_IMAGES}" == "true" ]] && image_exists "${image}"; then
     echo "[SKIP] Existing immutable image: ${image}"
     return
   fi
-  gcloud builds submit "${REPO_ROOT}" --project="${PROJECT_ID}" \
-    --config="${config}" --substitutions="_IMAGE_URI=${image}"
+  gcloud builds submit "${source_dir}" --project="${PROJECT_ID}" \
+    --config="${source_dir}/${config}" --substitutions="_IMAGE_URI=${image}"
 }
 
 image_by_digest() {
@@ -59,10 +90,12 @@ pin_images() {
   ASSISTANT_IMAGE="$(image_by_digest "${ASSISTANT_IMAGE}")"
   TOOLBOX_IMAGE="$(image_by_digest "${TOOLBOX_IMAGE}")"
   MIGRATION_IMAGE="$(image_by_digest "${MIGRATION_IMAGE}")"
+  DISPATCH_TOOLBOX_IMAGE="$(image_by_digest "${DISPATCH_TOOLBOX_IMAGE}")"
 }
 
 release_manifest() {
-  printf '%s\n' "${BUILD_TAG}" "${ASSISTANT_IMAGE}" "${TOOLBOX_IMAGE}" "${MIGRATION_IMAGE}"
+  printf '%s\n' "${BUILD_TAG}" "${ASSISTANT_IMAGE}" "${TOOLBOX_IMAGE}" "${MIGRATION_IMAGE}" \
+    "${DISPATCH_TOOLBOX_IMAGE}"
 }
 
 verify_release() {
@@ -70,7 +103,7 @@ verify_release() {
     echo "Error: release-manifest.txt from a successful build is required." >&2
     exit 1
   }
-  # Treat the artifact as data. Resolve all three digests independently to
+  # Treat the artifact as data. Resolve all four digests independently to
   # reject a different checkout, registry, or retagged image.
   pin_images
   [[ "$(<"${RELEASE_FILE}")" == "$(release_manifest)" ]] || {
@@ -80,10 +113,23 @@ verify_release() {
 }
 
 build_images() {
-  build_image "${TOOLBOX_IMAGE}" "${REPO_ROOT}/cloudbuild.toolbox.yaml"
-  build_image "${ASSISTANT_IMAGE}" "${REPO_ROOT}/cloudbuild.assistant.yaml"
-  build_image "${MIGRATION_IMAGE}" "${REPO_ROOT}/cloudbuild.migrate.yaml"
+  # Submit one immutable source snapshot for all images. Ignored local files
+  # and edits made during a build must never be included under a commit tag.
+  (
+    local snapshot
+    snapshot="$(mktemp -d)"
+    trap 'rm -rf -- "${snapshot}"' EXIT
+    git -C "${REPO_ROOT}" archive --format=tar "${BUILD_TAG}" | tar -xf - -C "${snapshot}"
+    build_image "${TOOLBOX_IMAGE}" "${snapshot}" cloudbuild.toolbox.yaml
+    build_image "${ASSISTANT_IMAGE}" "${snapshot}" cloudbuild.assistant.yaml
+    build_image "${MIGRATION_IMAGE}" "${snapshot}" cloudbuild.migrate.yaml
+    build_image "${DISPATCH_TOOLBOX_IMAGE}" "${snapshot}" cloudbuild.dispatch-toolbox.yaml
+  )
   pin_images
+  [[ "$(release_commit)" == "${BUILD_TAG}" ]] || {
+    echo "Error: release checkout changed while building." >&2
+    exit 1
+  }
   release_manifest >"${RELEASE_FILE}"
 }
 
@@ -313,6 +359,39 @@ PY
     --condition=None --quiet >/dev/null
 }
 
+assistant_revision() {
+  # A split rollout has no single rollback target. Fail closed on ambiguous
+  # traffic, missing tags, or a requested rollback to an unapproved candidate.
+  local revision
+  revision="$(gcloud run services describe "${ASSISTANT_SERVICE_NAME}" --region="${REGION}" \
+    --project="${PROJECT_ID}" --format=json | "${PYTHON_BIN}" -c '
+import json, sys
+traffic = json.load(sys.stdin)["status"]["traffic"]
+if sys.argv[1] == "baseline":
+    current, = (t for t in traffic if t.get("percent", 0) > 0)
+    if current["percent"] != 100:
+        raise SystemExit(1)
+else:
+    current, = (t for t in traffic if t.get("tag") == "rollback")
+    if any(t.get("tag") == "candidate" and t["revisionName"] == current["revisionName"]
+           for t in traffic):
+        raise SystemExit(1)
+print(current["revisionName"])
+' "$1")" || return 1
+  [[ "${revision}" == "${ASSISTANT_SERVICE_NAME}-"* &&
+     "${revision}" =~ ^[a-z][a-z0-9-]{0,61}[a-z0-9]$ ]] || return 1
+  printf '%s\n' "${revision}"
+}
+
+require_assistant_baseline() {
+  # A first Cloud Run deployment receives traffic immediately. In production
+  # require an independently approved serving baseline before staging upgrades.
+  if ! assistant_revision baseline >/dev/null; then
+    echo "Error: production requires a ready assistant baseline before candidate deployment." >&2
+    return 1
+  fi
+}
+
 deploy_assistant() {
   local toolbox_url pseudonymization_version
   local web_key_version web_key_secret=""
@@ -363,14 +442,20 @@ deploy_assistant() {
     web_key_secret=",IDENTITY_PLATFORM_WEB_API_KEY=${IDENTITY_PLATFORM_WEB_API_KEY_SECRET}:${web_key_version}"
   fi
 
-  if gcloud run services describe "${ASSISTANT_SERVICE_NAME}" \
-      --region="${REGION}" --project="${PROJECT_ID}" >/dev/null 2>&1; then
-    traffic_args+=(--no-traffic)
+  if production_release; then
+    # Preserve the baseline IAM policy. Never add a public invoker here.
+    traffic_args+=(--no-traffic --quiet)
+  else
+    traffic_args+=(--allow-unauthenticated)
+    if gcloud run services describe "${ASSISTANT_SERVICE_NAME}" \
+        --region="${REGION}" --project="${PROJECT_ID}" >/dev/null 2>&1; then
+      traffic_args+=(--no-traffic)
+    fi
   fi
 
   gcloud run deploy "${ASSISTANT_SERVICE_NAME}" --image="${ASSISTANT_IMAGE}" \
     --region="${REGION}" --project="${PROJECT_ID}" --platform=managed \
-    --service-account="${ASSISTANT_SA}" --allow-unauthenticated \
+    --service-account="${ASSISTANT_SA}" \
     --cpu="${ASSISTANT_CPU}" --memory="${ASSISTANT_MEMORY}" \
     --min="${ASSISTANT_MIN_INSTANCES}" --max="${ASSISTANT_MAX_INSTANCES}" \
     --concurrency="${ASSISTANT_CONCURRENCY}" --timeout="${ASSISTANT_TIMEOUT}" \
@@ -523,7 +608,9 @@ resume_application() {
     "${TOOLBOX_SERVICE_NAME}" "${TOOLBOX_MIN_INSTANCES}" "${TOOLBOX_MAX_INSTANCES}"
   set_service_min_instances \
     "${ASSISTANT_SERVICE_NAME}" "${ASSISTANT_MIN_INSTANCES}" "${ASSISTANT_MAX_INSTANCES}"
-  restore_assistant_public_access
+  if ! production_release; then
+    restore_assistant_public_access
+  fi
   if [[ "${ENABLE_SCHEDULED_LIFECYCLE}" == "true" ]]; then
     set_schedulers_state resume "${LIFECYCLE_JOB_NAME}-resume" \
       "${LIFECYCLE_JOB_NAME}-suspend"
@@ -534,7 +621,7 @@ resume_application() {
   if [[ "${ENABLE_MONITORING}" == "true" ]]; then
     bash "${SCRIPT_DIR}/monitoring.sh"
   fi
-  echo "[OK] Application resumed and public invocation restored."
+  echo "[OK] Application resumed. Production ingress requires separate IAM review."
 }
 
 cost_status() {
@@ -653,14 +740,28 @@ PY
 }
 
 promote() {
-  local target
+  local target baseline
+  local -a rollback_args=()
+  if production_release && [[ -z "${1:-}" || "$1" != "${VERIFIED_REVISION}" ]]; then
+    echo "Error: production requires evidence for the verified revision." >&2
+    return 1
+  fi
   target="$(candidate_target)"
   [[ -n "${VERIFIED_REVISION}" && "${target%% *}" == "${VERIFIED_REVISION}" ]] || {
     echo "Error: candidate does not match the verified revision." >&2
     exit 1
   }
+  if production_release; then
+    baseline="$(assistant_revision baseline)"
+    [[ "${baseline}" != "${VERIFIED_REVISION}" ]] || {
+      echo "Error: candidate is already serving production traffic." >&2
+      return 1
+    }
+    rollback_args+=("--update-tags=rollback=${baseline}")
+  fi
   gcloud run services update-traffic "${ASSISTANT_SERVICE_NAME}" \
-    --region="${REGION}" --project="${PROJECT_ID}" --to-revisions="${VERIFIED_REVISION}=100"
+    --region="${REGION}" --project="${PROJECT_ID}" "${rollback_args[@]}" \
+    --to-revisions="${VERIFIED_REVISION}=100"
   gcloud run services describe "${ASSISTANT_SERVICE_NAME}" --region="${REGION}" \
     --project="${PROJECT_ID}" --format='value(status.url)'
 }
@@ -683,7 +784,7 @@ runtime_promote() {
     echo "Error: smoke test revision differs from the runtime evidence." >&2
     return 1
   }
-  promote
+  promote "${target%% *}"
 }
 
 rollback() {
@@ -693,6 +794,10 @@ rollback() {
     echo "Usage: $0 rollback REVISION" >&2
     exit 1
   }
+  if production_release && [[ "$(assistant_revision rollback)" != "${revision}" ]]; then
+    echo "Error: production rollback must match the prior tagged baseline." >&2
+    return 1
+  fi
   gcloud run services update-traffic "${ASSISTANT_SERVICE_NAME}" \
     --region="${REGION}" --project="${PROJECT_ID}" \
     --to-revisions="${revision}=100"
@@ -705,6 +810,9 @@ else
 fi
 if [[ "${ACTION}" =~ ^(toolbox|migrate|assistant|lifecycle|privacy|deploy|verify|promote|runtime-promote)$ ]]; then
   verify_release
+fi
+if [[ "${ACTION}" =~ ^(assistant|deploy|full)$ ]] && production_release; then
+  require_assistant_baseline
 fi
 case "${ACTION}" in
   preflight) ;;
@@ -752,7 +860,11 @@ case "${ACTION}" in
     if [[ "${ENABLE_MONITORING}" == "true" ]]; then
       bash "${SCRIPT_DIR}/monitoring.sh"
     fi
-    promote
+    if production_release; then
+      echo "[PENDING] Use runtime-probe and runtime-promote to release this candidate."
+    else
+      promote
+    fi
     if [[ "${AUTO_SUSPEND_AFTER_DEPLOY}" == "true" ]]; then
       suspend_application
     fi
