@@ -105,6 +105,12 @@ def test_invalid_timezone_and_observability_values_are_rejected(monkeypatch):
         reload_config(monkeypatch, REQUEST_ID_HEADER="bad header")
 
 
+@pytest.mark.parametrize("field", ["ENVIRONMENT", "COST_PROFILE"])
+def test_no_demo_identity_under_either_production_setting(monkeypatch, field):
+    with pytest.raises(ValueError, match="forbidden in production"):
+        reload_config(monkeypatch, **{field: "Production", "AUTH_MODE": "disabled"})
+
+
 def test_identity_configuration_fails_closed(monkeypatch):
     with pytest.raises(ValueError, match="AUTH_MODE"):
         reload_config(monkeypatch, AUTH_MODE="optional")

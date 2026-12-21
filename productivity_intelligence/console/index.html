@@ -46,10 +46,14 @@
       <form id="signin" autocomplete="off">
         <h1 id="welcome-title">Your goal workspace</h1>
         <p>Plan time for your tasks, check progress against deadlines and review proposed changes.</p>
-        <label for="token">Identity Platform ID token</label>
-        <input type="password" id="token" required maxlength="8192" autocomplete="off" spellcheck="false" aria-describedby="help">
-        <small id="help">Use your short-lived token. The console keeps it in memory until you refresh or sign out.</small>
-        <button type="submit" class="primary" id="open" disabled>Open workspace</button>
+        <label for="email">Email address</label>
+        <input id="email" type="email" required maxlength="254" autocomplete="username" spellcheck="false">
+        <label for="password">Password</label>
+        <input id="password" type="password" required maxlength="4096" autocomplete="current-password">
+        <label for="invitation">Invitation ID (optional)</label>
+        <input id="invitation" type="text" maxlength="36" autocomplete="off" spellcheck="false" aria-describedby="help">
+        <small id="help">Use the ID from your invitation once to join your workspace.</small>
+        <button type="submit" class="primary" id="open" disabled>Sign in</button>
       </form>
     </section>
     <section id="workspace" hidden aria-labelledby="heading">
@@ -57,6 +61,15 @@
         <h1 id="heading" tabindex="-1">Goals</h1>
         <button id="new" class="primary">+ New goal</button>
       </div>
+      <form id="chat" autocomplete="off">
+        <label for="message">Ask your assistant</label>
+        <textarea id="message" rows="2" maxlength="4000" required aria-describedby="chat-help"></textarea>
+        <div class="between">
+          <small id="chat-help">Ctrl or ⌘ + Enter to send. Review proposed changes in Approvals.</small>
+          <button id="send" class="primary" aria-keyshortcuts="Control+Enter Meta+Enter">Send</button>
+        </div>
+        <p id="reply" aria-live="polite" aria-atomic="true"></p>
+      </form>
       <div class="layout">
         <div class="rail">
           <label for="filter">Show goals</label>

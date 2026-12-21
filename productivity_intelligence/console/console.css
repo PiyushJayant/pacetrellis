@@ -49,8 +49,11 @@ small { margin-top: .4rem }
 .art { display: grid; place-items: center; background: #0c6257; overflow: hidden }
 .art svg { max-width: 100%; height: auto }
 #signin { padding: clamp(1.5rem, 5vw, 4.25rem) }
-#signin label { margin-top: 2rem }
 #open { width: 100%; margin-top: 1.6rem; min-height: 50px }
+#chat { margin-top: 1.5rem; border: 1px solid var(--line); border-radius: 18px; padding: 1.25rem; background: white }
+#chat label { margin-top: 0 }
+#reply { white-space: pre-wrap; max-height: 40vh; overflow: auto; color: var(--ink); margin-bottom: 0 }
+#reply:empty { margin: 0 }
 .layout { display: grid; grid-template-columns: minmax(200px, 21%) minmax(0,1fr) minmax(240px,23%); margin-top: 2rem; background: white; border: 1px solid var(--line); border-radius: 18px }
 .rail, aside, article { min-width: 0; padding: clamp(1rem, 2vw, 2rem) }
 .rail { border-right: 1px solid var(--line) }

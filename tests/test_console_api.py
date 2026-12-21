@@ -1,11 +1,17 @@
+import json
+import runpy
 from dataclasses import replace
 from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from google.adk.agents.run_config import StreamingMode
+from google.adk.cli.adk_web_server import AdkWebServer
+from google.adk.events.event import Event
+from google.genai import types
 
-from productivity_intelligence import console_api, identity
+from productivity_intelligence import config, console_api, identity, observability, session_store
 
 
 @pytest.fixture
@@ -35,6 +41,69 @@ def test_untrusted_requests_can_only_read_the_static_shell(client):
         "/console/private", "/console/config.py", "/api/console/overview", "/api/console/tasks",
     ):
         assert client.get(path).status_code == 401
+
+
+def test_console_conversation_uses_authenticated_adk_session_and_stream(monkeypatch):
+    """Run the installed ADK HTTP routes, replacing only provider, database and runner."""
+    actor = identity.RequestIdentity(uuid4(), uuid4(), "member", "fixture", "member")
+    settings = replace(identity.settings, app_mode="full", auth_mode="identity_platform")
+    for module in (identity, config, console_api):
+        monkeypatch.setattr(module, "settings", settings)
+    monkeypatch.setattr(identity._verifier, "verify", lambda _token: actor)
+    monkeypatch.setattr(identity.membership_store, "authorize", lambda **_kwargs: "member")
+    monkeypatch.setattr(observability, "configure_logging", lambda: None)
+    user = str(actor.subject_id)
+    key = uuid4()
+    row = {"version": 1, "updated_at": 1, "events": [], "state": {}}
+
+    async def store(operation, payload):
+        assert identity.require_identity().subject_id == actor.subject_id
+        if operation == "session_create":
+            row["session_id"] = payload["session_id"]
+        else:
+            assert operation == "session_page" and payload["session_id"] == row["session_id"]
+        return row
+
+    class Runner:
+        auto_create_session = False
+
+        async def run_async(self, **kwargs):
+            assert identity.require_identity().creation_key == key
+            assert kwargs["user_id"] == user and kwargs["session_id"] == row["session_id"]
+            assert kwargs["run_config"].streaming_mode == StreamingMode.SSE
+            assert kwargs["new_message"].parts[0].text == "Plan a slot"
+            for partial, text in [(True, "One"), (False, "One slot available")]:
+                yield Event(
+                    author="assistant", partial=partial,
+                    content=types.Content(role="model", parts=[types.Part(text=text)]),
+                )
+
+    async def runner(self, app_name):
+        assert app_name == "productivity_intelligence"
+        return Runner()
+
+    monkeypatch.setattr(session_store, "execute", store)
+    monkeypatch.setattr(AdkWebServer, "get_runner_async", runner)
+    app = runpy.run_path("main.py")["app"]
+    with TestClient(app, headers={"Authorization": "Bearer synthetic"}) as client:
+        path = f"/apps/productivity_intelligence/users/{user}/sessions"
+        result = client.post(path, json={})
+        assert result.status_code == 200 and result.json()["id"] == row["session_id"]
+        turn = {
+            "appName": "productivity_intelligence", "userId": user,
+            "sessionId": result.json()["id"], "streaming": True,
+            "newMessage": {"role": "user", "parts": [{"text": "Plan a slot"}]},
+        }
+        result = client.post("/run_sse", json=turn, headers={"Idempotency-Key": str(key)})
+        assert result.status_code == 200
+        assert result.headers["content-type"].startswith("text/event-stream")
+        assert "no-store" in result.headers["cache-control"]
+        events = [json.loads(line[6:]) for line in result.text.splitlines() if line]
+        assert [event["partial"] for event in events] == [True, False]
+        assert events[-1]["content"] == {
+            "role": "model", "parts": [{"text": "One slot available"}],
+        }
+        assert client.post("/run_sse", json=dict(turn, userId=str(uuid4()))).status_code == 403
 
 
 def test_overview_validates_projection_and_requires_current_membership(client, monkeypatch):

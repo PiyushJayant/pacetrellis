@@ -42,7 +42,9 @@ def test_identity_platform_claims_are_strictly_validated(monkeypatch):
         "sub": "idp-user",
         "app_tenant_id": "11111111-1111-4111-8111-111111111111",
         "app_role": "admin",
+        "auth_time": 100,
     }
+    monkeypatch.setattr(identity.provider, "account", lambda *_: claims.copy())
     monkeypatch.setattr(
         identity.id_token,
         "verify_firebase_token",

@@ -25,6 +25,8 @@
     });
   }
   const pathID = id => encodeURIComponent(id);
+  const trustedOrigin = location.protocol === 'https:' ||
+    (location.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(location.hostname));
   const labels = {
     missing_task: 'A task in this goal is missing.',
     overdue: 'The deadline has passed.',
@@ -39,7 +41,8 @@
   class RequestError extends Error {}
   class SessionClosed extends Error {}
   let session = 0;
-  let token = '', selected, goals = [], approvals = [], bookings = [], busy = false, decision;
+  let account, expires, chatId, controller = new AbortController();
+  let selected, goals = [], approvals = [], bookings = [], busy = false, decision;
   const keys = new Map();
   const reviews = new Map();
   const plans = new Map();
@@ -50,9 +53,19 @@
     where.classList.toggle('error', error);
     where.textContent = message;
   }
-  function clear() {
+  function setBusy(value) {
+    busy = value;
+    if (busy) el('main').setAttribute('aria-busy', 'true');
+    else el('main').removeAttribute('aria-busy');
+    document.querySelectorAll('button:not(#exit), select, input, textarea')
+      .forEach(control => control.disabled = busy || !trustedOrigin);
+  }
+  function clear(message = '') {
     session++;
-    token = '';
+    controller.abort();
+    controller = new AbortController();
+    clearTimeout(expires);
+    account = chatId = null;
     goals = [];
     approvals = [];
     bookings = [];
@@ -64,34 +77,37 @@
     document.querySelector('dialog[open]')?.close();
     document.querySelectorAll('form').forEach(form => form.reset());
     resetPicker();
-    ['goals', 'inbox', 'detail', 'updated', 'question', 'description', 'count'].forEach(
+    ['goals', 'inbox', 'detail', 'updated', 'question', 'description', 'count', 'reply'].forEach(
       id => el(id).replaceChildren()
     );
+    document.querySelectorAll('[role=alert]').forEach(n => n.replaceChildren());
     el('filter').value = 'all';
     el('account').hidden = el('workspace').hidden = true;
     el('welcome').hidden = false;
-    notice('');
+    setBusy(false);
+    el('email').focus();
+    notice(message, Boolean(message));
   }
   async function action(run) {
     if (busy) return;
+    const started = session;
     const origin = document.activeElement;
-    busy = true;
     notice('Working…');
-    el('main').setAttribute('aria-busy', 'true');
-    document.querySelectorAll('button, select, input, textarea').forEach(n => n.disabled = true);
+    setBusy(true);
     try {
       const message = await run();
-      notice(message || '');
+      if (started === session) notice(message || '');
     } catch (error) {
-      if (!(error instanceof SessionClosed)) {
-        notice(error instanceof RequestError ? error.message :
-          'Unable to load this view. Refresh to check the latest state.', true);
+      if (started === session && !(error instanceof SessionClosed)) {
+        const message = error instanceof RequestError ? error.message :
+          'Unable to load this view. Refresh to check the latest state.';
+        if (el('workspace').hidden) clear(message);
+        else notice(message, true);
       }
     } finally {
-      busy = false;
-      el('main').removeAttribute('aria-busy');
-      document.querySelectorAll('button, select, input, textarea').forEach(n => n.disabled = false);
-      if (!token) el('token').focus();
+      if (started !== session) return;
+      setBusy(false);
+      if (origin === el('message') || origin === el('send')) el('message').focus();
       else if (document.activeElement === document.body) {
         const modal = document.querySelector('dialog[open]');
         if (modal) modal.querySelector('button').focus();
@@ -101,22 +117,15 @@
       }
     }
   }
-  async function api(path, body, keyed = false) {
+  async function request(path, headers, body, timeout = 30000) {
     const started = session;
-    if (!token) throw new RequestError('Enter your ID token.');
-    const headers = { Authorization: 'Bearer ' + token };
-    const json = body === undefined ? undefined : JSON.stringify(body);
-    const operation = path + ' ' + json;
-    if (keyed) {
-      if (!keys.has(operation)) keys.set(operation, crypto.randomUUID());
-      headers['Idempotency-Key'] = keys.get(operation);
-    }
-    if (json) headers['Content-Type'] = 'application/json';
+    if (body) headers['Content-Type'] = 'application/json';
     let response;
     try {
-      response = await fetch('/api/' + path, {
-        method: json ? 'POST' : 'GET', headers, body: json, mode: 'same-origin',
-        redirect: 'error', credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(30000)
+      response = await fetch(path, {
+        method: body ? 'POST' : 'GET', headers, body, mode: 'same-origin',
+        redirect: 'error', credentials: 'omit', cache: 'no-store',
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(timeout)])
       });
     } catch {
       if (started !== session) throw new SessionClosed();
@@ -124,9 +133,57 @@
     }
     // A response that outlives pagehide must never repopulate the restored page.
     if (started !== session) throw new SessionClosed();
+    return response;
+  }
+  async function authenticate(credentials) {
+    const started = session;
+    try {
+      const response = await request(credentials ? '/auth/sign-in' : '/auth/refresh', {},
+        JSON.stringify(credentials || {refresh_token: account.refresh_token}));
+      if (!response.ok) throw new RequestError(response.status === 503 ?
+        'Sign-in is temporarily unavailable.' : 'Check your account and invitation, then sign in again.');
+      const result = await response.json();
+      if (started !== session) throw new SessionClosed();
+      const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
+      if (![result.subject_id, result.tenant_id].every(id => typeof id === 'string' && uuid.test(id)) ||
+          !['member', 'admin', 'owner'].includes(result.role) ||
+          ![result.id_token, result.refresh_token].every(t =>
+            typeof t === 'string' && t.length <= 8192 && !/\s/.test(t) && t.length > 0) ||
+          !Number.isInteger(result.expires_in) || result.expires_in <= 0 || result.expires_in > 86400 ||
+          (account && (account.subject_id !== result.subject_id || account.tenant_id !== result.tenant_id))) {
+        throw new RequestError('Sign in with an active workspace account.');
+      }
+      const lifetime = result.expires_in * 1000;
+      account = {...result, until: Date.now() + lifetime};
+      clearTimeout(expires);
+      expires = setTimeout(() => clear('Session expired. Sign in again.'), lifetime);
+    } catch (error) {
+      if (started === session) clear(error instanceof RequestError ? error.message :
+        'Unable to verify this account. Sign in again.');
+      throw new SessionClosed();
+    }
+  }
+  async function authorized(path, body, keyed = false, stream = false) {
+    const started = session;
+    if (!account) throw new SessionClosed();
+    if (Date.now() >= account.until) {
+      clear('Session expired. Sign in again.');
+      throw new SessionClosed();
+    }
+    // Refresh before sending. Never replay a rejected command with a new credential.
+    if (Date.now() + 30000 >= account.until) await authenticate();
+    if (started !== session) throw new SessionClosed();
+    const headers = { Authorization: 'Bearer ' + account.id_token };
+    const json = body === undefined ? undefined : JSON.stringify(body);
+    const operation = path + ' ' + json;
+    if (keyed) {
+      if (!keys.has(operation)) keys.set(operation, crypto.randomUUID());
+      headers['Idempotency-Key'] = keys.get(operation);
+    }
+    const response = await request(path, headers, json, stream ? 120000 : 30000);
     if ([401, 403].includes(response.status)) {
-      clear();
-      throw new RequestError('Access denied. Check your account and use a fresh token.');
+      clear('Access denied. Check your account and sign in again.');
+      throw new SessionClosed();
     }
     if (!response.ok) {
       const messages = {
@@ -137,10 +194,56 @@
       throw new RequestError(messages[response.status] ||
         'The service is unavailable. Refresh to verify the result before retrying.');
     }
-    const result = await response.json();
+    const result = stream ? await readReply(response, started) : await response.json();
     if (started !== session) throw new SessionClosed();
     if (keyed) keys.delete(operation);
     return result;
+  }
+  const api = (path, body, keyed) => authorized('/api/' + path, body, keyed);
+
+  async function readReply(response, started) {
+    // ADK sends partial text, tool events and the complete model answer. Show
+    // progress while streaming and publish only the final, non-tool response.
+    const interrupted = new RequestError('Reply interrupted. Refresh to verify changes before retrying.');
+    if (!response.body || !/^text\/event-stream(?:;|$)/i.test(response.headers.get('Content-Type'))) {
+      throw interrupted;
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8', {fatal: true});
+    let bytes = 0, pending = '', reply = '';
+    try {
+      while (true) {
+        const {value, done} = await reader.read();
+        if (started !== session) throw new SessionClosed();
+        if (done) break;
+        bytes += value.byteLength;
+        if (bytes > 1024 * 1024) throw interrupted;
+        const frames = (pending + decoder.decode(value, {stream: true})).split(/\r?\n\r?\n/);
+        pending = frames.pop();
+        for (const frame of frames) {
+          const data = frame.split(/\r?\n/).filter(line => line.startsWith('data:'))
+            .map(line => line.slice(5)).join('\n');
+          if (!data) continue;
+          const event = JSON.parse(data);
+          if (event.error || event.errorCode || event.errorMessage) throw interrupted;
+          const parts = event.content?.parts;
+          if (event.content?.role !== 'model' || !Array.isArray(parts)) continue;
+          notice('Receiving reply…');
+          reply = '';
+          if (event.partial || parts.some(p => p.functionCall || p.functionResponse ||
+              p.executableCode || p.codeExecutionResult)) continue;
+          reply = parts.filter(p => !p.thought && typeof p.text === 'string')
+            .map(p => p.text).join('').trim();
+        }
+      }
+      if ((pending + decoder.decode()).trim() || !reply) throw interrupted;
+      return reply;
+    } catch {
+      await reader.cancel().catch(() => {});
+      throw interrupted;
+    } finally {
+      reader.releaseLock();
+    }
   }
 
   async function refresh(preferred = selected) {
@@ -391,17 +494,45 @@
 
   el('signin').addEventListener('submit', event => {
     event.preventDefault();
-    const value = el('token').value.trim();
-    el('token').value = '';
+    if (!trustedOrigin || busy || account) return;
+    const credentials = {email: el('email').value.trim(), password: el('password').value};
+    const invite = el('invitation').value.trim();
+    if (invite) credentials.invitation_id = invite;
+    el('signin').reset();
     action(async () => {
-      token = value;
-      try {
-        await refresh();
-        el('heading').focus();
-      } catch (error) {
-        clear();
-        throw error;
+      await authenticate(credentials);
+      await refresh();
+      el('heading').focus();
+    });
+  });
+  el('message').addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.isComposing && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      el('chat').requestSubmit();
+    }
+  });
+  el('chat').addEventListener('submit', event => {
+    event.preventDefault();
+    const text = el('message').value.trim();
+    if (!text || !account) return;
+    action(async () => {
+      el('reply').replaceChildren();
+      const appName = 'productivity_intelligence';
+      const userId = account.subject_id;
+      if (!chatId) {
+        const result = await authorized('/apps/' + appName + '/users/' + pathID(userId) + '/sessions', {});
+        if (typeof result.id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(result.id)) {
+          throw new RequestError('Unable to start your conversation.');
+        }
+        chatId = result.id;
       }
+      const reply = await authorized('/run_sse', {
+        appName, userId, sessionId: chatId, streaming: true,
+        newMessage: {role: 'user', parts: [{text}]}
+      }, true, true);
+      el('reply').textContent = reply;
+      el('message').value = '';
+      await refresh();
     });
   });
   el('refresh').onclick = () => action(async () => {
@@ -409,7 +540,7 @@
     await refresh();
     return 'Workspace refreshed.';
   });
-  el('exit').onclick = () => { clear(); el('token').focus(); };
+  el('exit').onclick = () => clear();
   el('filter').onchange = showGoals;
 
   // Keep one ordered selection in the editable field across pages. The server
@@ -511,12 +642,11 @@
   el('confirm').onsubmit = event => { event.preventDefault(); action(decision); };
   document.querySelectorAll('[data-dismiss]').forEach(b => b.onclick = () => b.closest('dialog').close());
   document.querySelectorAll('dialog').forEach(d => d.oncancel = event => { if (busy) event.preventDefault(); });
-  window.addEventListener('pagehide', clear);
-  if (location.protocol === 'https:' ||
-      (location.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(location.hostname))) {
+  window.addEventListener('pagehide', () => clear());
+  if (trustedOrigin) {
     el('open').disabled = false;
   } else {
-    el('token').disabled = true;
+    el('signin').querySelectorAll('input').forEach(n => n.disabled = true);
     notice('Open the secure HTTPS address to sign in.', true);
   }
 })();

@@ -22,12 +22,14 @@ def test_decode_rows_accepts_toolbox_result_shapes():
 
 def test_authorize_requires_one_active_valid_role(monkeypatch):
     store = membership.ToolboxMembershipStore()
-    monkeypatch.setattr(store, "_invoke", lambda *_args, **_kwargs: [{"role": "admin"}])
+    grant = {"role": "admin", "claim_id": None, "valid_since": 0}
+    monkeypatch.setattr(store, "_invoke", lambda *_args, **_kwargs: [grant])
     assert store.authorize(
         tenant_id=TENANT_ID,
         subject_id=SUBJECT_ID,
         issuer="issuer",
         external_subject="external",
+        claimed_role="admin", claim_id=None, authenticated_at=100,
     ) == "admin"
     monkeypatch.setattr(store, "_invoke", lambda *_args, **_kwargs: [])
     with pytest.raises(membership.MembershipDeniedError):
@@ -36,6 +38,7 @@ def test_authorize_requires_one_active_valid_role(monkeypatch):
             subject_id=SUBJECT_ID,
             issuer="issuer",
             external_subject="external",
+            claimed_role="admin", claim_id=None, authenticated_at=100,
         )
 
 
@@ -55,8 +58,10 @@ def test_agent_toolsets_exclude_identity_administration():
     agent_section, private_section = source.split("  identity-admin-tools:", 1)
     assert "authorize_identity" in source
     assert "provision_tenant_member" in private_section
+    assert "invitation_command" in private_section
     for toolset in ("task-tools", "notes-tools", "calendar-tools"):
         start = agent_section.index(f"  {toolset}:")
         block = agent_section[start:]
         assert "authorize_identity" not in block
         assert "provision_tenant_member" not in block
+        assert "invitation_command" not in block

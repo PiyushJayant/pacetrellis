@@ -7,10 +7,10 @@ arguments.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import re
+import time
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -25,7 +25,9 @@ from google.oauth2 import id_token
 from starlette.concurrency import run_in_threadpool
 
 from productivity_intelligence.config import settings
+from productivity_intelligence.identity_provider import BINDING, provider
 from productivity_intelligence.membership import (
+    VALID_ROLES,
     MembershipDeniedError,
     MembershipUnavailableError,
     membership_store,
@@ -58,6 +60,9 @@ class RequestIdentity:
     # Chat write controls are request metadata, never identity claims or model inputs.
     creation_key: uuid.UUID | None = field(default=None, compare=False, repr=False)
     creation_namespace: uuid.UUID | None = field(default=None, compare=False, repr=False)
+    claimed_role: str = field(default="", repr=False)
+    claim_id: uuid.UUID | None = field(default=None, repr=False)
+    authenticated_at: int = field(default=0, repr=False)
 
 
 _current_identity: ContextVar[RequestIdentity | None] = ContextVar(
@@ -78,6 +83,35 @@ def _uuid_claim(value: Any, claim_name: str) -> uuid.UUID:
         raise ValueError(f"{claim_name} must be a UUID") from error
 
 
+@dataclass(frozen=True, repr=False)
+class Principal:
+    """A provider identity, not yet authorized for any application operation."""
+
+    issuer: str
+    uid: str
+    authenticated_at: int
+    claims: dict[str, Any]
+
+    @property
+    def subject_id(self) -> uuid.UUID:
+        return derive_subject_id(self.issuer, self.uid)
+
+    def identity(self) -> RequestIdentity:
+        tenant = self.claims.get(settings.identity_tenant_claim)
+        role = self.claims.get(settings.identity_role_claim)
+        if tenant is None:
+            raise ValueError("identity tenant claim is missing")
+        if not isinstance(role, str) or role not in VALID_ROLES:
+            raise ValueError("invalid role claim")
+        return RequestIdentity(
+            tenant_id=_uuid_claim(tenant, settings.identity_tenant_claim),
+            subject_id=self.subject_id, external_subject=self.uid, issuer=self.issuer,
+            role="member", claimed_role=role, authenticated_at=self.authenticated_at,
+            claim_id=_uuid_claim(self.claims[BINDING], BINDING)
+            if BINDING in self.claims else None,
+        )
+
+
 class IdentityTokenVerifier:
     """Verify Firebase/Identity Platform JWTs using Google's rotating keys."""
 
@@ -85,6 +119,9 @@ class IdentityTokenVerifier:
         self._request = google.auth.transport.requests.Request()
 
     def verify(self, token: str) -> RequestIdentity:
+        return self.principal(token).identity()
+
+    def principal(self, token: str, *, accepting: bool = False) -> Principal:
         claims = id_token.verify_firebase_token(
             token,
             self._request,
@@ -104,30 +141,35 @@ class IdentityTokenVerifier:
         ):
             raise ValueError("token subject is invalid")
 
-        firebase_claim = claims.get("firebase")
-        if settings.identity_platform_tenant_id:
-            if not isinstance(firebase_claim, Mapping):
-                raise ValueError("token tenant is missing")
-            if firebase_claim.get("tenant") != settings.identity_platform_tenant_id:
-                raise ValueError("token belongs to an unauthorized Identity Platform tenant")
-
-        tenant_value = claims.get(settings.identity_tenant_claim)
-        if tenant_value is None:
+        firebase_claim = claims.get("firebase", {})
+        if not isinstance(firebase_claim, Mapping) or (
+            firebase_claim.get("tenant", "") != settings.identity_platform_tenant_id
+        ):
+            raise ValueError("token belongs to an unauthorized Identity Platform tenant")
+        if not accepting and claims.get(settings.identity_tenant_claim) is None:
             raise ValueError("identity tenant claim is missing")
-        tenant_id = _uuid_claim(tenant_value, settings.identity_tenant_claim)
-        return RequestIdentity(
-            tenant_id=tenant_id,
-            subject_id=derive_subject_id(expected_issuer, external_subject),
-            external_subject=external_subject,
-            issuer=expected_issuer,
-            # Token roles can be stale after an administrative change. The
-            # authoritative database membership replaces this placeholder
-            # before any protected route runs.
-            role="member",
-        )
+        instant = claims.get("auth_time")
+        latest = time.time() + settings.auth_clock_skew_seconds
+        if type(instant) is not int or not 0 < instant <= latest:
+            raise ValueError("invalid authentication time")
+        # A valid signature can outlive a disabled account, an explicit provider
+        # revocation or a change in provider-side tenant assignment.
+        attributes = provider.account(external_subject, instant)
+        for name in (settings.identity_tenant_claim, settings.identity_role_claim, BINDING):
+            if claims.get(name) != attributes.get(name):
+                raise ValueError("stale provider claim")
+        return Principal(expected_issuer, external_subject, instant, attributes)
 
 
 _verifier = IdentityTokenVerifier()
+
+
+def authorize(identity: RequestIdentity) -> str:
+    return membership_store.authorize(
+        tenant_id=identity.tenant_id, subject_id=identity.subject_id, issuer=identity.issuer,
+        external_subject=identity.external_subject, claimed_role=identity.claimed_role,
+        claim_id=identity.claim_id, authenticated_at=identity.authenticated_at,
+    )
 
 
 def require_identity() -> RequestIdentity:
@@ -303,6 +345,14 @@ async def identity_middleware(request: Request, call_next):
 
     if request.method == "GET" and request.scope["path"] in {"/health", "/healthz", "/readyz"}:
         return await call_next(request)
+    if (
+        settings.auth_mode == "identity_platform" and settings.app_mode == "full"
+        and request.method == "POST"
+        and request.scope["path"] in {"/auth/sign-in", "/auth/refresh"}
+    ):
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        return response
     # Only these static assets can load before sign-in. The data API always
     # goes through token validation, active membership and the SQL scope check.
     if (
@@ -337,26 +387,17 @@ async def identity_middleware(request: Request, call_next):
                 return JSONResponse({"detail": "Expected a UUID operation key"}, status_code=400)
         try:
             identity = await run_in_threadpool(_verifier.verify, credential)
+        except MembershipUnavailableError:
+            return _membership_unavailable()
         except (GoogleAuthError, ValueError, TypeError):
             # Never expose token contents or verification internals.
             LOGGER.info(
                 "Rejected invalid Identity Platform token",
-                extra={
-                    "security_event": "authentication_failed",
-                    "token_fingerprint": hashlib.sha256(
-                        credential.encode("utf-8")
-                    ).hexdigest()[:12],
-                },
+                extra={"security_event": "authentication_failed"},
             )
             return _unauthorized()
         try:
-            authoritative_role = await run_in_threadpool(
-                membership_store.authorize,
-                tenant_id=identity.tenant_id,
-                subject_id=identity.subject_id,
-                issuer=identity.issuer,
-                external_subject=identity.external_subject,
-            )
+            authoritative_role = await run_in_threadpool(authorize, identity)
             identity = replace(
                 identity, role=authoritative_role, creation_key=creation_key,
                 creation_namespace=uuid.uuid4() if chat else None,
@@ -364,11 +405,7 @@ async def identity_middleware(request: Request, call_next):
         except MembershipDeniedError:
             LOGGER.info(
                 "Rejected inactive tenant membership",
-                extra={
-                    "security_event": "membership_denied",
-                    "tenant_id": str(identity.tenant_id),
-                    "subject_id": str(identity.subject_id),
-                },
+                extra={"security_event": "membership_denied"},
             )
             return _forbidden("No active membership exists for this tenant.")
         except MembershipUnavailableError:

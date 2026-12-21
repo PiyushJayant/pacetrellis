@@ -1,0 +1,70 @@
+# Invitations and console sessions
+
+The assistant accepts Identity Platform tokens in full authenticated mode. The
+[middleware](../productivity_intelligence/identity.py) verifies the signature,
+project, issuer and provider realm. Every protected request checks account status,
+provider revocation time and current custom claims, then compares the signed
+tenant, role and membership version with the active database grant. A provider
+outage blocks access. Health checks and static console assets remain public.
+
+## Joining an existing tenant
+
+1. An active owner or admin sends `POST /api/tenant/invitations` with an existing
+   Identity Platform `external_subject` and a `role`. The tenant comes from the
+   caller. Only owners can invite privileged roles. The API returns a UUID and
+   expiration. It sends no email. Give the intended recipient the invitation ID
+   through an approved private channel. Never put the ID in a URL.
+2. The recipient submits email, password and `invitation_id` through the console.
+   The [session API](../productivity_intelligence/session_api.py) verifies the
+   account and resolves the pending grant by invitation ID and derived subject.
+   It refuses to overwrite another application tenant. The provider adapter
+   preserves unrelated custom attributes when writing the role, tenant and
+   `app_membership_id`. It then verifies a newly issued ID token.
+3. [Migration 0030](../setup/migrations/0030_membership_invitations.sql) rechecks
+   the inviter, target, role and expiry under the tenant lock and atomically
+   activates membership and consumes the invitation. The response includes a
+   short-lived ID token, refresh token, expiry in seconds, subject, tenant and role.
+   A final membership check also runs on sign-in and refresh.
+
+Invitations expire after 24 hours. Issuing another for the same subject and
+tenant replaces the previous invitation. The issuing admin or an owner may
+cancel it with `DELETE /api/tenant/invitations/{invitation_id}`. Changed grants
+invalidate pending invitations. An interrupted provider update can leave signed
+claims without an active grant. They confer no access. Retry the original invite
+while valid. If activation already committed, sign in without the invite. After
+cancellation or expiration, reconcile any orphaned provider claims before
+onboarding that account to a different tenant.
+
+## Session lifecycle
+
+- `POST /auth/sign-in` accepts JSON fields `email`, `password` and optionally
+  `invitation_id`. `POST /auth/refresh` accepts only `refresh_token`. Both are
+  credential exchanges with fixed error responses and no response caching.
+  Sign-out clears the local page. It does not globally revoke provider sessions.
+- Existing bootstrap grants have no version until their authority changes.
+  The existing `/api/tenant/members` administrative API remains available.
+  A direct provision also requires a provider tenant claim before sign-in.
+  Revocation blocks both new API requests and refresh. Role changes and
+  reactivation rotate the binding and require fresh password authentication
+  after the change. A refresh never synchronizes claims.
+- A provider account has one application tenant claim. Cross-tenant switching,
+  concurrent external claim writers and public registration are outside this
+  flow. Keep the provider claim writer exclusive. No credential goes to ADK.
+
+## Activation requirements
+
+Password exchange is off until the assistant receives
+`IDENTITY_PLATFORM_WEB_API_KEY`. An approved deployment can reference the
+restricted key by `IDENTITY_PLATFORM_WEB_API_KEY_SECRET` in Secret Manager.
+Apply 0030 and the matching private Toolbox before enabling the new assistant.
+Drain older assistants before modifying grants. Old versions lack the version
+and revocation checks.
+
+Keep production on hold. During an approved validation window, review the
+service identity for account lookup and the much more sensitive account update
+permission, restrict the web key, enforce rate limits at ingress, and test real
+password exchange, revocation and tenant-specific provider endpoints. Verify
+provider errors and trace redaction before admitting real users. Current
+[HTTP tests](../tests/test_identity_sessions.py) use a provider double.
+[Integration tests](../tests/test_invitation_postgres.py) exercise the actual
+Toolbox statements, SQL policy, actor revocation, expiry and replay on PostgreSQL.

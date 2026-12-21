@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -163,6 +163,7 @@ class Settings:
     auth_mode: str
     identity_platform_project_id: str
     identity_platform_tenant_id: str
+    identity_platform_web_api_key: str = field(repr=False)
     identity_tenant_claim: str
     identity_role_claim: str
     default_tenant_id: uuid.UUID
@@ -199,12 +200,19 @@ class Settings:
                 f"got {auth_mode!r}"
             )
         identity_project = _optional("IDENTITY_PLATFORM_PROJECT_ID")
+        claim_names = {_required("IDENTITY_TENANT_CLAIM"), _required("IDENTITY_ROLE_CLAIM")}
+        if len(claim_names) != 2 or claim_names & {
+            "app_membership_id", "iss", "sub", "aud", "iat", "exp", "auth_time", "firebase",
+        }:
+            raise ValueError("Identity claim names must be distinct and non-reserved")
         if auth_mode == "identity_platform" and not identity_project:
             raise ValueError(
                 "IDENTITY_PLATFORM_PROJECT_ID is required when AUTH_MODE is "
                 "identity_platform"
             )
-        if auth_mode == "disabled" and _optional("ENVIRONMENT").lower() == "production":
+        if auth_mode == "disabled" and any(
+            _optional(key).lower() == "production" for key in ("ENVIRONMENT", "COST_PROFILE")
+        ):
             raise ValueError("AUTH_MODE=disabled is forbidden in production")
         analytics_backend = _required("ANALYTICS_BACKEND").lower()
         if analytics_backend not in VALID_ANALYTICS_BACKENDS:
@@ -262,6 +270,7 @@ class Settings:
             auth_mode=auth_mode,
             identity_platform_project_id=identity_project,
             identity_platform_tenant_id=_optional("IDENTITY_PLATFORM_TENANT_ID"),
+            identity_platform_web_api_key=_optional("IDENTITY_PLATFORM_WEB_API_KEY"),
             identity_tenant_claim=_required("IDENTITY_TENANT_CLAIM"),
             identity_role_claim=_required("IDENTITY_ROLE_CLAIM"),
             default_tenant_id=_uuid("DEFAULT_TENANT_ID"),

@@ -523,7 +523,21 @@ tools:
         type: string
         description: Verified Identity Platform subject
     statement: >
-      SELECT * FROM authorize_identity($1::uuid, $2::uuid, $3, $4);
+      SELECT * FROM public.authorize_session($1::uuid, $2::uuid, $3, $4);
+
+  invitation_command:
+    kind: postgres-sql
+    source: alloydb-productivity
+    description: Issue, prepare, cancel or activate an invitation for one verified subject.
+    parameters:
+      - name: operation
+        type: string
+        description: Server-selected operation
+      - name: payload
+        type: string
+        description: Server-bound membership and invitation identifiers
+    statement: >
+      SELECT public.invitation_command($1::text,$2::jsonb)::text AS result;
 
   list_tenant_members:
     kind: postgres-sql
@@ -812,6 +826,7 @@ toolsets:
     - delete_events
 
   identity-admin-tools:
+    - invitation_command
     - list_tenant_members
     - provision_tenant_member
     - update_tenant_member_role

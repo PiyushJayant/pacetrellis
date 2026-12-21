@@ -80,6 +80,29 @@ def test_non_admin_cannot_manage_members(monkeypatch):
     assert _client("member").get("/api/tenant/members").status_code == 403
 
 
+def test_invitation_admin_uses_only_server_bound_tenant_and_uid(monkeypatch):
+    commands = []
+
+    def record(operation, **fields):
+        commands.append((operation, fields))
+        return {"invitation_id": str(TARGET_ID)}
+
+    monkeypatch.setattr(tenant_admin.membership_store, "invitation", record)
+    payload = {"external_subject": "new-member", "role": "member"}
+    path = "/api/tenant/invitations"
+    client = _client()
+    assert _client("member").post(path, json=payload).status_code == 403
+    assert client.post(path, json={**payload, "tenant_id": str(TENANT_ID)}).status_code == 422
+    assert client.post(path, json=payload).status_code == 201
+    assert client.delete(f"{path}/{TARGET_ID}").status_code == 200
+    scope = {"tenant_id": str(TENANT_ID), "actor": str(ACTOR_ID)}
+    target = derive_subject_id("https://securetoken.google.com/test-project", "new-member")
+    assert commands == [
+        ("issue", {**scope, "target": str(target), "role": "member"}),
+        ("cancel", {**scope, "invitation_id": str(TARGET_ID)}),
+    ]
+
+
 def test_revocation_requires_explicit_confirmation(monkeypatch):
     called = False
 

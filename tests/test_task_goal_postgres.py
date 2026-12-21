@@ -79,7 +79,7 @@ def due(conn):
     conn.commit()
 
 
-def http_client(monkeypatch, database):
+def http_client(monkeypatch, database, *, fake_membership=True):
     # Replace identity provider and HTTP transport only. Use the real YAML
     # parameter order, application role and one transaction per tool invocation.
     config = yaml.safe_load(Path("mcp_toolbox/tools.yaml").read_text(encoding="utf-8"))
@@ -103,7 +103,8 @@ def http_client(monkeypatch, database):
     monkeypatch.setattr(task_goals, "settings", settings)
     monkeypatch.setattr(identity, "settings", settings)
     monkeypatch.setattr(identity._verifier, "verify", lambda _: principal)
-    monkeypatch.setattr(identity.membership_store, "authorize", lambda **_: "owner")
+    if fake_membership:
+        monkeypatch.setattr(identity.membership_store, "authorize", lambda **_: "owner")
     monkeypatch.setattr(task_goals, "_tool", lambda: invoke)
     app = runpy.run_path("main.py")["app"]
     return TestClient(app, headers={"Authorization": "Bearer test"})

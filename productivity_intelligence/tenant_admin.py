@@ -6,7 +6,7 @@ import uuid
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from productivity_intelligence.config import settings
 from productivity_intelligence.identity import RequestIdentity, derive_subject_id
@@ -17,10 +17,11 @@ from productivity_intelligence.membership import (
 )
 
 TenantRole = Literal["owner", "admin", "member", "viewer"]
-router = APIRouter(prefix="/api/tenant/members", tags=["tenant-membership"])
+router = APIRouter(prefix="/api/tenant", tags=["tenant-membership"])
 
 
 class ProvisionMemberRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     external_subject: str = Field(min_length=1, max_length=128)
     role: TenantRole = "member"
 
@@ -41,9 +42,9 @@ def _administrator(request: Request) -> RequestIdentity:
     return identity
 
 
-def _call(operation, **parameters):
+def _call(action, **parameters):
     try:
-        return operation(**parameters)
+        return action(**parameters)
     except MembershipConflictError as error:
         raise HTTPException(
             status_code=409,
@@ -57,7 +58,29 @@ def _call(operation, **parameters):
         ) from error
 
 
-@router.get("")
+@router.post("/invitations", status_code=201)
+def invite(payload: ProvisionMemberRequest, request: Request):
+    actor = _administrator(request)
+    uid = payload.external_subject.strip()
+    if not uid:
+        raise HTTPException(422, "external_subject cannot be blank")
+    return _call(
+        membership_store.invitation, operation="issue", tenant_id=str(actor.tenant_id),
+        actor=str(actor.subject_id), target=str(derive_subject_id(actor.issuer, uid)),
+        role=payload.role,
+    )
+
+
+@router.delete("/invitations/{invitation_id}")
+def cancel_invitation(invitation_id: uuid.UUID, request: Request):
+    actor = _administrator(request)
+    return _call(
+        membership_store.invitation, operation="cancel", tenant_id=str(actor.tenant_id),
+        actor=str(actor.subject_id), invitation_id=str(invitation_id),
+    )
+
+
+@router.get("/members")
 def list_members(request: Request):
     identity = _administrator(request)
     return {
@@ -69,7 +92,7 @@ def list_members(request: Request):
     }
 
 
-@router.post("", status_code=201)
+@router.post("/members", status_code=201)
 def provision_member(payload: ProvisionMemberRequest, request: Request):
     identity = _administrator(request)
     external_subject = payload.external_subject.strip()
@@ -87,7 +110,7 @@ def provision_member(payload: ProvisionMemberRequest, request: Request):
     )
 
 
-@router.patch("/{subject_id}")
+@router.patch("/members/{subject_id}")
 def update_member_role(
     subject_id: uuid.UUID,
     payload: UpdateMemberRoleRequest,
@@ -103,7 +126,7 @@ def update_member_role(
     )
 
 
-@router.delete("/{subject_id}")
+@router.delete("/members/{subject_id}")
 def revoke_member(
     subject_id: uuid.UUID,
     request: Request,

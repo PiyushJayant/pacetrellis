@@ -36,6 +36,7 @@ from productivity_intelligence.memory_api import router as memory_router  # noqa
 from productivity_intelligence.privacy_api import router as privacy_router  # noqa: E402
 from productivity_intelligence.review_api import router as review_router  # noqa: E402
 from productivity_intelligence.runtime_store import register_services  # noqa: E402
+from productivity_intelligence.session_api import router as session_router  # noqa: E402
 from productivity_intelligence.skills import router as skills_router  # noqa: E402
 from productivity_intelligence.status import capabilities  # noqa: E402
 from productivity_intelligence.task_goals import router as task_goals_router  # noqa: E402
@@ -88,6 +89,7 @@ if settings.auth_mode == "identity_platform" and settings.app_mode == "full":
     app.include_router(watch_router)
     app.include_router(skills_router)
     app.include_router(console_router)
+    app.include_router(session_router)
     app.include_router(learning_router)
     app.include_router(booking_router)
     app.include_router(context_router)

@@ -209,7 +209,8 @@ validate_config() {
     echo "Error: TAXONOMY_VERSION must be a valid SQL identifier." >&2
     return 1
   }
-  if [[ "${ENVIRONMENT}" == "production" && "${AUTH_MODE}" != "identity_platform" ]]; then
+  if [[ ( "${ENVIRONMENT,,}" == "production" || "${COST_PROFILE,,}" == "production" ) &&
+        "${AUTH_MODE}" != "identity_platform" ]]; then
     echo "Error: production requires AUTH_MODE=identity_platform." >&2
     return 1
   fi

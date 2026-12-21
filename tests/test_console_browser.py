@@ -41,14 +41,23 @@ const click = async id => {
   el(id).click();
   await waitForAction(id);
 };
+const login = {
+  id_token: 'demo', refresh_token: 'rotate', expires_in: 3600,
+  subject_id: crypto.randomUUID(), tenant_id: crypto.randomUUID(), role: 'member'
+};
 const routes = {
+  '/auth/sign-in': login,
   '/api/console/overview': {updated_at: '2030-01-01T12:00:00Z', goals: []},
   '/api/approvals': {approvals: []},
   '/api/bookings': {bookings: []}
 };
 let bearer = 'demo';
 window.fetch = async (url, options) => {
-  check(options.headers.Authorization === 'Bearer ' + bearer, 'missing token');
+  if (url.startsWith('/auth/')) {
+    check(!options.headers.Authorization, 'unexpected token');
+    check(options.method === 'POST' && options.headers['Content-Type'] === 'application/json',
+      'unexpected provider request');
+  } else check(options.headers.Authorization === 'Bearer ' + bearer, 'missing token');
   check(options.cache === 'no-store' && options.credentials === 'omit'
     && options.mode === 'same-origin' && options.redirect === 'error', 'unsafe request');
   check(Object.hasOwn(routes, url), 'unexpected route ' + url);
@@ -57,9 +66,11 @@ window.fetch = async (url, options) => {
   return result instanceof Response ? result : Response.json(result);
 };
 const signIn = async () => {
-  el('token').value = 'demo';
+  el('email').value = 'member@example.test';
+  el('password').value = 'synthetic';
   await click('open');
   check(!el('workspace').hidden, 'workspace did not open');
+  check(!el('password').value && !el('invitation').value, 'credentials retained');
 };
 """
 
@@ -198,4 +209,175 @@ def test_booking_requires_confirmation_for_exact_displayed_slot(tmp_path):
       await click('exit');
     }
     check(new Set(submitted).size === 2, 'two different operations shared a key');
+    """)
+
+
+def test_signin_rotation_rejection_and_cleanup(tmp_path):
+    run_console(tmp_path, """
+    let now = Date.now();
+    Date.now = () => now;
+    const invite = crypto.randomUUID();
+    el('invitation').value = invite;
+    routes['/auth/sign-in'] = options => {
+      const body = JSON.parse(options.body);
+      check(body.email === 'member@example.test' && body.password === 'synthetic'
+        && body.invitation_id === invite, 'wrong credentials');
+      return login;
+    };
+    await signIn();
+    check(document.activeElement === el('heading'), 'lost keyboard focus at sign-in');
+    let updates = 0;
+    routes['/auth/refresh'] = options => {
+      check(JSON.parse(options.body).refresh_token === (updates ? 'next' : 'rotate'),
+        'reused a stale refresh token');
+      updates++;
+      bearer = 'new';
+      return {...login, id_token: bearer, refresh_token: 'next',
+        subject_id: updates === 1 ? login.subject_id : crypto.randomUUID()};
+    };
+    now += 3590000;
+    await click('refresh');
+    check(updates === 1 && el('notice').textContent.includes('refreshed'),
+      'did not refresh a near-expiry token');
+    el('message').value = 'private draft';
+    now += 3590000;
+    await click('refresh');
+    check(updates === 2 && el('workspace').hidden && !el('message').value,
+      'identity changed silently or draft retained');
+    check(document.activeElement === el('email'), 'no sign-in focus');
+    bearer = 'demo';
+    routes['/auth/sign-in'] = login;
+    await signIn();
+    routes['/api/console/overview'] = new Response(null, {status: 403});
+    await click('refresh');
+    check(el('workspace').hidden && !el('detail').childElementCount,
+      'revoked workspace still visible');
+    routes['/auth/sign-in'] = new Response('private reason', {status: 401});
+    el('email').value = 'member@example.test';
+    el('password').value = 'secret';
+    await click('open');
+    check(el('workspace').hidden && !el('password').value && el('notice').textContent
+      && !el('notice').textContent.includes('private reason'), 'sign-in error leak');
+    check(!localStorage.length && !sessionStorage.length && !document.cookie,
+      'session persisted');
+    """)
+
+
+def test_expired_signin_and_rejected_refresh_fail_closed(tmp_path):
+    run_console(tmp_path, """
+    let now = Date.now();
+    Date.now = () => now;
+    await signIn();
+    routes['/auth/refresh'] = new Response(null, {status: 401});
+    now += 3590000;
+    await click('refresh');
+    check(el('workspace').hidden && !el('email').value, 'refresh failure kept data');
+    await signIn();
+    let accesses = 0;
+    routes['/api/console/overview'] = () => { accesses++; return {goals: []}; };
+    now += 3601000;
+    await click('refresh');
+    check(el('workspace').hidden && accesses === 0, 'expired bearer reused');
+    """)
+
+
+def test_keyboard_stream_final_text_retry_and_signout_mid_turn(tmp_path):
+    run_console(tmp_path, r"""
+    await signIn();
+    const session = crypto.randomUUID();
+    const sessions = '/apps/productivity_intelligence/users/' + login.subject_id + '/sessions';
+    let created = 0;
+    routes[sessions] = () => { created++; return {id: session}; };
+    const reply = 'Available at 17:00 🌏 <img src="unexpected">';
+    const frame = event => 'data: ' + JSON.stringify(event) + '\r\n\r\n';
+    const text = (...parts) => ({content: {role: 'model', parts}});
+    const data = frame({...text({text: 'transient'}), partial: true})
+      + frame(text({functionCall: {name: 'secret'}}, {text: 'private tool'}))
+      + frame(text({thought: true, text: 'hidden'}, {text: reply}));
+    const stream = body => new Response(body, {headers: {'Content-Type': 'text/event-stream'}});
+    const keys = [];
+    routes['/run_sse'] = options => {
+      keys.push(options.headers['Idempotency-Key']);
+      const body = JSON.parse(options.body);
+      check(body.appName === 'productivity_intelligence' && body.userId === login.subject_id
+        && body.sessionId === session && body.streaming && body.newMessage.role === 'user'
+        && body.newMessage.parts[0].text === 'Plan a slot', 'unexpected chat request');
+      if (keys.length === 1) return stream(data + frame({error: 'private stack trace'}));
+      const bytes = new TextEncoder().encode(data);
+      return stream(new ReadableStream({start(controller) {
+        for (const byte of bytes) controller.enqueue(Uint8Array.of(byte));
+        controller.close();
+      }}));
+    };
+    el('message').focus();
+    el('message').value = 'Plan a slot';
+    el('message').dispatchEvent(new KeyboardEvent('keydown',
+      {key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true}));
+    await waitForAction('keyboard submit');
+    check(keys.length === 1 && !el('reply').textContent
+      && !el('notice').textContent.includes('private'), 'unsafe incomplete stream');
+    await click('send');
+    check(keys.length === 2 && keys[0] && keys[0] === keys[1] && created === 1,
+      'retry did not preserve its key and session');
+    check(el('reply').textContent === reply && !el('reply').querySelector('img'),
+      'lost final text, invalid UTF-8 or unsafe markup');
+    check(!el('message').value && document.activeElement === el('message'), 'no reply focus');
+    let started, finish;
+    const pending = new Promise(resolve => { started = resolve; });
+    let signal;
+    routes['/run_sse'] = options => {
+      signal = options.signal;
+      started();
+      return new Promise(resolve => { finish = () => resolve(stream(data)); });
+    };
+    el('message').value = 'private follow-up';
+    el('send').click();
+    await pending;
+    el('exit').click();
+    check(signal.aborted && el('workspace').hidden && !el('message').value
+      && !el('reply').textContent, 'could not sign out mid-stream');
+    finish();
+    await signIn();
+    check(!el('reply').textContent && !el('message').value, 'late response restored old text');
+    await click('exit');
+    check(document.activeElement === el('email'), 'lost sign-out keyboard focus');
+    """)
+
+
+def test_stream_rejects_partial_malformed_and_oversize_responses(tmp_path):
+    run_console(tmp_path, r"""
+    await signIn();
+    routes['/apps/productivity_intelligence/users/' + login.subject_id + '/sessions'] =
+      {id: crypto.randomUUID()};
+    const frame = 'data: {"content":{"role":"model","parts":[{"text":"private"}]}}\n\n';
+    const stream = body => new Response(body, {headers: {'Content-Type': 'text/event-stream'}});
+    const attempts = [];
+    el('message').value = 'Review the proposal';
+    for (const response of [
+      new Response(frame),
+      stream(frame.trimEnd()),
+      stream(frame + 'data: [broken]\n\n'),
+      stream(frame.replace('{"content"', '{"partial":true,"content"')),
+      stream(':' + 'x'.repeat(1024 * 1024) + '\n\n' + frame)
+    ]) {
+      routes['/run_sse'] = options => {
+        attempts.push(options.headers['Idempotency-Key']);
+        return response;
+      };
+      await click('send');
+      check(!el('reply').textContent && !el('notice').textContent.includes('private')
+        && el('message').value, 'accepted an invalid stream');
+    }
+    check(attempts.length === 5 && new Set(attempts).size === 1, 'unexpected retry keys');
+    window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted: true}));
+    check(el('workspace').hidden && !el('message').value, 'page cache retained workspace');
+    await signIn();
+    el('message').value = 'Review the proposal';
+    routes['/run_sse'] = options => {
+      attempts.push(options.headers['Idempotency-Key']);
+      return stream(frame);
+    };
+    await click('send');
+    check(el('reply').textContent === 'private' && new Set(attempts).size === 2,
+      'did not reset retry state on pagehide');
     """)

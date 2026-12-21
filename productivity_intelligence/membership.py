@@ -38,6 +38,13 @@ class Membership:
     status: str = "active"
 
 
+@dataclass(frozen=True)
+class SessionGrant:
+    role: str
+    claim_id: uuid.UUID | None
+    valid_since: int
+
+
 def _decode_rows(value: str) -> list[dict[str, Any]]:
     decoded = json.loads(value)
     if decoded is None:
@@ -106,14 +113,14 @@ class ToolboxMembershipStore:
                 "tenant membership verification is temporarily unavailable"
             ) from error
 
-    def authorize(
+    def session_grant(
         self,
         *,
         tenant_id: uuid.UUID,
         subject_id: uuid.UUID,
         issuer: str,
         external_subject: str,
-    ) -> str:
+    ) -> SessionGrant:
         rows = self._invoke(
             "authorize_identity",
             tenant_id=str(tenant_id),
@@ -123,7 +130,45 @@ class ToolboxMembershipStore:
         )
         if len(rows) != 1 or rows[0].get("role") not in VALID_ROLES:
             raise MembershipDeniedError("no active tenant membership")
-        return str(rows[0]["role"])
+        try:
+            # Reject an old Toolbox projection after the schema cutover.
+            binding = rows[0]["claim_id"]
+            return SessionGrant(
+                rows[0]["role"], uuid.UUID(binding) if binding is not None else None,
+                int(rows[0]["valid_since"]),
+            )
+        except (KeyError, ValueError, TypeError, AttributeError) as error:
+            raise MembershipUnavailableError("invalid session grant") from error
+
+    def authorize(
+        self, *, tenant_id: uuid.UUID, subject_id: uuid.UUID, issuer: str,
+        external_subject: str, claimed_role: str, claim_id: uuid.UUID | None,
+        authenticated_at: int,
+    ) -> str:
+        grant = self.session_grant(
+            tenant_id=tenant_id, subject_id=subject_id, issuer=issuer,
+            external_subject=external_subject,
+        )
+        if (
+            claimed_role != grant.role or grant.claim_id != claim_id
+            or authenticated_at < grant.valid_since
+        ):
+            raise MembershipDeniedError("stale session grant")
+        return grant.role
+
+    def invitation(self, operation: str, **fields: str) -> dict[str, Any]:
+        rows = self._invoke(
+            "invitation_command", policy_operation=True, operation=operation,
+            payload=json.dumps(fields),
+        )
+        if len(rows) == 1:
+            try:
+                result = json.loads(rows[0]["result"])
+                if isinstance(result, dict):
+                    return result
+            except (ValueError, KeyError, TypeError):
+                pass
+        raise MembershipUnavailableError("invalid invitation response")
 
     def list_members(self, tenant_id: uuid.UUID, actor_subject_id: uuid.UUID):
         return self._invoke(
