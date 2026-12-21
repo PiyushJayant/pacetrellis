@@ -44,6 +44,7 @@ Usage: setup/phase5.sh ACTION
   deploy     deploy candidate revisions without bypassing checks
   verify     run authenticated cloud smoke tests
   runtime-probe [OUTPUT_PATH]  check the approved candidate's authenticated runtime reads
+  runtime-promote PROBE_JSON RESTORE_JSON  validate evidence, smoke test and promote
   promote    promote the verified candidate to 100 percent traffic
   rollback   send 100 percent traffic to an explicit prior revision
   security   provision enabled CMEK and VPC-SC controls
@@ -90,6 +91,17 @@ EOF
     require_command gcloud
     validate_config
     bash "${SCRIPT_DIR}/datastream_setup.sh" status
+    ;;
+  runtime-promote)
+    [[ $# == 3 && -f "$2" && -f "$3" ]] || {
+      echo "runtime-promote requires candidate and restore evidence files" >&2
+      exit 2
+    }
+    export -n SMOKE_ID_TOKEN
+    require_command gcloud
+    require_phase5_acknowledgement
+    validate_config
+    SMOKE_ID_TOKEN="${SMOKE_ID_TOKEN:-}" bash "${SCRIPT_DIR}/deploy.sh" runtime-promote "$2" "$3"
     ;;
   runtime-probe)
     export -n SMOKE_ID_TOKEN

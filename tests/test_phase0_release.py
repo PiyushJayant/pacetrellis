@@ -257,3 +257,48 @@ promote
     assert "synthetic-user-token" not in result.stdout + result.stderr
     if case != "success":
         assert "update-traffic" not in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("scenario", "expected"),
+    [
+        ("ok", ["gate", "smoke", "traffic"]),
+        ("invalid", ["gate"]),
+        ("drift", ["gate", "smoke"]),
+        ("smoke_failure", ["gate", "smoke"]),
+        ("no_restore", []),
+        ("demo", []),
+    ],
+)
+def test_runtime_promotion_checks_evidence_before_smoke_and_traffic(tmp_path, scenario, expected):
+    (tmp_path / "probe.json").touch()
+    if scenario != "no_restore":
+        (tmp_path / "restore.json").touch()
+    script = f"scenario={scenario}\n" + """
+AUTH_MODE=identity_platform
+if [[ "$scenario" == demo ]]; then AUTH_MODE=disabled; fi
+ENVIRONMENT=production
+APP_MODE=full
+SMOKE_ID_TOKEN=fixture
+BUILD_TAG=approved
+REPO_ROOT="$PWD"
+PYTHON_BIN=offline_gate
+candidate_target() { echo "app-001 https://candidate---app.run.app"; }
+offline_gate() {
+  expected="-P -m setup.runtime_release --probe probe.json --restore restore.json"
+  [[ "$*" == "$expected --commit approved --revision app-001" ]] || return 2
+  echo gate
+  [[ "$scenario" != invalid ]]
+}
+verify_candidate() {
+  echo smoke
+  VERIFIED_REVISION=app-001
+  if [[ "$scenario" == drift ]]; then VERIFIED_REVISION=app-002; fi
+  [[ "$scenario" != smoke_failure ]]
+}
+promote() { echo traffic; }
+runtime_promote probe.json restore.json
+"""
+    result = run_functions(tmp_path, script)
+    assert (result.returncode == 0) == (scenario == "ok"), result.stderr
+    assert result.stdout.splitlines() == expected

@@ -14,6 +14,8 @@ __pycache__/
 gha-creds-*.json
 .deploy-build-tag
 release-manifest.txt
+runtime-probe.json
+runtime-restore.json
 .coverage
 .mypy_cache/
 .pytest_cache/

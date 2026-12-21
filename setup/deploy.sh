@@ -13,13 +13,13 @@ export -n SMOKE_ID_TOKEN
 if [[ "${ACTION}" != "suspend" && "${ACTION}" != "cost-status" ]]; then
   require_phase5
 fi
-if [[ "${ACTION}" =~ ^(full|verify|promote)$ && "${AUTH_MODE}" == "identity_platform" &&
+if [[ "${ACTION}" =~ ^(full|verify|promote|runtime-promote)$ && "${AUTH_MODE}" == "identity_platform" &&
       -z "${SMOKE_ID_TOKEN:-}" ]]; then
   echo "Error: authenticated verification requires a fresh SMOKE_ID_TOKEN." >&2
   exit 1
 fi
 RELEASE_FILE="${REPO_ROOT}/release-manifest.txt"
-if [[ "${ACTION}" =~ ^(build|full|toolbox|migrate|assistant|lifecycle|privacy|deploy|verify|promote)$ ]]; then
+if [[ "${ACTION}" =~ ^(build|full|toolbox|migrate|assistant|lifecycle|privacy|deploy|verify|promote|runtime-promote)$ ]]; then
   BUILD_TAG="$(git -C "${REPO_ROOT}" rev-parse HEAD)"
 else
   BUILD_TAG="not-required"
@@ -655,6 +655,26 @@ promote() {
     --project="${PROJECT_ID}" --format='value(status.url)'
 }
 
+runtime_promote() {
+  local target
+  [[ "${AUTH_MODE}" == "identity_platform" && "${APP_MODE}" == "full" &&
+     "${ENVIRONMENT}" == "production" && -n "${SMOKE_ID_TOKEN:-}" &&
+     $# == 2 && -f "$1" && -f "$2" ]] || {
+    echo "Error: runtime promotion requires authenticated full production mode and both evidence files." >&2
+    return 1
+  }
+  target="$(candidate_target)"
+  # Keep evidence paths relative to the caller and import the checked-out validator.
+  PYTHONPATH="${REPO_ROOT}" "${PYTHON_BIN}" -P -m setup.runtime_release \
+    --probe "$1" --restore "$2" --commit "${BUILD_TAG}" --revision "${target%% *}"
+  verify_candidate
+  [[ "${VERIFIED_REVISION}" == "${target%% *}" ]] || {
+    echo "Error: smoke test revision differs from the runtime evidence." >&2
+    return 1
+  }
+  promote
+}
+
 rollback() {
   local revision="${1:-}"
   [[ "${revision}" == "${ASSISTANT_SERVICE_NAME}-"* &&
@@ -672,7 +692,7 @@ if [[ "${ACTION}" == "suspend" || "${ACTION}" == "cost-status" ]]; then
 else
   preflight
 fi
-if [[ "${ACTION}" =~ ^(toolbox|migrate|assistant|lifecycle|privacy|deploy|verify|promote)$ ]]; then
+if [[ "${ACTION}" =~ ^(toolbox|migrate|assistant|lifecycle|privacy|deploy|verify|promote|runtime-promote)$ ]]; then
   verify_release
 fi
 case "${ACTION}" in
@@ -701,6 +721,7 @@ case "${ACTION}" in
     ;;
   verify) verify_candidate ;;
   promote) verify_candidate; promote ;;
+  runtime-promote) runtime_promote "${@:2}" ;;
   rollback) rollback "${2:-}" ;;
   full)
     bash "${SCRIPT_DIR}/provision.sh"
@@ -726,7 +747,7 @@ case "${ACTION}" in
     fi
     ;;
   *)
-    echo "Usage: $0 [preflight|provision|build|resume|suspend|cost-status|toolbox|migrate|analytics|assistant|lifecycle|privacy|privacy-erase|deploy|verify|promote|rollback|full]" >&2
+    echo "Usage: $0 [preflight|provision|build|resume|suspend|cost-status|toolbox|migrate|analytics|assistant|lifecycle|privacy|privacy-erase|deploy|verify|promote|runtime-promote|rollback|full]" >&2
     exit 1
     ;;
 esac
