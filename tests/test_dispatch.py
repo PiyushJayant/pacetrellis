@@ -233,3 +233,15 @@ def test_dispatch_records_are_bounded_and_private(harness, caplog):
     assert work.workflow_operation == "work.failed" and work.dispatch_status == "failed"
     assert scan.latency_ms >= 0 and work.latency_ms >= 0
     assert JOB["job_id"] not in str([vars(scan), vars(work)])
+
+
+def test_idle_scheduler_never_calls_a_model_or_enqueues(harness, monkeypatch):
+    from google.adk.models.google_llm import Gemini
+
+    model = MagicMock(side_effect=AssertionError("idle model invocation"))
+    monkeypatch.setattr(Gemini, "generate_content_async", model)
+    response = harness.client.post(SCAN, headers=SCHEDULER)
+    assert response.status_code == 200 and response.json() == {"enqueued": 0, "duplicates": 0}
+    assert [op for op, _ in harness.commands] == ["scan"]
+    harness.post.assert_not_called()
+    model.assert_not_called()

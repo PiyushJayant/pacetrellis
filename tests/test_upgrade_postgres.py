@@ -1,0 +1,110 @@
+"""Rehearse upgrading populated schema 0022 while application and queue state survive."""
+
+import json
+import os
+from contextlib import closing
+from dataclasses import replace
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+from test_action_approvals_postgres import decide, invoke
+from test_console_postgres import overview
+from test_dispatch_postgres import dispatch, scan
+from test_learning_postgres import inputs
+from test_release_postgres import OWNER, TENANT, connect, operational_database, render
+from test_task_goal_postgres import scalar
+from test_workflow_postgres import definition, workflow
+
+from setup.migration_runner import (
+    apply_migrations,
+    discover_migrations,
+    migration_manifest_sha256,
+    plan_migrations,
+)
+
+pytestmark = pytest.mark.skipif(
+    not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL"
+)
+
+# The reviewed migration history of master at a6ac79e. A new migration belongs
+# after this immutable prefix, even if the desired change affects legacy data.
+MERGED_COUNT = 22
+MERGED_MANIFEST = "a37f6777ab0e555ae2a632292ec7dd14b8eaece121c71239eb076d96f1b48709"
+
+
+def session(db, operation, **values):
+    db.cursor().execute("SET LOCAL ROLE productivity_app")
+    result = scalar(
+        db, "SELECT runtime_command(%s,%s,%s,%s::jsonb)",
+        (TENANT, OWNER, operation, json.dumps({"session_id": "upgrade", **values})),
+    )
+    db.commit()
+    assert "error" not in result and "conflict" not in result
+    return result
+
+
+def upgrade(database):
+    migrations = [
+        replace(item, sql=render(item.sql)) for item in discover_migrations(Path("setup"))
+    ]
+    baseline = migrations[:MERGED_COUNT]
+    assert migration_manifest_sha256(baseline) == MERGED_MANIFEST
+    pending = [item.version for item in migrations[MERGED_COUNT:]]
+    assert pending[-1] == "0023_workflow_dispatch"
+    with closing(connect(database)) as deployer:
+        deployer.autocommit = True
+        cursor = deployer.cursor()
+        cursor.execute("SET lock_timeout='5s'")
+        plan = plan_migrations(cursor, migrations)
+        assert plan.applied == tuple(item.version for item in baseline)
+        assert plan.pending == tuple(pending)
+        assert apply_migrations(cursor, migrations) == pending
+        complete = plan_migrations(cursor, migrations)
+        assert complete.applied == plan.known and not complete.pending
+        assert apply_migrations(cursor, migrations) == []
+        cursor.close()
+
+
+def test_upgrade_from_merged_release_preserves_data_and_pending_actions():
+    with operational_database(through=MERGED_COUNT) as db:
+        database = scalar(db, "SELECT current_database()")
+        db.cursor().execute(render(Path("setup/seed_demo.sql").read_text(encoding="utf-8")))
+        task_id = scalar(db, "SELECT id FROM tasks")
+        note = scalar(db, "SELECT to_jsonb(n) FROM notes n")
+        event = scalar(db, "SELECT to_jsonb(e) FROM events e")
+        graph = definition(db, {task_id: []})
+        run = workflow(db, "start", graph)
+        job, = scan(db)
+        proposal = invoke(db, "propose", {
+            "operation": "update_task_status", "ids": [task_id], "status": "done",
+        })
+        created = session(db, "session_create", state={"user:preference": "morning"})
+        session(db, "session_append", version=created["version"], state={"lesson": 1},
+                event={"id": "turn-1", "timestamp": 1, "author": "user"})
+        history = session(db, "session_get")
+        goals = overview(db)["goals"]
+        busy = inputs(db, graph)["busy"]
+        assert len(busy) == 1 and len(history["events"]) == 1
+
+        # Migrate from a separate connection. Older clients must still work
+        # through their original connection, including pre-upgrade receipts.
+        upgrade(database)
+        assert scalar(db, "SELECT to_jsonb(n) FROM notes n") == note
+        assert scalar(db, "SELECT to_jsonb(e) FROM events e") == event
+        assert session(db, "session_get") == history
+        assert overview(db)["goals"] == goals
+        assert inputs(db, graph)["busy"] == busy
+        assert workflow(db, "start", graph) == run
+        inbox = invoke(db, "list", {})
+        returned, = inbox["approvals"]
+        assert datetime.fromisoformat(returned["expires_at"]) == datetime.fromisoformat(
+            proposal["expires_at"]
+        )
+        assert inbox == {"approvals": [dict(proposal, expires_at=returned["expires_at"])]}
+        decision = decide(proposal)
+        assert invoke(db, "approve", decision)["state"] == "approved"
+        assert invoke(db, "approve", decision)["state"] == "approved"
+        assert dispatch(db, "work", job)["status"] == "completed"
+        assert dispatch(db, "work", job)["status"] == "duplicate"
+        assert overview(db)["goals"][0]["state"] == "completed"

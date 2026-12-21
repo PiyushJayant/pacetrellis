@@ -4,13 +4,14 @@ import json
 import os
 import subprocess
 import sys
+from contextlib import closing
 from pathlib import Path
 
 import pytest
 from test_dispatch_postgres import dispatch, scan
-from test_release_postgres import OWNER, TENANT, operational_database
+from test_release_postgres import OWNER, TENANT, connect, operational_database
 from test_task_goal_postgres import call, key, plan, scalar, task
-from test_workflow_postgres import definition, expire, workflow
+from test_workflow_postgres import definition, expire, finish, workflow
 
 from productivity_intelligence.skills import propose_task_plan
 
@@ -159,3 +160,51 @@ def test_flat_check_and_attached_workflow_share_one_budget():
         exhausted = call(db, "get", parent)
         assert exhausted["failure_reason"] == "budget_exhausted" and exhausted["checks_used"] == 2
         assert scan(db) == []
+
+
+@pytest.mark.parametrize("crash", [False, True])
+def test_queued_delivery_defers_to_the_last_manual_check(crash):
+    with (
+        operational_database() as db,
+        closing(connect(scalar(db, "SELECT current_database()"))) as queue,
+    ):
+        lesson = task(db)
+        goal = call(db, "create", dict(plan(lesson, budget=1), key=key()))
+        parent = {"goal_id": goal["goal_id"]}
+        graph = dict(parent, key=key(), max_attempts=2, max_parallel=1, steps=[
+            {"task_id": lesson, "depends_on": []},
+        ])
+        run = {"run_id": workflow(db, "start", graph)["run_id"]}
+        (job,) = scan(queue)
+        lease = workflow(db, "claim", run)
+        assert lease["task_ids"] == [lesson]
+        db.cursor().execute("UPDATE tasks SET status='done' WHERE id=%s", (lesson,))
+        db.commit()
+
+        # Delivery comes in after the manual worker has spent the last check,
+        # but before it can publish its receipt. The queue must retry this job.
+        assert dispatch(queue, "work", job) == {"status": "retry"}
+        assert dispatch(queue, "work", job) == {"status": "retry"}
+        current = call(db, "get", parent)
+        assert current["state"] == "active" and current["checks_used"] == 1
+        assert not current["notifications"]
+        assert workflow(db, "get", run)["steps"][0]["state"] == "running"
+        if crash:
+            expire(db, lease)
+            assert dispatch(queue, "work", job) == {"status": "failed"}
+            assert workflow(db, "finish", finish(lease)) == {"error": "conflict"}
+        else:
+            result = workflow(db, "finish", finish(lease))
+            assert result["state"] == "completed"
+            assert workflow(db, "finish", finish(lease)) == result
+            assert dispatch(queue, "work", job) == {"status": "stale"}
+        assert dispatch(queue, "work", job) == {"status": "duplicate"}
+        final = call(db, "get", parent)
+        assert final["state"] == ("failed" if crash else "completed")
+        assert final["failure_reason"] == ("budget_exhausted" if crash else None)
+        graph_state = workflow(db, "get", run)
+        assert graph_state["state"] == final["state"]
+        assert graph_state["failure_reason"] == final["failure_reason"]
+        assert final["checks_used"] == 1 and final["next_check_at"] is None
+        assert [notice["kind"] for notice in final["notifications"]] == [final["state"]]
+        assert scan(queue) == []
