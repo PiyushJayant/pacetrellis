@@ -34,6 +34,7 @@ def test_migrations_are_ordered_unique_and_checksummed():
         "0019_context_search",
         "0020_learning_schedule",
         "0021_console",
+        "0022_workflow_progress",
     ]
     assert all(len(item.checksum) == 64 for item in migrations)
 

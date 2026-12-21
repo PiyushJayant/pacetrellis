@@ -57,6 +57,40 @@ def expire(conn, lease):
     conn.commit()
 
 
+@pytest.mark.parametrize("blocker", [None, "overdue", "missing_task"])
+def test_manual_batch_refreshes_parent_once_before_the_join(db, blocker):
+    first, second = task(db), task(db)
+    request = definition(db, {first: [], second: [first]})
+    parent = {"goal_id": request["goal_id"]}
+    run = {"run_id": workflow(db, "start", request)["run_id"]}
+    lease = workflow(db, "claim", run)
+    assert lease["task_ids"] == [first]
+    db.cursor().execute("UPDATE tasks SET status='done' WHERE id=%s", (first,))
+    if blocker == "overdue":
+        db.cursor().execute(
+            "UPDATE task_goals SET deadline=now()-interval '1 minute' WHERE goal_id=%s",
+            (request["goal_id"],),
+        )
+    elif blocker == "missing_task":
+        db.cursor().execute("DELETE FROM tasks WHERE id=%s", (second,))
+    db.commit()
+
+    # No dispatch or extra parent check runs between the manual batch and the read.
+    response = workflow(db, "finish", finish(lease))
+    assert response["state"] == "active"
+    goal = call(db, "get", parent)
+    assert goal["state"] == "active" and goal["checks_used"] == 1
+    assert goal["done_ids"] == [first] and goal["done_count"] == 1
+    assert goal["blocker"] == blocker
+    notice, = goal["notifications"]
+    assert notice["kind"] == ("blocked" if blocker else "progress")
+    assert notice["done_count"] == 1 and notice["version"] == goal["version"]
+
+    # A lost response must not advance the goal or send a second notification.
+    assert workflow(db, "finish", finish(lease)) == response
+    assert call(db, "get", parent) == goal
+
+
 def test_cycle_rejection_parallel_claims_and_fan_in(db):
     database = scalar(db, "SELECT current_database()")
     a, b, c, join = [task(db) for _ in range(4)]
