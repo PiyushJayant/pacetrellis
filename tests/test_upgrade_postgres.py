@@ -51,7 +51,7 @@ def upgrade(database):
     baseline = migrations[:MERGED_COUNT]
     assert migration_manifest_sha256(baseline) == MERGED_MANIFEST
     pending = [item.version for item in migrations[MERGED_COUNT:]]
-    assert pending[-1] == "0031_tenant_quotas"
+    assert pending[-1] == "0032_bulk_creates"
     with closing(connect(database)) as deployer:
         deployer.autocommit = True
         cursor = deployer.cursor()

@@ -25,6 +25,7 @@ from productivity_intelligence.identity import (
 from productivity_intelligence.runtime_store import StorageUnavailable, execute
 
 router = APIRouter(prefix="/api/approvals", tags=["approvals"])
+creation_router = APIRouter(prefix="/api/creations", tags=["creations"])
 OperationKey = Annotated[UUID, Header(alias="Idempotency-Key")]
 Target = Annotated[int, Field(strict=True, ge=1, lt=2**63)]
 
@@ -72,6 +73,67 @@ class _Receipt(_Strict):
     key: UUID
     operation: Literal["create_task", "create_note"]
     replayed: bool = Field(strict=True)
+
+
+class TaskItem(_Strict):
+    operation: Literal["create_task"]
+    args: _TaskCreate
+
+
+class NoteItem(_Strict):
+    operation: Literal["create_note"]
+    args: _NoteCreate
+
+
+class CreateBatch(_Strict):
+    items: list[Annotated[TaskItem | NoteItem, Field(discriminator="operation")]] = Field(
+        min_length=1, max_length=32,
+    )
+
+
+class _Created(_Strict):
+    operation: Literal["create_task", "create_note"]
+    id: Target
+
+
+class _BatchReceipt(_Strict):
+    key: UUID
+    items: list[_Created] = Field(min_length=1, max_length=32)
+    replayed: bool = Field(strict=True)
+
+
+@creation_router.post("")
+async def create_batch(batch: CreateBatch, key: OperationKey):
+    """One ordered, atomic command for explicit user input, outside model tool calls."""
+    try:
+        if (
+            settings.auth_mode != "identity_platform" or settings.app_mode != "full"
+            or require_identity().role not in {"owner", "admin", "member"}
+        ):
+            raise PermissionError
+        items = batch.model_dump(mode="json")["items"]
+        if any("\x00" in v for item in items for v in item["args"].values()):
+            raise HTTPException(422, "Invalid item.")
+        result = await execute("create_batch", {
+            "key": str(key), "args": items, "tenant_token": current_tenant_token(),
+            "subject_token": current_subject_token(),
+        })
+        if result == {"error": "conflict"}:
+            raise HTTPException(409, "This key already identifies another creation.")
+        if result == {"error": "invalid"}:
+            raise HTTPException(422, "Invalid or oversized batch.")
+        receipt = _BatchReceipt.model_validate(result)
+        if (
+            receipt.key != key
+            or [r.operation for r in receipt.items] != [item.operation for item in batch.items]
+            or len({(r.operation, r.id) for r in receipt.items}) != len(items)
+        ):
+            raise StorageUnavailable()
+        return receipt.model_dump(exclude={"key"})
+    except PermissionError:
+        raise HTTPException(403, "Creation access denied.") from None
+    except (ValidationError, StorageUnavailable):
+        raise HTTPException(503, "Cannot verify batch. Retry with the original key.") from None
 
 
 async def _create(operation: str, args: dict[str, Any]) -> dict:

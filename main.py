@@ -26,6 +26,7 @@ configure_logging()
 
 # Force capability discovery during process startup. ADK otherwise imports an
 # agent lazily on the first conversational request, making readiness vacuous.
+from productivity_intelligence.action_api import creation_router  # noqa: E402
 from productivity_intelligence.action_api import router as action_router  # noqa: E402
 from productivity_intelligence.agent import root_agent as _root_agent  # noqa: E402,F401
 from productivity_intelligence.booking_api import router as booking_router  # noqa: E402
@@ -95,6 +96,7 @@ if settings.auth_mode == "identity_platform" and settings.app_mode == "full":
     app.include_router(context_router)
     app.include_router(review_router)
     app.include_router(action_router)
+    app.include_router(creation_router)
 
 
 @app.get("/healthz", include_in_schema=False)
