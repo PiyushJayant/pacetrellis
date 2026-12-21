@@ -1,16 +1,12 @@
 # Security policy
 
-## Temporary dependency exception
+## Runtime dependency policy
 
-The runtime dependency scan currently reports `PYSEC-2026-161`,
-`PYSEC-2026-249`, `PYSEC-2026-248`, `PYSEC-2026-2281`, and
-`PYSEC-2026-2280` against Starlette 0.52.1. Their fixed releases require
-Starlette 1.x, while the required Google ADK 1.36.1 release constrains FastAPI
-to `<1`, and FastAPI in turn constrains Starlette to `<0.53`.
+The ADK 1.40.0 dependency range admits OpenTelemetry API 1.45.2 and Starlette
+1.x. The upgrade retires the five historical Starlette exclusions. Run the
+runtime advisory scan with no ignored findings. A failed scan blocks release.
 
-The CI exceptions are limited to those five IDs. They must be removed as soon
-as an ADK/FastAPI combination compatible with fixed Starlette releases is
-available. Compensating controls for this public synthetic-data demo are:
+### Service boundaries
 
 - Cloud Run's Google Front End validates the service host before Starlette.
 - No application authorization decision is based on `request.url`, host, or
@@ -18,8 +14,14 @@ available. Compensating controls for this public synthetic-data demo are:
 - Toolbox authorization occurs at Cloud Run IAM before its application server.
 - Database credentials and administrative interfaces are not exposed publicly.
 
-Re-run `pip-audit -r requirements.txt` without ignores during every dependency
-upgrade review.
+- The worker has a separate Toolbox image, service account and SQL group.
+  Its dedicated login must inherit only the `productivity_dispatch` role.
+  Keep the worker and its triggers disabled until the cross-service IAM
+  denials and application-role SQL denials have both been verified.
+- Authenticated task status changes and deletes of tasks, notes and calendar
+  entries require an owner decision in the approvals API. Proposals expire
+  after five minutes. Invalidate outstanding approvals during any restore.
+  A rewritten target may require a new proposal even if its text is unchanged.
 
 ## Local configuration secret boundary
 
