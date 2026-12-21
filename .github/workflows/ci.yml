@@ -39,9 +39,15 @@ jobs:
           python-version: '3.11'
           cache: pip
       - run: pip install -r requirements-dev.txt
+      - run: python -m pip check
+      - run: python -m setup.verify_environment
       - run: ruff check .
       - run: mypy main.py productivity_intelligence setup
-      - run: pytest
+      - name: Run regression suite with headless Chrome
+        run: |
+          TEST_CHROMIUM="$(command -v google-chrome)"
+          export TEST_CHROMIUM
+          python -m pytest
       - name: Build offline Phase 3 delivery evidence
         run: python -m setup.phase3_validate --evidence phase3-evidence.json
       - name: Publish Phase 3 delivery evidence

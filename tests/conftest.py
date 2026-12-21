@@ -2,6 +2,10 @@ from __future__ import annotations
 
 import os
 
+# Tests set their own configuration. Developer credentials and cloud defaults
+# in a local dotenv file must never affect collection or mocked providers.
+os.environ["PYTHON_DOTENV_DISABLED"] = "1"
+
 TEST_ENV = {
     "APP_MODE": "full",
     "MODEL": "gemini-2.5-flash",

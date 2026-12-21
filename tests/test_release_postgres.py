@@ -40,7 +40,7 @@ def connect(database):
 
 
 @contextmanager
-def operational_database():
+def operational_database(*, through=None):
     """Give real connections a common committed fixture in a disposable test cluster."""
     admin = connect(os.getenv("TEST_POSTGRES_DATABASE", "postgres"))
     admin.autocommit = True
@@ -59,7 +59,7 @@ def operational_database():
         connection.autocommit = True
         cursor = connection.cursor()
         migrations = []
-        for migration in discover_migrations(Path("setup")):
+        for migration in discover_migrations(Path("setup"))[:through]:
             sql = render(migration.sql)
             if migration.version == "0001_baseline":
                 # Stock PostgreSQL has neither AlloyDB extension. Substitute

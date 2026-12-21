@@ -57,11 +57,15 @@ class MigrationPlan:
 def discover_migrations(base_dir: Path) -> list[Migration]:
     """Return the baseline followed by lexically ordered versioned migrations."""
     paths = [base_dir / "alloydb_schema.sql"]
-    paths.extend(sorted((base_dir / "migrations").glob("[0-9][0-9][0-9][0-9]_*.sql")))
+    paths.extend(sorted((base_dir / "migrations").glob("*.sql")))
     migrations: list[Migration] = []
     for index, path in enumerate(paths, start=1):
         if not path.is_file():
             raise FileNotFoundError(path)
+        if index > 1 and (
+            not path.stem.startswith(f"{index:04d}_") or len(path.stem) <= 5
+        ):
+            raise ValueError(f"expected migration {index:04d}_<name>.sql, found {path.name}")
         sql = path.read_text(encoding="utf-8")
         version = "0001_baseline" if index == 1 else path.stem
         migrations.append(
@@ -72,9 +76,6 @@ def discover_migrations(base_dir: Path) -> list[Migration]:
                 checksum=hashlib.sha256(sql.encode()).hexdigest(),
             )
         )
-    versions = [migration.version for migration in migrations]
-    if len(versions) != len(set(versions)):
-        raise ValueError("duplicate migration version")
     return migrations
 
 
@@ -118,9 +119,12 @@ def plan_migrations(cursor: Cursor, migrations: list[Migration]) -> MigrationPla
             continue
         if checksum != known[version]:
             raise RuntimeError(f"migration {version} changed after application")
+    applied_versions = tuple(version for version in known if version in applied)
+    if applied_versions != tuple(known)[:len(applied_versions)]:
+        raise RuntimeError("database migration history has a gap")
     return MigrationPlan(
         known=tuple(item.version for item in migrations),
-        applied=tuple(item.version for item in migrations if item.version in applied),
+        applied=applied_versions,
         pending=tuple(item.version for item in migrations if item.version not in applied),
         manifest_sha256=migration_manifest_sha256(migrations),
     )
