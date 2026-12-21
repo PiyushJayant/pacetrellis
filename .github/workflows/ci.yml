@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
   test:
@@ -30,6 +31,9 @@ jobs:
       TEST_POSTGRES_PASSWORD: postgres
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
@@ -66,10 +70,12 @@ jobs:
           scandir: './setup ./cleanup'
       - name: Secret scan
         uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - name: Parse deployment YAML
         run: >-
           python -c "from pathlib import Path; import yaml;
-          files=list(Path('.').glob('*.yaml'))+list(Path('.github/workflows').glob('*.yml'));
+          files=list(Path('.').glob('*.yaml'))+list(Path('.github/workflows').glob('*.yml'))+list(Path('mcp_toolbox').glob('*.yaml'));
           [yaml.safe_load(p.read_text()) for p in files];
           print(f'validated {len(files)} YAML files')"
       - run: docker build -t productivity-intelligence:test .
