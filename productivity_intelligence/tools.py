@@ -1,15 +1,10 @@
-"""Shared MCP tool helpers for Productivity Intelligence Platform.
+"""Load private AlloyDB Toolbox operations with request-scoped identity."""
 
-Uses refreshable Google credentials for authenticated service integrations:
-- MCP Toolbox for Databases (ToolboxSyncClient) → AlloyDB
-- Google-hosted BigQuery MCP server (`McpToolset` + streamable HTTP) → BigQuery
-"""
 import atexit
+import inspect
 import logging
 import threading
 
-from google.adk.tools.mcp_tool.mcp_session_manager import StreamableHTTPConnectionParams
-from google.adk.tools.mcp_tool.mcp_toolset import McpToolset
 from toolbox_core import ToolboxSyncClient
 
 from productivity_intelligence.config import settings
@@ -22,13 +17,32 @@ from productivity_intelligence.identity import (
 )
 
 LOGGER = logging.getLogger(__name__)
-BIGQUERY_READ_ONLY_TOOLS = [
-    "execute_sql_readonly",
-    "list_dataset_ids",
-    "get_dataset_info",
-    "list_table_ids",
-    "get_table_info",
-]
+
+# Treat the remote manifest as input. Only these operations and arguments
+# may reach ADK, even if an administrator changes a server-side toolset.
+_PUBLIC_ARGUMENTS = {
+    "task-tools": {
+        "create_task": {"title", "description", "priority", "due_date", "due_at"},
+        "list_tasks": {"status"},
+        "update_task_status": {"task_id", "status"},
+        "update_tasks_status": {"task_ids", "status"},
+        "delete_task": {"task_id"},
+        "delete_tasks": {"task_ids"},
+    },
+    "notes-tools": {
+        "create_note": {"title", "content", "tags"},
+        "search_notes_semantic": {"query"},
+        "list_notes": {"tag"},
+        "delete_note": {"note_id"},
+        "delete_notes": {"note_ids"},
+    },
+    "calendar-tools": {
+        "create_event": {"title", "date", "time", "duration_minutes", "description"},
+        "list_events": {"date"},
+        "delete_event": {"event_id"},
+        "delete_events": {"event_ids"},
+    },
+}
 
 
 _toolbox_headers = (
@@ -36,7 +50,6 @@ _toolbox_headers = (
     if settings.toolbox_audience
     else None
 )
-_bigquery_headers: RefreshingGoogleAuthHeaders | None = None
 _toolbox_clients: list[ToolboxSyncClient] = []
 _toolbox_clients_lock = threading.Lock()
 
@@ -57,30 +70,31 @@ atexit.register(close_toolbox_clients)
 
 
 def load_toolset(toolset_name: str):
-    """Load a toolset from the configured MCP Toolbox server.
-
-    Returns None when the toolbox is not reachable so Cloud Shell-only
-    deployments can still start with the hosted BigQuery agent.
-    """
+    """Return a fully bound toolset or disable the entire specialist."""
+    expected = _PUBLIC_ARGUMENTS[toolset_name]
     toolbox = None
     try:
         client_headers = None
         if _toolbox_headers is not None:
             client_headers = {"Authorization": _toolbox_headers.authorization}
         toolbox = ToolboxSyncClient(settings.toolbox_url, client_headers=client_headers)
-        # Bound parameters are evaluated at invocation time and removed from the
-        # model-visible tool schema by Toolbox. The LLM cannot select or alter
-        # tenant and subject identifiers.
-        tools = toolbox.load_toolset(
-            toolset_name,
-            bound_params={
-                "tenant_id": current_tenant_id,
-                "subject_id": current_subject_id,
-                "tenant_token": current_tenant_token,
-                "subject_token": current_subject_token,
-            },
-            strict=True,
-        )
+        remote = toolbox.load_toolset(toolset_name)
+        if len(remote) != len(expected) or {t.__name__ for t in remote} != expected.keys():
+            raise ValueError("unexpected Toolbox tool inventory")
+        tools = []
+        for tool in remote:
+            # bind_params rejects missing parameters. Pass callables so the
+            # identity is resolved inside each invocation, never at startup.
+            bindings = {"tenant_id": current_tenant_id, "subject_id": current_subject_id}
+            if tool.__name__.startswith("create_"):
+                bindings.update(
+                    tenant_token=current_tenant_token,
+                    subject_token=current_subject_token,
+                )
+            bound = tool.bind_params(bindings)
+            if set(inspect.signature(bound).parameters) != expected[tool.__name__]:
+                raise ValueError(f"unexpected arguments for {tool.__name__}")
+            tools.append(bound)
         # Toolbox tools use their client's background event loop and HTTP session
         # at invocation time. Keep the owning client alive for the process lifetime.
         with _toolbox_clients_lock:
@@ -89,35 +103,11 @@ def load_toolset(toolset_name: str):
         return tools
     except Exception as exc:  # pragma: no cover - startup resilience
         LOGGER.warning(
-            "Skipping toolset %s because MCP Toolbox is unavailable at %s: %s",
+            "Cannot load Toolbox toolset %s (%s)",
             toolset_name,
-            settings.toolbox_url,
-            exc,
+            type(exc).__name__,
         )
         return None
     finally:
         if toolbox is not None:
             toolbox.close()
-
-
-def get_bigquery_mcp_toolset() -> McpToolset:
-    """Build a toolset for the Google-hosted BigQuery MCP server.
-
-    Uses Application Default Credentials (ADC) with BigQuery scope and passes a
-    refreshable OAuth Bearer token to the hosted BigQuery MCP service.
-    """
-    global _bigquery_headers
-    if _bigquery_headers is None:
-        _bigquery_headers = RefreshingGoogleAuthHeaders(
-            scopes=["https://www.googleapis.com/auth/bigquery"]
-        )
-
-    return McpToolset(
-        connection_params=StreamableHTTPConnectionParams(
-            url=settings.bigquery_mcp_url,
-            timeout=30.0,
-            sse_read_timeout=300.0,
-        ),
-        header_provider=_bigquery_headers.as_bigquery_headers,
-        tool_filter=BIGQUERY_READ_ONLY_TOOLS,
-    )

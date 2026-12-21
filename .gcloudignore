@@ -10,6 +10,17 @@ __pycache__/
 
 # Secrets
 .env
+.env.*
+gha-creds-*.json
+.deploy-build-tag
+release-manifest.txt
+runtime-probe.json
+runtime-restore.json
+.coverage
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.adk/
 
 # Binaries
 alloydb-auth-proxy
@@ -34,6 +45,13 @@ requirements-dev.txt
 requirements-setup.txt
 setup/*
 !setup/migrate.py
+!setup/__init__.py
+!setup/migration_runner.py
+!setup/privacy_job.py
+!setup/cdc_database.py
+!setup/cdc_contract.py
 !setup/lifecycle.py
 !setup/alloydb_schema.sql
+!setup/migrations/
+!setup/migrations/*.sql
 !setup/seed_demo.sql

@@ -7,6 +7,15 @@
 A configurable Google ADK work-orchestration platform for synthetic tasks, semantic
 notes, calendar events, and live productivity analytics on Google Cloud.
 
+The [persistent agent design](docs/architecture/persistent-agents.md) compares the
+six patterns with the current implementation. The [task workflow runbook](docs/PERSISTENT_TASKS.md)
+covers the first authenticated API, migrations 0008–0009, restart and replay
+tests, and open release checks. [Persistent runtime operations](docs/PERSISTENT_RUNTIME.md)
+covers migrations 0010-0022, tenant-scoped ADK storage, workflows, skills, preferences,
+watches and the optional private worker. Scheduled execution is off by default.
+[Runtime phases 6–12](docs/RUNTIME_PHASES_6_12.md) cover approval decisions,
+parallel reviews, note search, study planning, the console and release checks.
+
 > This is a public demonstration application. Do not enter personal, confidential,
 > regulated, or production data. The assistant is public for judging; its MCP
 > Toolbox data plane is protected by Cloud Run IAM.
@@ -121,7 +130,7 @@ for `ENVIRONMENT=production`.
 Clients send `Authorization: Bearer <Identity Platform ID token>`. The assistant
 verifies the token and resolves an active AlloyDB membership before application
 routes run. The database role is authoritative; stale token role claims cannot
-retain access after demotion or revocation. `/healthz` and `/readyz` remain
+retain access after demotion or revocation. `/health`, `/healthz` and `/readyz` remain
 public and do not expose identity or credential details.
 
 Tenant owners and administrators use the authenticated membership contract at
@@ -135,18 +144,25 @@ registration enabled. The identity setup also enforces the configured password
 length and complexity policy. An empty hook URL is reported as not enforced and
 cloud application fails closed; the offline plan never claims signup is blocked.
 
-Run phases independently:
+For separate migrate, deploy, verify and promote actions, retain the approved
+build manifest at the same commit. The manual workflow takes its build run ID.
+Identity Platform verify, promote and full runs need a fresh, protected
+`SMOKE_ID_TOKEN` matching the configured bootstrap user and tenant. Supply it
+only to the authorized run. Never put it in the repository, logs or arguments.
+Standalone promotion repeats synthetic smoke and checks the revision and digest.
+
+Run phases independently during an approved cloud window.
 
 ```bash
-./setup/phase5.sh plan
-./setup/phase5.sh identity
-./setup/phase5.sh provision
-./setup/phase5.sh build
-./setup/phase5.sh migrate
-./setup/phase5.sh deploy
-./setup/phase5.sh verify
-./setup/phase5.sh promote
-./setup/deploy.sh cost-status
+bash ./setup/phase5.sh plan
+bash ./setup/phase5.sh provision
+bash ./setup/phase5.sh identity
+bash ./setup/phase5.sh build
+bash ./setup/phase5.sh migrate
+bash ./setup/phase5.sh deploy
+bash ./setup/phase5.sh verify
+bash ./setup/phase5.sh promote
+bash ./setup/deploy.sh cost-status
 ```
 
 Delivery/resilience plans are safe offline. Their live counterparts remain
@@ -154,14 +170,14 @@ billing-gated and additionally enforce bounded query cost or action-specific DR
 confirmation:
 
 ```bash
-./setup/phase5.sh monitoring-plan
-./setup/phase5.sh dr-plan
+bash ./setup/phase5.sh monitoring-plan
+bash ./setup/phase5.sh dr-plan
 # Only during an approved Phase 5 window:
-./setup/phase5.sh load
-./setup/phase5.sh monitoring-validate
-./setup/phase5.sh dr-ha
-./setup/phase5.sh dr-pitr
-./setup/phase5.sh dr-cleanup
+bash ./setup/phase5.sh load
+bash ./setup/phase5.sh monitoring-validate
+bash ./setup/phase5.sh dr-ha
+bash ./setup/phase5.sh dr-pitr
+bash ./setup/phase5.sh dr-cleanup
 ```
 
 Run the load contract once with `LOAD_TEST_FIXTURE_EVENTS=1000000` and again
@@ -171,7 +187,7 @@ to the configured `-dr-restore` cluster and never overwrites the source.
 Or run the complete workflow:
 
 ```bash
-./setup/phase5.sh full
+bash ./setup/phase5.sh full
 ```
 
 Set `SEED_DEMO=true` in `.env` for idempotent shared synthetic records. Shell
@@ -195,16 +211,18 @@ The full workflow:
 7. Deploys IAM-protected Toolbox with Direct VPC egress.
 8. Creates the encrypted AlloyDB federation connection, rollback-compatible
    views, and the bounded `get_productivity_trends_v2` procedure.
-9. Deploys an assistant candidate with no production traffic.
+9. Tags the assistant candidate. Existing services use zero new traffic.
+   First deployment still needs a separately isolated rollout before public use.
 10. Optionally deploys IAM-protected lifecycle jobs and Cloud Scheduler triggers.
 11. Verifies IAM, liveness, mode-specific readiness, and a synthetic end-to-end
     CRUD, semantic-search, calendar, analytics, and final-response smoke suite.
-12. Promotes the candidate and applies configured monitoring and log exclusions.
+12. Applies monitoring and log exclusions, rechecks the candidate, and promotes
+    the specific verified assistant revision.
 
 Rollback requires an explicit prior revision:
 
 ```bash
-./setup/phase5.sh rollback productivity-intelligence-00001-abc
+bash ./setup/phase5.sh rollback productivity-intelligence-00001-abc
 ```
 
 ## Suspend and resume
@@ -213,8 +231,8 @@ AlloyDB is the primary idle-cost driver. Suspend the complete request-driven
 runtime whenever a demo is not in use:
 
 ```bash
-./setup/deploy.sh suspend
-./setup/deploy.sh cost-status
+bash ./setup/deploy.sh suspend
+bash ./setup/deploy.sh cost-status
 ```
 
 Suspension removes public assistant invocation, pauses lifecycle schedulers,
@@ -227,8 +245,8 @@ Resume restores the configured scaling, public invocation, schedulers, monitorin
 and AlloyDB before testing or judging:
 
 ```bash
-./setup/phase5.sh deploy
-./setup/phase5.sh verify
+bash ./setup/phase5.sh deploy
+bash ./setup/phase5.sh verify
 ```
 
 `AUTO_SUSPEND_AFTER_DEPLOY=true` verifies and promotes a full deployment before
@@ -247,7 +265,7 @@ LIFECYCLE_TIMEZONE=Asia/Kolkata
 Apply or remove those jobs idempotently with:
 
 ```bash
-./setup/phase5.sh deploy
+bash ./setup/phase5.sh deploy
 ```
 
 The scheduler invokes private Cloud Run Jobs using OAuth. Those jobs can only
@@ -286,8 +304,10 @@ automation is rejected for the `production` cost profile.
 - Structured model-usage telemetry records only agent names and token counts; it
   never logs prompt or response bodies.
 
-Cloud Run reserves the public `/healthz` path. Hosted verification uses ADK's
-equivalent `/health` route; `/healthz` remains available inside the container.
+The hosted uptime check uses ADK's `GET /health`. Candidate verification
+also uses this endpoint if the frontend responds with 404 on `/healthz`.
+Both return only the process status. Readiness measures registered agents.
+Live BigQuery access is evaluated when a query runs.
 
 ## Agent evaluation
 

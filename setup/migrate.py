@@ -18,6 +18,7 @@ from setup.migration_runner import (
 )
 
 SUBJECT_NAMESPACE = uuid.UUID("2ea7b872-6bc4-4a37-9a58-75fd18d94086")
+DISPATCH_ROLE = "productivity_dispatch"
 
 
 def required(name: str) -> str:
@@ -45,6 +46,11 @@ def main() -> None:
     analytics_user = required("ANALYTICS_DB_USER")
     privacy_user = required("PRIVACY_DB_USER")
     cdc_user = required("CDC_DB_USER")
+    if DISPATCH_ROLE in {admin_user, app_user, analytics_user, privacy_user, cdc_user}:
+        raise ValueError("The dispatch group cannot be used as a database login")
+    taxonomy_version = required("TAXONOMY_VERSION")
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", taxonomy_version):
+        raise ValueError("TAXONOMY_VERSION must be a valid SQL identifier")
     embedding_model = required("EMBEDDING_MODEL")
     if not re.fullmatch(r"[A-Za-z0-9._@-]+", embedding_model):
         raise ValueError("EMBEDDING_MODEL contains unsupported characters")
@@ -99,6 +105,8 @@ def main() -> None:
         try:
             bootstrap.autocommit = True
             cursor = bootstrap.cursor()
+            # The session lock is released when this bootstrap connection closes.
+            cursor.execute("SELECT pg_advisory_lock(hashtext('productivity_database_bootstrap'))")
             cursor.execute("SELECT 1 FROM pg_database WHERE datname = %s", (database,))
             if cursor.fetchone() is None:
                 cursor.execute(f"CREATE DATABASE {quote_identifier(database)}")
@@ -116,26 +124,45 @@ def main() -> None:
     try:
         connection.autocommit = True
         cursor = connection.cursor()
+        # Hold the runner's reentrant session lock through role bootstrap, the
+        # before/after plans and all postchecks. Closing the connection releases it.
+        cursor.execute("SELECT pg_advisory_lock(hashtext('productivity_schema_migrations'))")
         role_identifiers = {
             app_user: quote_identifier(app_user, "ALLOYDB_USER"),
             analytics_user: quote_identifier(analytics_user, "ANALYTICS_DB_USER"),
             privacy_user: quote_identifier(privacy_user, "PRIVACY_DB_USER"),
             cdc_user: quote_identifier(cdc_user, "CDC_DB_USER"),
+            DISPATCH_ROLE: quote_identifier(DISPATCH_ROLE, "dispatch group"),
         }
         for role, identifier in role_identifiers.items():
             cursor.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,))
             if cursor.fetchone() is None:
                 cursor.execute(f"CREATE ROLE {identifier} NOLOGIN")
 
+        # Never take over an existing login, privileged group or indirect grant.
+        # The dispatch login and its secret are separate release-time decisions.
+        cursor.execute(
+            "SELECT 1 FROM pg_roles d WHERE d.rolname = %s AND ("
+            "d.rolcanlogin OR d.rolsuper OR d.rolcreatedb OR d.rolcreaterole "
+            "OR d.rolreplication OR d.rolbypassrls "
+            "OR EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member=d.oid) "
+            "OR EXISTS (SELECT 1 FROM pg_roles a WHERE a.rolname IN (%s,%s,%s,%s) "
+            "AND pg_has_role(a.oid,d.oid,'MEMBER')))",
+            (DISPATCH_ROLE, app_user, analytics_user, privacy_user, cdc_user),
+        )
+        if cursor.fetchone() is not None:
+            raise RuntimeError("Unsafe database membership or privileges on the dispatch group")
+
         replacements = {
             "__EMBEDDING_DIMENSIONS__": str(embedding_dimensions),
+            "__EMBEDDING_MODEL__": embedding_model,
             "__DEFAULT_TENANT_ID__": default_tenant_id,
             "__BOOTSTRAP_SUBJECT_ID__": bootstrap_subject_id,
             "__BOOTSTRAP_ISSUER__": bootstrap_issuer.replace("'", "''"),
             "__BOOTSTRAP_EXTERNAL_SUBJECT__": bootstrap_external_subject.replace(
                 "'", "''"
             ),
-            "__TAXONOMY_VERSION__": required("TAXONOMY_VERSION"),
+            "__TAXONOMY_VERSION__": taxonomy_version,
             "productivity_app": role_identifiers[app_user],
             "productivity_analytics": role_identifiers[analytics_user],
             "productivity_privacy": role_identifiers[privacy_user],
@@ -160,15 +187,6 @@ def main() -> None:
         final_plan = plan_migrations(cursor, migrations)
         if final_plan.pending:
             raise RuntimeError("migration verification found unapplied versions")
-        evidence = initial_plan.evidence(completed)
-        evidence["verified"] = True
-        evidence["final_applied_versions"] = list(final_plan.applied)
-        rendered_evidence = json.dumps(evidence, sort_keys=True)
-        evidence_path = os.getenv("MIGRATION_EVIDENCE_PATH", "")
-        if evidence_path:
-            Path(evidence_path).write_text(rendered_evidence + "\n", encoding="utf-8")
-        print(rendered_evidence)
-        print(f"[OK] Applied migrations: {completed or ['none']}")
         analytics_timeout = quote_literal(f"{analytics_timeout_ms}ms")
         cursor.execute(
             f"ALTER ROLE {role_identifiers[analytics_user]} "
@@ -197,6 +215,8 @@ def main() -> None:
         if required("SEED_DEMO").lower() == "true":
             seed = (setup_dir / "seed_demo.sql").read_text(encoding="utf-8")
             seed = seed.replace("__EMBEDDING_MODEL__", embedding_model)
+            seed = seed.replace("__DEFAULT_TENANT_ID__", default_tenant_id)
+            seed = seed.replace("__BOOTSTRAP_SUBJECT_ID__", bootstrap_subject_id)
             cursor.execute(seed)
         cursor.execute(
             "SELECT vector_dims(google_ml.embedding(%s, 'health check')::vector)",
@@ -205,6 +225,15 @@ def main() -> None:
         dimensions = cursor.fetchone()[0]
         if dimensions != embedding_dimensions:
             raise RuntimeError(f"Unexpected embedding dimension: {dimensions}")
+        evidence = initial_plan.evidence(completed)
+        evidence["final_applied_versions"] = list(final_plan.applied)
+        evidence["postchecks_passed"] = True
+        rendered_evidence = json.dumps(evidence, sort_keys=True)
+        evidence_path = os.getenv("MIGRATION_EVIDENCE_PATH", "")
+        if evidence_path:
+            Path(evidence_path).write_text(rendered_evidence + "\n", encoding="utf-8")
+        print(rendered_evidence)
+        print(f"[OK] Applied migrations: {completed or ['none']}")
         print("[OK] Productivity Intelligence database migration passed")
     finally:
         connection.close()

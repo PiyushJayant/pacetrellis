@@ -43,6 +43,8 @@ Usage: setup/phase5.sh ACTION
   migrate    run authenticated database migrations
   deploy     deploy candidate revisions without bypassing checks
   verify     run authenticated cloud smoke tests
+  runtime-probe [OUTPUT_PATH]  check the approved candidate's authenticated runtime reads
+  runtime-promote PROBE_JSON RESTORE_JSON  validate evidence, smoke test and promote
   promote    promote the verified candidate to 100 percent traffic
   rollback   send 100 percent traffic to an explicit prior revision
   security   provision enabled CMEK and VPC-SC controls
@@ -62,7 +64,7 @@ Usage: setup/phase5.sh ACTION
   dr-ha      execute an approved HA failover drill
   dr-pitr    execute an approved out-of-place PITR drill
   dr-cleanup delete the explicitly named PITR restore cluster
-  full       identity, provision, build, migrate, deploy and verify
+  full       provision, configure identity, build, migrate, deploy, verify and promote
 
 All cloud-changing or authenticated actions can incur GCP charges and require both:
   ENABLE_BILLABLE_PHASE=true
@@ -76,45 +78,67 @@ EOF
     echo "[PLAN] no cloud mutation performed"
     ;;
   monitoring-plan)
-    "${SCRIPT_DIR}/monitoring.sh" plan
+    bash "${SCRIPT_DIR}/monitoring.sh" plan
     ;;
   dr-plan)
-    "${SCRIPT_DIR}/dr_drill.sh" plan
+    bash "${SCRIPT_DIR}/dr_drill.sh" plan
     ;;
   cdc-plan)
     validate_config
-    "${SCRIPT_DIR}/datastream_setup.sh" plan
+    bash "${SCRIPT_DIR}/datastream_setup.sh" plan
     ;;
   cdc-status)
     require_command gcloud
     validate_config
-    "${SCRIPT_DIR}/datastream_setup.sh" status
+    bash "${SCRIPT_DIR}/datastream_setup.sh" status
+    ;;
+  runtime-promote)
+    [[ $# == 3 && -f "$2" && -f "$3" ]] || {
+      echo "runtime-promote requires candidate and restore evidence files" >&2
+      exit 2
+    }
+    export -n SMOKE_ID_TOKEN
+    require_command gcloud
+    require_phase5_acknowledgement
+    validate_config
+    SMOKE_ID_TOKEN="${SMOKE_ID_TOKEN:-}" bash "${SCRIPT_DIR}/deploy.sh" runtime-promote "$2" "$3"
+    ;;
+  runtime-probe)
+    export -n SMOKE_ID_TOKEN
+    require_command gcloud
+    require_phase5_acknowledgement
+    validate_config
+    (
+      cd "${REPO_ROOT}"
+      export SMOKE_ID_TOKEN
+      "${PYTHON_BIN}" -m setup.runtime_probe --execute --evidence "${2:-runtime-probe.json}"
+    )
     ;;
   identity|provision|build|migrate|deploy|verify|promote|rollback|security|privacy|privacy-erase|native|cdc-provision|cdc-start|cdc-pause|cdc-reconcile|load|monitoring-validate|dr-ha|dr-pitr|dr-cleanup|full)
     require_command gcloud
     require_phase5_acknowledgement
     case "${ACTION}" in
       identity) "${PYTHON_BIN}" "${SCRIPT_DIR}/identity_setup.py" --apply ;;
-      provision) "${SCRIPT_DIR}/provision.sh" ;;
-      build) "${SCRIPT_DIR}/deploy.sh" build ;;
-      migrate) "${SCRIPT_DIR}/deploy.sh" migrate ;;
-      deploy) "${SCRIPT_DIR}/deploy.sh" deploy ;;
-      verify) "${SCRIPT_DIR}/deploy.sh" verify ;;
-      promote) "${SCRIPT_DIR}/deploy.sh" promote ;;
+      provision) bash "${SCRIPT_DIR}/provision.sh" ;;
+      build) bash "${SCRIPT_DIR}/deploy.sh" build ;;
+      migrate) bash "${SCRIPT_DIR}/deploy.sh" migrate ;;
+      deploy) bash "${SCRIPT_DIR}/deploy.sh" deploy ;;
+      verify) bash "${SCRIPT_DIR}/deploy.sh" verify ;;
+      promote) bash "${SCRIPT_DIR}/deploy.sh" promote ;;
       rollback)
         [[ -n "${2:-}" ]] || { echo "rollback requires a revision" >&2; exit 2; }
-        "${SCRIPT_DIR}/deploy.sh" rollback "$2"
+        bash "${SCRIPT_DIR}/deploy.sh" rollback "$2"
         ;;
-      security) "${SCRIPT_DIR}/security_setup.sh" ;;
-      privacy) "${SCRIPT_DIR}/deploy.sh" privacy ;;
+      security) bash "${SCRIPT_DIR}/security_setup.sh" ;;
+      privacy) bash "${SCRIPT_DIR}/deploy.sh" privacy ;;
       privacy-erase)
         [[ -n "${2:-}" ]] || { echo "privacy-erase requires a request UUID" >&2; exit 2; }
-        "${SCRIPT_DIR}/deploy.sh" privacy-erase "$2"
+        bash "${SCRIPT_DIR}/deploy.sh" privacy-erase "$2"
         ;;
       native) "${PYTHON_BIN}" "${SCRIPT_DIR}/native_bigquery_setup.py" ;;
-      cdc-provision) "${SCRIPT_DIR}/datastream_setup.sh" provision ;;
-      cdc-start) "${SCRIPT_DIR}/datastream_setup.sh" start ;;
-      cdc-pause) "${SCRIPT_DIR}/datastream_setup.sh" pause ;;
+      cdc-provision) bash "${SCRIPT_DIR}/datastream_setup.sh" provision ;;
+      cdc-start) bash "${SCRIPT_DIR}/datastream_setup.sh" start ;;
+      cdc-pause) bash "${SCRIPT_DIR}/datastream_setup.sh" pause ;;
       cdc-reconcile)
         [[ -n "${2:-}" && -n "${3:-}" && -n "${4:-}" ]] || {
           echo "cdc-reconcile requires START_DATE END_DATE OUTPUT_PATH" >&2; exit 2;
@@ -125,12 +149,11 @@ EOF
       monitoring-validate)
         (cd "${REPO_ROOT}" && "${PYTHON_BIN}" -m setup.observability_inventory)
         ;;
-      dr-ha) "${SCRIPT_DIR}/dr_drill.sh" ha-failover ;;
-      dr-pitr) "${SCRIPT_DIR}/dr_drill.sh" pitr-restore ;;
-      dr-cleanup) "${SCRIPT_DIR}/dr_drill.sh" cleanup-restore ;;
+      dr-ha) bash "${SCRIPT_DIR}/dr_drill.sh" ha-failover ;;
+      dr-pitr) bash "${SCRIPT_DIR}/dr_drill.sh" pitr-restore ;;
+      dr-cleanup) bash "${SCRIPT_DIR}/dr_drill.sh" cleanup-restore ;;
       full)
-        "${PYTHON_BIN}" "${SCRIPT_DIR}/identity_setup.py" --apply
-        "${SCRIPT_DIR}/deploy.sh" full
+        bash "${SCRIPT_DIR}/deploy.sh" full
         ;;
     esac
     ;;

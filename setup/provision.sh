@@ -29,7 +29,7 @@ APIS=(
   serviceusage.googleapis.com
 )
 gcloud services enable "${APIS[@]}" --project="${PROJECT_ID}"
-"${SCRIPT_DIR}/security_setup.sh"
+bash "${SCRIPT_DIR}/security_setup.sh"
 
 BILLING_ACCOUNT="$(gcloud billing projects describe "${PROJECT_ID}" \
   --format='value(billingAccountName.basename())')"

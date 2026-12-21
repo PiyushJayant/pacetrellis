@@ -5,6 +5,7 @@ Manages calendar events stored in AlloyDB via the MCP Toolbox for Databases.
 """
 from google.adk.agents import LlmAgent
 
+from productivity_intelligence.action_api import approval_instruction, intercept_mutations
 from productivity_intelligence.config import settings
 from productivity_intelligence.context_policy import (
     compact_specialist_history,
@@ -14,7 +15,6 @@ from productivity_intelligence.date_tools import (
     resolve_relative_date,
     resolve_relative_datetime,
 )
-from productivity_intelligence.guardrails import enforce_destructive_confirmation
 from productivity_intelligence.model_config import gemini_generate_content_config
 from productivity_intelligence.response_contract import CALENDAR_RESPONSE_CONTRACT
 from productivity_intelligence.status import capabilities
@@ -58,9 +58,11 @@ the confirmation. Ask only for genuinely missing or ambiguous fields.
 Always confirm actions and display event details clearly.
 If a delete returns no row, explain that the event ID was not found.
 
-{CALENDAR_RESPONSE_CONTRACT}""",
+{CALENDAR_RESPONSE_CONTRACT}
+
+{approval_instruction()}""",
         tools=[*calendar_tools, resolve_relative_date, resolve_relative_datetime],
-        before_tool_callback=enforce_destructive_confirmation,
+        before_tool_callback=intercept_mutations,
         before_model_callback=compact_specialist_history,
         after_model_callback=record_model_usage,
     )

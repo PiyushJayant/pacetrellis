@@ -60,7 +60,7 @@ class ObservabilityContract:
             "evidence_type": "observability_contract",
             "generated_at": datetime.now(UTC).isoformat(),
             "validated": True,
-            "health_endpoint": "/healthz",
+            "health_endpoint": "/health",
             "readiness_endpoint": "/readyz",
             "required_alert_policies": sorted(POLICIES),
             "required_log_metrics": sorted(LOG_METRICS) if self.log_metrics_enabled else [],

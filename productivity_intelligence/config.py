@@ -6,6 +6,7 @@ import os
 import re
 import uuid
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -95,6 +96,24 @@ def _optional(name: str) -> str:
     return os.getenv(name, "").strip()
 
 
+def _budget_limit(name: str, default: int) -> int:
+    value = _optional(name)
+    if not value:
+        return default
+    if not re.fullmatch(r"[1-9][0-9]{0,8}", value):
+        raise ValueError(f"{name} must be a positive integer of at most nine digits")
+    return int(value)
+
+
+def _amount(name: str) -> Decimal | None:
+    value = _optional(name)
+    if not value:
+        return None
+    if not re.fullmatch(r"[0-9]{1,9}(?:\.[0-9]{1,9})?", value) or Decimal(value) <= 0:
+        raise ValueError(f"{name} must be a positive decimal with up to nine places")
+    return Decimal(value)
+
+
 def _uuid(name: str) -> uuid.UUID:
     value = _required(name)
     try:
@@ -122,7 +141,6 @@ class Settings:
     region: str
     toolbox_url: str
     toolbox_audience: str
-    bigquery_mcp_url: str
     bigquery_dataset: str
     bigquery_analytics_procedure: str
     router_max_output_tokens: int
@@ -158,6 +176,12 @@ class Settings:
     pseudonymization_key: str
     privacy_retention_days: int
     taxonomy_version: str
+    agent_max_model_calls: int
+    agent_max_elapsed_seconds: int
+    agent_max_total_tokens: int
+    agent_max_cost_usd: Decimal | None
+    model_input_usd_per_million: Decimal | None
+    model_output_usd_per_million: Decimal | None
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -188,6 +212,12 @@ class Settings:
                 "ANALYTICS_BACKEND must be federated or native"
             )
 
+        cost = _amount("AGENT_MAX_COST_USD")
+        input_rate = _amount("MODEL_INPUT_USD_PER_MILLION")
+        output_rate = _amount("MODEL_OUTPUT_USD_PER_MILLION")
+        if any((cost, input_rate, output_rate)) and not (input_rate and output_rate):
+            raise ValueError("Set MODEL_INPUT_USD_PER_MILLION and MODEL_OUTPUT_USD_PER_MILLION")
+
         return cls(
             app_mode=app_mode,
             model=model,
@@ -196,7 +226,6 @@ class Settings:
             region=_required("REGION"),
             toolbox_url=_required("TOOLBOX_URL").rstrip("/"),
             toolbox_audience=_required("TOOLBOX_AUDIENCE").rstrip("/"),
-            bigquery_mcp_url=_required("BIGQUERY_MCP_URL"),
             bigquery_dataset=_sql_identifier("BIGQUERY_DATASET"),
             bigquery_analytics_procedure=_sql_identifier(
                 "BIGQUERY_ANALYTICS_PROCEDURE"
@@ -217,6 +246,12 @@ class Settings:
                 "ANALYTICS_MAX_BYTES_BILLED"
             ),
             agent_context_max_events=_positive_integer("AGENT_CONTEXT_MAX_EVENTS"),
+            agent_max_model_calls=_budget_limit("AGENT_MAX_MODEL_CALLS", 12),
+            agent_max_elapsed_seconds=_budget_limit("AGENT_MAX_ELAPSED_SECONDS", 120),
+            agent_max_total_tokens=_budget_limit("AGENT_MAX_TOTAL_TOKENS", 65536),
+            agent_max_cost_usd=cost,
+            model_input_usd_per_million=input_rate,
+            model_output_usd_per_million=output_rate,
             model_temperature=_float("MODEL_TEMPERATURE"),
             default_timezone=_timezone("DEFAULT_TIMEZONE"),
             default_page_size=_positive_integer("DEFAULT_PAGE_SIZE"),

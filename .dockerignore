@@ -5,7 +5,16 @@ __pycache__
 *.py[cod]
 .env
 .env.*
-!.env.example
+gha-creds-*.json
+.deploy-build-tag
+release-manifest.txt
+runtime-probe.json
+runtime-restore.json
+.coverage
+.mypy_cache
+.pytest_cache
+.ruff_cache
+.adk
 cleanup
 tests
 README.md

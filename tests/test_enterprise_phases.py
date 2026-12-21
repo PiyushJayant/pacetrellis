@@ -19,6 +19,22 @@ def test_migrations_are_ordered_unique_and_checksummed():
         "0004_federation_guardrails",
         "0005_privacy_operations",
         "0006_cdc_export_contract",
+        "0007_toolbox_membership",
+        "0008_membership_policy",
+        "0009_task_goals",
+        "0010_runtime",
+        "0011_workflows",
+        "0012_dispatch",
+        "0013_memory",
+        "0014_watch",
+        "0015_skills",
+        "0016_dispatch_isolation",
+        "0017_action_approvals",
+        "0018_goal_reviews",
+        "0019_context_search",
+        "0020_learning_schedule",
+        "0021_console",
+        "0022_workflow_progress",
     ]
     assert all(len(item.checksum) == 64 for item in migrations)
 

@@ -6,6 +6,7 @@ The toolbox exposes task CRUD operations defined in mcp_toolbox/tools.yaml.
 """
 from google.adk.agents import LlmAgent
 
+from productivity_intelligence.action_api import approval_instruction, intercept_mutations
 from productivity_intelligence.config import settings
 from productivity_intelligence.context_policy import (
     compact_specialist_history,
@@ -15,7 +16,6 @@ from productivity_intelligence.date_tools import (
     resolve_relative_date,
     resolve_relative_datetime,
 )
-from productivity_intelligence.guardrails import enforce_destructive_confirmation
 from productivity_intelligence.model_config import gemini_generate_content_config
 from productivity_intelligence.response_contract import TASK_RESPONSE_CONTRACT
 from productivity_intelligence.status import capabilities
@@ -62,9 +62,11 @@ only whether it is AM or PM. Never silently discard a requested time.
 Always confirm actions and display task details clearly after each operation.
 If an update or delete returns no row, explain that the task ID was not found.
 
-{TASK_RESPONSE_CONTRACT}""",
+{TASK_RESPONSE_CONTRACT}
+
+{approval_instruction()}""",
         tools=[*task_tools, resolve_relative_date, resolve_relative_datetime],
-        before_tool_callback=enforce_destructive_confirmation,
+        before_tool_callback=intercept_mutations,
         before_model_callback=compact_specialist_history,
         after_model_callback=record_model_usage,
     )

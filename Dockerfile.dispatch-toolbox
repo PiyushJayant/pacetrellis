@@ -1,0 +1,5 @@
+FROM us-central1-docker.pkg.dev/database-toolbox/toolbox/toolbox:0.23.0@sha256:fbd9e4898456d68f0ea0069c17bbc2ed1eb7d8467671b625c129036f3a8f4717
+
+COPY mcp_toolbox/dispatch.yaml /app/dispatch.yaml
+EXPOSE 5000
+CMD ["--tools-file=/app/dispatch.yaml", "--address=0.0.0.0", "--port=5000"]

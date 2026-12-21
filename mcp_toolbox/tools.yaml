@@ -103,14 +103,7 @@ tools:
       FROM tasks
       WHERE tenant_id = $2::uuid
         AND ($1 = 'all' OR status = $1)
-        AND EXISTS (
-          SELECT 1 FROM tenant_memberships m
-          JOIN tenants t ON t.id = m.tenant_id
-          JOIN subjects s ON s.id = m.subject_id
-          WHERE m.tenant_id = $2::uuid AND m.subject_id = $3::uuid
-            AND t.status = 'active' AND m.status = 'active'
-            AND s.disabled_at IS NULL
-        )
+        AND (SELECT public.tenant_actor_role($2::uuid, $3::uuid)) IS NOT NULL
       ORDER BY created_at DESC
       LIMIT ${DEFAULT_PAGE_SIZE};
 
@@ -137,15 +130,7 @@ tools:
       UPDATE tasks
       SET status = $2
       WHERE id = $1 AND tenant_id = $3::uuid
-        AND EXISTS (
-          SELECT 1 FROM tenant_memberships m
-          JOIN tenants t ON t.id = m.tenant_id
-          JOIN subjects s ON s.id = m.subject_id
-          WHERE m.tenant_id = $3::uuid AND m.subject_id = $4::uuid
-            AND t.status = 'active' AND m.status = 'active'
-            AND s.disabled_at IS NULL
-            AND m.role IN ('owner', 'admin', 'member')
-        )
+        AND (SELECT public.tenant_actor_role($3::uuid, $4::uuid)) IN ('owner', 'admin', 'member')
       RETURNING id, title, status;
 
   update_tasks_status:
@@ -176,15 +161,7 @@ tools:
         FROM unnest(string_to_array($1, ',')) AS selected(value)
       ) AS requested
       WHERE tasks.id = requested.id AND tasks.tenant_id = $3::uuid
-        AND EXISTS (
-          SELECT 1 FROM tenant_memberships m
-          JOIN tenants t ON t.id = m.tenant_id
-          JOIN subjects s ON s.id = m.subject_id
-          WHERE m.tenant_id = $3::uuid AND m.subject_id = $4::uuid
-            AND t.status = 'active' AND m.status = 'active'
-            AND s.disabled_at IS NULL
-            AND m.role IN ('owner', 'admin', 'member')
-        )
+        AND (SELECT public.tenant_actor_role($3::uuid, $4::uuid)) IN ('owner', 'admin', 'member')
       RETURNING tasks.id, tasks.title, tasks.status;
 
   delete_task:
@@ -206,15 +183,7 @@ tools:
     statement: >
       DELETE FROM tasks
       WHERE id = $1 AND tenant_id = $2::uuid
-        AND EXISTS (
-          SELECT 1 FROM tenant_memberships m
-          JOIN tenants t ON t.id = m.tenant_id
-          JOIN subjects s ON s.id = m.subject_id
-          WHERE m.tenant_id = $2::uuid AND m.subject_id = $3::uuid
-            AND t.status = 'active' AND m.status = 'active'
-            AND s.disabled_at IS NULL
-            AND m.role IN ('owner', 'admin', 'member')
-        )
+        AND (SELECT public.tenant_actor_role($2::uuid, $3::uuid)) IN ('owner', 'admin', 'member')
       RETURNING id, title;
 
   delete_tasks:
@@ -241,15 +210,7 @@ tools:
         FROM unnest(string_to_array($1, ',')) AS selected(value)
       ) AS requested
       WHERE tasks.id = requested.id AND tasks.tenant_id = $2::uuid
-        AND EXISTS (
-          SELECT 1 FROM tenant_memberships m
-          JOIN tenants t ON t.id = m.tenant_id
-          JOIN subjects s ON s.id = m.subject_id
-          WHERE m.tenant_id = $2::uuid AND m.subject_id = $3::uuid
-            AND t.status = 'active' AND m.status = 'active'
-            AND s.disabled_at IS NULL
-            AND m.role IN ('owner', 'admin', 'member')
-        )
+        AND (SELECT public.tenant_actor_role($2::uuid, $3::uuid)) IN ('owner', 'admin', 'member')
       RETURNING tasks.id, tasks.title;
 
   # ── Notes Tools ───────────────────────────────────────────────────────────────
@@ -320,14 +281,7 @@ tools:
             AS relevance_score
         FROM notes
         WHERE embedding IS NOT NULL AND tenant_id = $2::uuid
-          AND EXISTS (
-            SELECT 1 FROM tenant_memberships m
-            JOIN tenants t ON t.id = m.tenant_id
-            JOIN subjects s ON s.id = m.subject_id
-            WHERE m.tenant_id = $2::uuid AND m.subject_id = $3::uuid
-              AND t.status = 'active' AND m.status = 'active'
-              AND s.disabled_at IS NULL
-          )
+          AND (SELECT public.tenant_actor_role($2::uuid, $3::uuid)) IS NOT NULL
       )
       SELECT id, title, content, tags, created_at,
         ROUND(relevance_score::numeric, 3) AS relevance_score
@@ -357,14 +311,7 @@ tools:
       FROM notes
       WHERE tenant_id = $2::uuid
         AND ($1 = '' OR tags ILIKE '%' || $1 || '%')
-        AND EXISTS (
-          SELECT 1 FROM tenant_memberships m
-          JOIN tenants t ON t.id = m.tenant_id
-          JOIN subjects s ON s.id = m.subject_id
-          WHERE m.tenant_id = $2::uuid AND m.subject_id = $3::uuid
-            AND t.status = 'active' AND m.status = 'active'
-            AND s.disabled_at IS NULL
-        )
+        AND (SELECT public.tenant_actor_role($2::uuid, $3::uuid)) IS NOT NULL
       ORDER BY created_at DESC
       LIMIT ${DEFAULT_PAGE_SIZE};
 
@@ -387,15 +334,7 @@ tools:
     statement: >
       DELETE FROM notes
       WHERE id = $1 AND tenant_id = $2::uuid
-        AND EXISTS (
-          SELECT 1 FROM tenant_memberships m
-          JOIN tenants t ON t.id = m.tenant_id
-          JOIN subjects s ON s.id = m.subject_id
-          WHERE m.tenant_id = $2::uuid AND m.subject_id = $3::uuid
-            AND t.status = 'active' AND m.status = 'active'
-            AND s.disabled_at IS NULL
-            AND m.role IN ('owner', 'admin', 'member')
-        )
+        AND (SELECT public.tenant_actor_role($2::uuid, $3::uuid)) IN ('owner', 'admin', 'member')
       RETURNING id, title;
 
   delete_notes:
@@ -422,15 +361,7 @@ tools:
         FROM unnest(string_to_array($1, ',')) AS selected(value)
       ) AS requested
       WHERE notes.id = requested.id AND notes.tenant_id = $2::uuid
-        AND EXISTS (
-          SELECT 1 FROM tenant_memberships m
-          JOIN tenants t ON t.id = m.tenant_id
-          JOIN subjects s ON s.id = m.subject_id
-          WHERE m.tenant_id = $2::uuid AND m.subject_id = $3::uuid
-            AND t.status = 'active' AND m.status = 'active'
-            AND s.disabled_at IS NULL
-            AND m.role IN ('owner', 'admin', 'member')
-        )
+        AND (SELECT public.tenant_actor_role($2::uuid, $3::uuid)) IN ('owner', 'admin', 'member')
       RETURNING notes.id, notes.title;
 
   # ── Calendar Tools ────────────────────────────────────────────────────────────
@@ -506,14 +437,7 @@ tools:
       FROM events
       WHERE tenant_id = $2::uuid
         AND (NULLIF($1, '') IS NULL OR date = NULLIF($1, '')::date)
-        AND EXISTS (
-          SELECT 1 FROM tenant_memberships m
-          JOIN tenants t ON t.id = m.tenant_id
-          JOIN subjects s ON s.id = m.subject_id
-          WHERE m.tenant_id = $2::uuid AND m.subject_id = $3::uuid
-            AND t.status = 'active' AND m.status = 'active'
-            AND s.disabled_at IS NULL
-        )
+        AND (SELECT public.tenant_actor_role($2::uuid, $3::uuid)) IS NOT NULL
       ORDER BY date ASC, time ASC
       LIMIT ${DEFAULT_PAGE_SIZE};
 
@@ -536,15 +460,7 @@ tools:
     statement: >
       DELETE FROM events
       WHERE id = $1 AND tenant_id = $2::uuid
-        AND EXISTS (
-          SELECT 1 FROM tenant_memberships m
-          JOIN tenants t ON t.id = m.tenant_id
-          JOIN subjects s ON s.id = m.subject_id
-          WHERE m.tenant_id = $2::uuid AND m.subject_id = $3::uuid
-            AND t.status = 'active' AND m.status = 'active'
-            AND s.disabled_at IS NULL
-            AND m.role IN ('owner', 'admin', 'member')
-        )
+        AND (SELECT public.tenant_actor_role($2::uuid, $3::uuid)) IN ('owner', 'admin', 'member')
       RETURNING id, title;
 
   delete_events:
@@ -571,15 +487,7 @@ tools:
         FROM unnest(string_to_array($1, ',')) AS selected(value)
       ) AS requested
       WHERE events.id = requested.id AND events.tenant_id = $2::uuid
-        AND EXISTS (
-          SELECT 1 FROM tenant_memberships m
-          JOIN tenants t ON t.id = m.tenant_id
-          JOIN subjects s ON s.id = m.subject_id
-          WHERE m.tenant_id = $2::uuid AND m.subject_id = $3::uuid
-            AND t.status = 'active' AND m.status = 'active'
-            AND s.disabled_at IS NULL
-            AND m.role IN ('owner', 'admin', 'member')
-        )
+        AND (SELECT public.tenant_actor_role($2::uuid, $3::uuid)) IN ('owner', 'admin', 'member')
       RETURNING events.id, events.title;
 
   authorize_identity:
@@ -714,6 +622,146 @@ tools:
     statement: >
       SELECT * FROM list_subject_erasure_requests($1::uuid, $2::uuid);
 
+  task_goal_command:
+    kind: postgres-sql
+    source: alloydb-productivity
+    description: Execute one private, owner-scoped task workflow command.
+    parameters:
+      - name: tenant_id
+        type: string
+        description: Server-derived tenant UUID
+      - name: subject_id
+        type: string
+        description: Server-derived owner UUID
+      - name: operation
+        type: string
+        description: Operation selected by the authenticated workflow service
+      - name: payload
+        type: string
+        description: Validated JSON arguments for this operation
+    statement: >
+      SELECT public.task_goal_command($1::uuid, $2::uuid, $3::text, $4::jsonb)::text AS result;
+
+  action_command:
+    kind: postgres-sql
+    source: alloydb-productivity
+    description: Private user decisions for pending specialist actions
+    parameters:
+      - {name: tenant_id, type: string, description: Server tenant}
+      - {name: subject_id, type: string, description: Server subject}
+      - {name: operation, type: string, description: Internal operation}
+      - {name: payload, type: string, description: Validated JSON}
+    statement: >
+      SELECT public.action_command($1::uuid, $2::uuid, $3::text, $4::jsonb)::text AS result;
+
+  review_command:
+    kind: postgres-sql
+    source: alloydb-productivity
+    description: Private goal review observations and decisions
+    parameters:
+      - {name: tenant_id, type: string, description: Server tenant}
+      - {name: subject_id, type: string, description: Server subject}
+      - {name: operation, type: string, description: Internal operation}
+      - {name: payload, type: string, description: Validated JSON}
+    statement: >
+      SELECT public.review_command($1::uuid, $2::uuid, $3::text, $4::jsonb)::text AS result;
+
+  context_command:
+    kind: postgres-sql
+    source: alloydb-productivity
+    description: Search owned notes with explicit relevance evidence
+    parameters:
+      - {name: tenant_id, type: string, description: Server tenant}
+      - {name: subject_id, type: string, description: Server subject}
+      - {name: operation, type: string, description: Internal operation}
+      - {name: payload, type: string, description: Validated JSON}
+    statement: >
+      SELECT public.context_command($1::uuid, $2::uuid, $3::text, $4::jsonb)::text AS result;
+
+  learning_command:
+    kind: postgres-sql
+    source: alloydb-productivity
+    description: Private free time and owned tasks for an advisory study plan
+    parameters:
+      - {name: tenant_id, type: string, description: Server tenant}
+      - {name: subject_id, type: string, description: Server subject}
+      - {name: operation, type: string, description: Internal operation}
+      - {name: payload, type: string, description: Validated JSON}
+    statement: >
+      SELECT public.learning_command($1::uuid, $2::uuid, $3::text, $4::jsonb)::text AS result;
+
+  console_command:
+    kind: postgres-sql
+    source: alloydb-productivity
+    description: Read the verified owner’s goal overview
+    parameters:
+      - {name: tenant_id, type: string, description: Server tenant}
+      - {name: subject_id, type: string, description: Server subject}
+      - {name: operation, type: string, description: Internal operation}
+      - {name: payload, type: string, description: Validated JSON}
+    statement: >
+      SELECT public.console_command($1::uuid, $2::uuid, $3::text, $4::jsonb)::text AS result;
+
+  runtime_command:
+    kind: postgres-sql
+    source: alloydb-productivity
+    description: Private authenticated ADK storage operations
+    parameters:
+      - {name: tenant_id, type: string, description: Server tenant}
+      - {name: subject_id, type: string, description: Server subject}
+      - {name: operation, type: string, description: Internal operation}
+      - {name: payload, type: string, description: Validated JSON}
+    statement: >
+      SELECT public.runtime_command($1::uuid, $2::uuid, $3::text, $4::jsonb)::text AS result;
+
+  workflow_command:
+    kind: postgres-sql
+    source: alloydb-productivity
+    description: Private workflow operations
+    parameters:
+      - {name: tenant_id, type: string, description: Server tenant}
+      - {name: subject_id, type: string, description: Server subject}
+      - {name: operation, type: string, description: Internal operation}
+      - {name: payload, type: string, description: Validated JSON}
+    statement: >
+      SELECT public.workflow_command($1::uuid, $2::uuid, $3::text, $4::jsonb)::text AS result;
+
+  memory_command:
+    kind: postgres-sql
+    source: alloydb-productivity
+    description: Private memory operations
+    parameters:
+      - {name: tenant_id, type: string, description: Server tenant}
+      - {name: subject_id, type: string, description: Server subject}
+      - {name: operation, type: string, description: Internal operation}
+      - {name: payload, type: string, description: Validated JSON}
+    statement: >
+      SELECT public.memory_command($1::uuid, $2::uuid, $3::text, $4::jsonb)::text AS result;
+
+  watch_command:
+    kind: postgres-sql
+    source: alloydb-productivity
+    description: Private watch operations
+    parameters:
+      - {name: tenant_id, type: string, description: Server tenant}
+      - {name: subject_id, type: string, description: Server subject}
+      - {name: operation, type: string, description: Internal operation}
+      - {name: payload, type: string, description: Validated JSON}
+    statement: >
+      SELECT public.watch_command($1::uuid, $2::uuid, $3::text, $4::jsonb)::text AS result;
+
+  skill_command:
+    kind: postgres-sql
+    source: alloydb-productivity
+    description: Private skill operations
+    parameters:
+      - {name: tenant_id, type: string, description: Server tenant}
+      - {name: subject_id, type: string, description: Server subject}
+      - {name: operation, type: string, description: Internal operation}
+      - {name: payload, type: string, description: Validated JSON}
+    statement: >
+      SELECT public.skill_command($1::uuid, $2::uuid, $3::text, $4::jsonb)::text AS result;
+
 toolsets:
   task-tools:
     - create_task
@@ -745,3 +793,18 @@ toolsets:
   privacy-admin-tools:
     - request_subject_erasure
     - list_subject_erasure_requests
+
+  task-goal-tools:
+    - task_goal_command
+
+  private-runtime:
+    - console_command
+    - learning_command
+    - context_command
+    - review_command
+    - action_command
+    - memory_command
+    - watch_command
+    - skill_command
+    - workflow_command
+    - runtime_command

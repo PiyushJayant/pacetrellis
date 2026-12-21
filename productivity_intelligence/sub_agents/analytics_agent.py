@@ -1,7 +1,5 @@
 """Read-only productivity analytics agent backed by deterministic BigQuery queries."""
 
-import logging
-
 from google.adk.agents import LlmAgent
 
 from productivity_intelligence.analytics_tools import get_productivity_trends
@@ -14,39 +12,28 @@ from productivity_intelligence.date_tools import resolve_reporting_period
 from productivity_intelligence.model_config import gemini_generate_content_config
 from productivity_intelligence.response_contract import ANALYTICS_RESPONSE_CONTRACT
 from productivity_intelligence.status import capabilities
-from productivity_intelligence.tools import get_bigquery_mcp_toolset
-
-LOGGER = logging.getLogger(__name__)
 
 
-def _build_analytics_agent() -> LlmAgent | None:
-    try:
-        # Keep the authenticated hosted MCP integration as a startup capability
-        # check and compatibility path, but never expose its generic SQL tools to
-        # the model. User analytics runs only through the domain tool below.
-        _bq_toolset = get_bigquery_mcp_toolset()
-    except Exception:
-        LOGGER.warning(
-            "Analytics agent disabled because BigQuery MCP initialization failed",
-            exc_info=True,
-        )
-        capabilities.mark_unavailable("analytics_agent", "BigQuery MCP unavailable")
-        return None
-
+def _build_analytics_agent() -> LlmAgent:
+    # The domain tool creates its BigQuery SDK client at query time.
+    routine = (
+        settings.bigquery_analytics_procedure
+        if settings.analytics_backend == "federated"
+        else settings.bigquery_native_tvf
+    )
     agent = LlmAgent(
         model=settings.model,
         generate_content_config=gemini_generate_content_config("analytics"),
         name="analytics_agent",
         description=(
-            "Provides productivity analytics and insights by querying the live "
-            "tenant-scoped AlloyDB-backed BigQuery routine in "
+            "Provides productivity analytics using the tenant-scoped BigQuery routine in "
             f"`{settings.bigquery_dataset}`."
         ),
         instruction=f"""You are a productivity analytics assistant.
 
 BigQuery dataset: `{settings.google_cloud_project}.{settings.bigquery_dataset}`
 
-Approved contract: the tenant-scoped `{settings.bigquery_analytics_procedure}`
+Approved contract: the tenant-scoped `{routine}`
 routine, exposed only through `get_productivity_trends`.
 
 Use `resolve_reporting_period` before querying. The phrase "last year" is

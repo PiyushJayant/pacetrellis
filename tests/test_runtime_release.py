@@ -1,0 +1,170 @@
+"""Offline candidate and recovery evidence gates using the actual evidence templates."""
+
+import json
+import sys
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from setup import dr_contract, runtime_probe, runtime_release
+
+SHA = "a" * 40
+REVISION = "assistant-00001"
+
+
+@pytest.fixture
+def reports(tmp_path, monkeypatch):
+    for key, value in {
+        "DR_RESULT_OPERATION": "pitr_restore",
+        "DR_OPERATION_ID": "private-dr-id",
+        "DR_MEASURED_RTO_SECONDS": "900",
+        "DR_MEASURED_RPO_SECONDS": "300",
+        "DR_RECOVERY_VERIFIED": "true",
+        "MONITORING_P95_LATENCY_MS": "2000",
+        "DR_RTO_TARGET_SECONDS": "900",
+        "DR_RPO_TARGET_SECONDS": "300",
+    }.items():
+        monkeypatch.setenv(key, value)
+    plan = dr_contract.DrPlan(
+        "test",
+        "us-central1",
+        "source",
+        "primary",
+        "source-dr-restore",
+        "restored",
+        "",
+        900,
+        300,
+    )
+    restore = dr_contract.result_evidence(plan)
+    probe = runtime_probe.probe()
+    probe.update(
+        mode="execute",
+        passed=True,
+        candidate_revision=REVISION,
+        release_sha=SHA,
+        cloud_accessed=True,
+        checks=[
+            dict(path=path, status=200, valid=True, latency_ms=2000.0)
+            for path in runtime_probe.PATHS
+        ],
+    )
+    probe_path, restore_path = tmp_path / "probe.json", tmp_path / "private-dr-id.json"
+    probe_path.write_text(json.dumps(probe))
+    restore_path.write_text(json.dumps(restore))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "runtime_release",
+            "--probe",
+            str(probe_path),
+            "--restore",
+            str(restore_path),
+            "--revision",
+            REVISION,
+            "--commit",
+            SHA,
+        ],
+    )
+    return {"probe": (probe_path, probe), "restore": (restore_path, restore)}
+
+
+def check(capsys, cause):
+    if cause is None:
+        runtime_release.main()
+    else:
+        with pytest.raises(SystemExit) as stop:
+            runtime_release.main()
+        assert stop.value.code != 0
+    output = capsys.readouterr()
+    assert not output.err and "private-dr-id" not in output.out
+    assert json.loads(output.out) == {
+        "schema_version": 1,
+        "evidence_type": "runtime_release_gate",
+        "passed": cause is None,
+        "failure": cause,
+        "cloud_accessed": False,
+        "cloud_change_performed": False,
+    }
+
+
+def test_accepted_only_for_current_release_and_measured_restore(reports, capsys):
+    check(capsys, None)
+
+
+@pytest.mark.parametrize(
+    "source,field,value",
+    [
+        ("probe", "schema_version", True),
+        ("probe", "release_sha", "b" * 40),
+        ("probe", "candidate_revision", "assistant-00002"),
+        ("probe", "migration_manifest_sha256", "e" * 64),
+        ("probe", "mode", "plan"),
+        ("probe", "failure", "latency"),
+        ("probe", "passed", 1),
+        ("probe", "cloud_accessed", False),
+        ("probe", "latency_limit_ms", 5001),
+        ("probe", "checks", []),
+        ("probe", "checks.0.status", 401),
+        ("probe", "checks.0.status", 200.0),
+        ("probe", "checks.1.path", runtime_probe.PATHS[0]),
+        ("probe", "checks.1.valid", "true"),
+        ("probe", "checks.2.latency_ms", 2000.1),
+        ("probe", "checks.2.latency_ms", -1),
+        ("probe", "checks.2.latency_ms", True),
+        ("probe", "checks.2.latency_ms", float("nan")),
+        ("probe", "checks.2.latency_ms", float("inf")),
+        ("restore", "evidence_type", "disaster_recovery_plan"),
+        ("restore", "operation", "ha_failover"),
+        ("restore", "operation_id", "  "),
+        ("restore", "recovery_verified", 1),
+        ("restore", "status", "fail"),
+        ("restore", "violations", ["rto"]),
+        ("restore", "targets.rto_seconds", 901),
+        ("restore", "targets.rpo_seconds", 301),
+        ("restore", "targets.rpo_seconds", 299),
+        ("restore", "measured_rto_seconds", 901),
+        ("restore", "measured_rpo_seconds", float("inf")),
+        ("restore", "measured_rto_seconds", False),
+        ("restore", "measured_rpo_seconds", -1),
+    ],
+)
+def test_disallow_invalid_evidence(reports, capsys, source, field, value):
+    path, document = reports[source]
+    parts = field.split(".")
+    obj = document
+    for part in parts[:-1]:
+        obj = obj[int(part) if isinstance(obj, list) else part]
+    obj[parts[-1]] = value
+    path.write_text(json.dumps(document))
+    check(capsys, source)
+
+
+@pytest.mark.parametrize("kind,max_age", [("probe", 3600), ("restore", 30 * 86400)])
+def test_age_limits_and_future_timestamps(reports, capsys, kind, max_age):
+    path, document = reports[kind]
+    now = datetime.now(UTC)
+    for stamp in (
+        now - timedelta(seconds=max_age + 1),
+        now + timedelta(minutes=1),
+        now.replace(tzinfo=None),
+    ):
+        document["generated_at"] = stamp.isoformat()
+        path.write_text(json.dumps(document))
+        check(capsys, kind)
+
+
+def test_missing_file_malformed_input_or_duplicate_field(reports, capsys):
+    path, document = reports["restore"]
+    path.unlink()
+    check(capsys, "restore")
+    path.write_text("private-dr-id")
+    check(capsys, "restore")
+    path.write_text('{"status":"fail",' + json.dumps(document)[1:])
+    check(capsys, "restore")
+
+
+def test_bad_arguments_never_echo_untrusted_values(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["runtime_release", "--private-dr-id"])
+    check(capsys, "arguments")

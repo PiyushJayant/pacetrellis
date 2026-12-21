@@ -31,7 +31,7 @@ if [[ "${ENABLE_UPTIME_CHECK}" == "true" ]]; then
     gcloud monitoring uptime create 'Productivity Intelligence hosted liveness' \
       --project="${PROJECT_ID}" --resource-type=uptime-url \
       --resource-labels="host=${assistant_host},project_id=${PROJECT_ID}" \
-      --protocol=https --path=/healthz --period="${UPTIME_CHECK_PERIOD}" \
+      --protocol=https --path=/health --period="${UPTIME_CHECK_PERIOD}" \
       --timeout=10 --validate-ssl=true
   fi
 else

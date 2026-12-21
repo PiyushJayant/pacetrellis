@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
   test:
@@ -30,22 +31,16 @@ jobs:
       TEST_POSTGRES_PASSWORD: postgres
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
           cache: pip
       - run: pip install -r requirements-dev.txt
       - run: ruff check .
-      - run: >-
-          mypy main.py productivity_intelligence
-          setup/bigquery_setup.py setup/migrate.py setup/init_env.py
-          setup/lifecycle.py setup/evaluate_contracts.py setup/smoke_test.py
-          setup/migration_runner.py setup/privacy_job.py
-          setup/native_bigquery_setup.py setup/evaluate_cdc_trigger.py
-          setup/cdc_contract.py setup/cdc_database.py setup/cdc_reconcile.py
-          setup/identity_setup.py setup/load_test.py
-          setup/dr_contract.py setup/observability_contract.py
-          setup/observability_inventory.py setup/phase3_validate.py
+      - run: mypy main.py productivity_intelligence setup
       - run: pytest
       - name: Build offline Phase 3 delivery evidence
         run: python -m setup.phase3_validate --evidence phase3-evidence.json
@@ -59,27 +54,38 @@ jobs:
       - name: Validate deterministic agent evaluation manifest
         run: python setup/evaluate_contracts.py
       - name: Dependency vulnerability scan
-        # ADK 1.36.1 requires FastAPI <1, which requires Starlette <0.53.
-        # Fixed Starlette releases are >=1.0.1; see SECURITY.md.
-        run: >-
-          pip-audit -r requirements.txt
-          --ignore-vuln PYSEC-2026-161
-          --ignore-vuln PYSEC-2026-249
-          --ignore-vuln PYSEC-2026-248
-          --ignore-vuln PYSEC-2026-2281
-          --ignore-vuln PYSEC-2026-2280
+        run: pip-audit -r requirements.txt
       - name: ShellCheck
         uses: ludeeus/action-shellcheck@2.0.0
         with:
           scandir: './setup ./cleanup'
       - name: Secret scan
         uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - name: Parse deployment YAML
         run: >-
           python -c "from pathlib import Path; import yaml;
-          files=list(Path('.').glob('*.yaml'))+list(Path('.github/workflows').glob('*.yml'));
+          files=list(Path('.').glob('*.yaml'))+list(Path('.github/workflows').glob('*.yml'))+list(Path('mcp_toolbox').glob('*.yaml'));
           [yaml.safe_load(p.read_text()) for p in files];
           print(f'validated {len(files)} YAML files')"
       - run: docker build -t productivity-intelligence:test .
       - run: docker build -f Dockerfile.toolbox -t productivity-toolbox:test .
+      - run: docker build -f Dockerfile.dispatch-toolbox -t productivity-dispatch-toolbox:test .
       - run: docker build -f Dockerfile.migrate -t productivity-migrate:test .
+      - name: Inspect the assistant and migration images offline
+        run: |
+          docker run --rm --network none --entrypoint python productivity-intelligence:test -c '
+          from pathlib import Path
+          assert [p.name for p in Path("agents").iterdir() if p.is_dir()] == ["productivity_intelligence"]
+          assert Path("agents/productivity_intelligence/agent.py").is_file()
+          assert not Path(".env").exists()'
+          expected="$(python -c 'from pathlib import Path; from setup.migration_runner import discover_migrations, migration_manifest_sha256; print(migration_manifest_sha256(discover_migrations(Path("setup"))))')"
+          docker run --rm --network none productivity-migrate:test -c '
+          import sys
+          from pathlib import Path
+          from setup import migrate, privacy_job, lifecycle, cdc_database, cdc_contract
+          from setup.migration_runner import discover_migrations, migration_manifest_sha256
+          assert migration_manifest_sha256(discover_migrations(Path("setup"))) == sys.argv[1]
+          assert Path("setup/seed_demo.sql").is_file()
+          assert not Path(".env").exists()' "$expected"

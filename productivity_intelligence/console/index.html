@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Goals | Productivity Intelligence</title>
+  <link rel="stylesheet" href="/console/console.css">
+  <script src="/console/console.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <div class="brand">
+      <svg viewBox="0 0 40 40" width="36" height="36" aria-hidden="true">
+        <rect width="40" height="40" rx="11" fill="#0c6257"/>
+        <path d="M9 20l7 7 15-15" stroke="#e1ffd0" stroke-width="4" fill="none"/>
+        <path d="M22 29l9-9" stroke="#a8e7ca" stroke-width="3"/>
+      </svg>
+      Productivity Intelligence
+    </div>
+    <div id="account" class="row" hidden>
+      <span id="updated"></span>
+      <button id="refresh">Refresh</button>
+      <button id="exit" class="plain">Sign out</button>
+    </div>
+  </header>
+  <main id="main">
+    <noscript>Enable JavaScript to open your goals.</noscript>
+    <p id="notice" role="status" aria-live="polite"></p>
+    <section id="welcome" aria-labelledby="welcome-title">
+      <div class="art" aria-hidden="true">
+        <svg viewBox="0 0 480 465" width="480" height="465">
+          <g fill="none" stroke="#84c2ae" stroke-width="1.2">
+            <circle cx="232" cy="228" r="184"/><circle cx="232" cy="228" r="143"/>
+            <circle cx="232" cy="228" r="102"/><circle cx="232" cy="228" r="61"/>
+          </g>
+          <path d="M-10 357H70Q112 357 112 315V270Q112 228 154 228H298Q343 228 343 183V122Q343 78 388 78H495" stroke="#cefa98" stroke-width="8" fill="none"/>
+          <g stroke="#f3fae8" stroke-width="5" fill="#0c6257">
+            <circle cx="112" cy="285" r="14"/><circle cx="343" cy="141" r="14"/>
+          </g>
+          <circle cx="232" cy="228" r="48" fill="#cefa98"/>
+          <path d="M210 228l15 15 29-31" stroke="#11473f" stroke-width="8" fill="none"/>
+        </svg>
+      </div>
+      <form id="signin" autocomplete="off">
+        <h1 id="welcome-title">Your goal workspace</h1>
+        <p>Plan time for your tasks, check progress against deadlines and review proposed changes.</p>
+        <label for="token">Identity Platform ID token</label>
+        <input type="password" id="token" required maxlength="8192" autocomplete="off" spellcheck="false" aria-describedby="help">
+        <small id="help">Use your short-lived token. The console keeps it in memory until you refresh or sign out.</small>
+        <button type="submit" class="primary" id="open" disabled>Open workspace</button>
+      </form>
+    </section>
+    <section id="workspace" hidden aria-labelledby="heading">
+      <div class="between">
+        <h1 id="heading" tabindex="-1">Goals</h1>
+        <button id="new" class="primary">+ New goal</button>
+      </div>
+      <div class="layout">
+        <div class="rail">
+          <label for="filter">Show goals</label>
+          <select id="filter">
+            <option value="all">All goals</option>
+            <option value="active">Active</option>
+            <option value="paused">Paused</option>
+            <option value="completed">Completed</option>
+            <option value="cancelled">Cancelled</option>
+            <option value="failed">Failed</option>
+          </select>
+          <nav id="goals" aria-label="Select goal"></nav>
+        </div>
+        <article id="detail" aria-label="Goal details" tabindex="-1"></article>
+        <aside aria-labelledby="inbox-title">
+          <div class="between"><h2 id="inbox-title">Approvals</h2><strong id="count"></strong></div>
+          <div id="inbox"></div>
+        </aside>
+      </div>
+    </section>
+  </main>
+  <dialog id="create" aria-labelledby="new-heading">
+    <form id="new-goal">
+      <h2 id="new-heading">New goal</h2>
+      <label for="outcome">What do you want to finish?</label>
+      <textarea id="outcome" rows="2" maxlength="500" required autofocus></textarea>
+      <label for="ids">Task IDs in plan order</label>
+      <input id="ids" required aria-describedby="id-help">
+      <small id="id-help">Enter up to 32 existing tasks you own, separated by commas.</small>
+      <label for="deadline">Deadline in your local time</label>
+      <input id="deadline" type="datetime-local" required>
+      <label for="checks">Maximum checks</label>
+      <input id="checks" type="number" min="1" max="1000" value="100" required>
+      <small>When scheduling is enabled, the default check interval is one hour.</small>
+      <p role="alert"></p>
+      <div class="row"><button type="button" data-dismiss>Back</button><button class="primary">Create goal</button></div>
+    </form>
+  </dialog>
+  <dialog id="decision" aria-labelledby="question">
+    <form id="confirm">
+      <h2 id="question"></h2>
+      <p id="description"></p>
+      <p role="alert"></p>
+      <div class="row"><button type="button" data-dismiss autofocus>Go back</button><button id="agree" class="primary"></button></div>
+    </form>
+  </dialog>
+</body>
+</html>

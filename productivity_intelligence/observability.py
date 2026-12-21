@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 import uuid
 from contextvars import ContextVar
 from datetime import UTC, datetime
 
 from fastapi import Request, Response
+from opentelemetry import trace
 
 from productivity_intelligence.config import settings
+from productivity_intelligence.context_policy import ModelBudget, request_budget
+from productivity_intelligence.runtime_tracing import runtime_span
 
 request_id_context: ContextVar[str] = ContextVar("request_id", default="")
 
@@ -29,17 +33,30 @@ class JsonLogFormatter(logging.Formatter):
         request_id = request_id_context.get()
         if request_id:
             payload["request_id"] = request_id
+        context = trace.get_current_span().get_span_context()
+        if context.is_valid:
+            payload["trace_id"] = format(context.trace_id, "032x")
+            payload["span_id"] = format(context.span_id, "016x")
         for field in (
             "method",
             "path",
             "status",
             "latency_ms",
+            "security_event",
+            "workflow_operation",
+            "dispatch_enqueued",
+            "dispatch_duplicates",
+            "dispatch_status",
             "agent",
             "context_events_before",
             "context_events_after",
             "prompt_tokens",
             "output_tokens",
             "cached_tokens",
+            "model_calls",
+            "model_tokens",
+            "estimated_cost_usd",
+            "budget_limit",
         ):
             value = getattr(record, field, None)
             if value is not None:
@@ -77,22 +94,29 @@ async def request_observability_middleware(request: Request, call_next) -> Respo
     """Attach a correlation ID and record method/path/status/latency only."""
 
     incoming = request.headers.get(settings.request_id_header, "").strip()
-    request_id = incoming[:128] if incoming else uuid.uuid4().hex
+    request_id = incoming if re.fullmatch(r"[a-zA-Z0-9_.-]{1,128}", incoming) else uuid.uuid4().hex
     token = request_id_context.set(request_id)
+    budget_token = request_budget.set(ModelBudget(time.monotonic()))
     started = time.perf_counter()
     status = 500
     try:
-        response = await call_next(request)
+        with runtime_span("productivity.request") as span:
+            response = await call_next(request)
+            span.set_attribute("http.response.status_code", response.status_code)
+            route = getattr(request.scope.get("route"), "path", "unmatched")
+            span.set_attribute("http.route", route)
         status = response.status_code
         response.headers[settings.request_id_header] = request_id
         return response
     finally:
+        request_budget.reset(budget_token)
         if settings.enable_request_logging:
             logging.getLogger("productivity.request").info(
                 "request completed",
                 extra={
                     "method": request.method,
-                    "path": request.url.path,
+                    # Never emit actual subject, goal or session identifiers.
+                    "path": getattr(request.scope.get("route"), "path", "unmatched"),
                     "status": status,
                     "latency_ms": round((time.perf_counter() - started) * 1000, 2),
                 },

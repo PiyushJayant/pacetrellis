@@ -26,18 +26,34 @@ configure_logging()
 
 # Force capability discovery during process startup. ADK otherwise imports an
 # agent lazily on the first conversational request, making readiness vacuous.
+from productivity_intelligence.action_api import router as action_router  # noqa: E402
 from productivity_intelligence.agent import root_agent as _root_agent  # noqa: E402,F401
+from productivity_intelligence.console_api import router as console_router  # noqa: E402
+from productivity_intelligence.context_api import router as context_router  # noqa: E402
+from productivity_intelligence.learning_api import router as learning_router  # noqa: E402
+from productivity_intelligence.memory_api import router as memory_router  # noqa: E402
 from productivity_intelligence.privacy_api import router as privacy_router  # noqa: E402
+from productivity_intelligence.review_api import router as review_router  # noqa: E402
+from productivity_intelligence.runtime_store import register_services  # noqa: E402
+from productivity_intelligence.skills import router as skills_router  # noqa: E402
 from productivity_intelligence.status import capabilities  # noqa: E402
+from productivity_intelligence.task_goals import router as task_goals_router  # noqa: E402
 from productivity_intelligence.tenant_admin import router as tenant_admin_router  # noqa: E402
+from productivity_intelligence.watch import router as watch_router  # noqa: E402
+from productivity_intelligence.workflows import router as workflow_router  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
 logger.info("Starting Productivity Intelligence Platform...")
 
+storage_uri = register_services() if settings.auth_mode == "identity_platform" else None
 app = get_fast_api_app(
     agents_dir=AGENTS_DIR,
     web=settings.auth_mode == "disabled",
+    session_service_uri=storage_uri,
+    artifact_service_uri=storage_uri,
+    memory_service_uri=storage_uri,
+    use_local_storage=storage_uri is None,
 )
 # Debug, evaluation, builder, and live-development transports are not production
 # application APIs. Remove them entirely when end-user authentication is active.
@@ -58,11 +74,23 @@ if settings.auth_mode == "identity_platform":
             for fragment in blocked_fragments
         )
     ]
-app.middleware("http")(request_observability_middleware)
 app.middleware("http")(identity_middleware)
+# Outermost so denied requests also have a correlation ID and latency.
+app.middleware("http")(request_observability_middleware)
 logger.info("ADK FastAPI app created successfully")
 app.include_router(tenant_admin_router)
 app.include_router(privacy_router)
+if settings.auth_mode == "identity_platform" and settings.app_mode == "full":
+    app.include_router(task_goals_router)
+    app.include_router(workflow_router)
+    app.include_router(memory_router)
+    app.include_router(watch_router)
+    app.include_router(skills_router)
+    app.include_router(console_router)
+    app.include_router(learning_router)
+    app.include_router(context_router)
+    app.include_router(review_router)
+    app.include_router(action_router)
 
 
 @app.get("/healthz", include_in_schema=False)

@@ -1,0 +1,181 @@
+"""Exercise explicit user decisions and the ADK execution boundary with no network."""
+
+import asyncio
+from dataclasses import replace
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from google.adk.agents import LlmAgent
+from google.adk.models.base_llm import BaseLlm
+from google.adk.models.llm_response import LlmResponse
+from google.adk.runners import InMemoryRunner
+from google.genai import types
+
+from productivity_intelligence import action_api as api
+from productivity_intelligence.identity import RequestIdentity, identity_scope
+
+USER = RequestIdentity(uuid4(), uuid4(), "subject", "issuer", "member")
+BASE = "/api/approvals"
+ID = str(uuid4())
+KEY = str(uuid4())
+PENDING = {
+    "approval_id": ID, "operation": "delete_task", "ids": [9], "status": None,
+    "state": "pending", "expires_at": "2100-01-01T00:00:00Z",
+}
+
+
+@pytest.fixture
+def service(monkeypatch):
+    app = FastAPI()
+    app.include_router(api.router)
+    store = AsyncMock(return_value=PENDING)
+    monkeypatch.setattr(api, "execute", store)
+    config = replace(api.settings, app_mode="full", auth_mode="identity_platform")
+    monkeypatch.setattr(api, "settings", config)
+    with identity_scope(USER), TestClient(app) as client:
+        yield client, store
+
+
+def invoke(name, args):
+    turn = types.Content(role="user", parts=[types.Part(text="Confirm delete task 9")])
+    return asyncio.run(api.intercept_mutations(
+        tool=SimpleNamespace(name=name), args=args, tool_context=SimpleNamespace(user_content=turn)
+    ))
+
+
+@pytest.mark.parametrize("name,field", [
+    ("delete_task", "task_id"), ("delete_note", "note_id"), ("delete_event", "event_id"),
+    ("delete_tasks", "task_ids"), ("delete_notes", "note_ids"), ("delete_events", "event_ids"),
+    ("update_task_status", "task_id"), ("update_tasks_status", "task_ids"),
+])
+def test_authenticated_chat_can_only_propose(service, name, field):
+    _, store = service
+    plural = field.endswith("_ids")
+    args = {field: "9, 5" if plural else 9}
+    payload = {"operation": name, "ids": [9, 5] if plural else [9]}
+    if name.startswith("update"):
+        args["status"] = payload["status"] = "done"
+    store.return_value = PENDING | payload
+    result = invoke(name, args)
+    store.assert_awaited_once_with("action_propose", payload)
+    assert result["status"] == "approval_required"
+    assert result["proposal"] == store.return_value
+    assert "inbox" in result["message"]
+
+
+@pytest.mark.parametrize("name,args", [
+    ("delete_task", {"task_id": True}),
+    ("delete_task", {"task_id": 2**63}),
+    ("delete_events", {"event_ids": "3,2,3"}),
+    ("delete_notes", {"note_ids": ",".join(str(i) for i in range(1, 34))}),
+    ("delete_note", {"note_id": 9, "owner_id": str(uuid4())}),
+    ("update_task_status", {"task_id": 9, "status": "done and delete"}),
+    ("update_tasks_status", {"task_ids": "1, 2", "status": "done", "key": KEY}),
+])
+def test_invalid_targets_never_execute(service, name, args):
+    _, store = service
+    assert invoke(name, args)["status"] == "blocked"
+    store.assert_not_awaited()
+
+
+def test_read_tools_and_demo_keep_existing_behavior(service, monkeypatch):
+    _, store = service
+    assert invoke("list_notes", {}) is None
+    monkeypatch.setattr(api, "settings", replace(api.settings, auth_mode="disabled"))
+    assert invoke("delete_task", {"task_id": 9}) is None
+    assert invoke("delete_task", {"task_id": 8})["status"] == "confirmation_required"
+    assert invoke("update_task_status", {"task_id": 9, "status": "done"}) is None
+    store.assert_not_awaited()
+
+
+@pytest.mark.parametrize("verb,state", [("approve", "approved"), ("decline", "declined")])
+def test_user_decides_from_exact_pending_request(service, verb, state):
+    client, store = service
+    store.return_value = {"approvals": [PENDING]}
+    assert client.get(BASE).json() == store.return_value
+    store.assert_awaited_once_with("action_list", {})
+    store.reset_mock()
+    url = f"{BASE}/{ID}/{verb}"
+    headers = {"Idempotency-Key": KEY}
+    body = {"confirmation": verb.upper()}
+    assert client.post(url, json=body).status_code == 422
+    for bad in ({"confirmation": "yes"}, body | {"ids": [44]}, body | {"subject_id": KEY}):
+        assert client.post(url, headers=headers, json=bad).status_code == 422
+    with identity_scope(replace(USER, role="viewer")):
+        assert client.post(url, headers=headers, json=body).status_code == 403
+        assert client.get(BASE).status_code == 403
+    store.assert_not_awaited()
+    store.return_value = dict(PENDING, state=state)
+    assert client.post(url, headers=headers, json=body).json() == store.return_value
+    store.assert_awaited_once_with("action_" + verb, dict(body, approval_id=ID, key=KEY))
+
+
+def test_wrong_scope_malformed_results_and_revocation_fail_closed(service):
+    client, store = service
+    store.return_value = dict(PENDING, ids=[2])
+    assert invoke("delete_task", {"task_id": 9})["status"] == "blocked"
+    store.side_effect = [
+        {"approvals": [dict(PENDING, token="sensitive")]},
+        {"error": "expired"}, PermissionError("sensitive"), api.StorageUnavailable("sensitive"),
+    ]
+    for code in (503, 409, 403, 503):
+        response = client.get(BASE)
+        assert response.status_code == code and "sensitive" not in response.text
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_installed_adk_never_runs_raw_mutation(service, fail):
+    _, store = service
+    if fail:
+        store.side_effect = RuntimeError("private transport failure")
+    mutations = []
+    requests = []
+
+    def delete_task(task_id: int) -> str:
+        """Track a raw call."""
+        mutations.append(task_id)
+        return "deleted"
+
+    class Fake(BaseLlm):
+        async def generate_content_async(self, llm_request, stream=False):
+            requests.append(1)
+            assert len(requests) <= 2
+            part = (
+                types.Part.from_function_call(name="delete_task", args={"task_id": 9})
+                if len(requests) == 1 else types.Part(text="Review your inbox.")
+            )
+            yield LlmResponse(content=types.Content(role="model", parts=[part]))
+
+    async def run():
+        runner = InMemoryRunner(
+            app_name="approval_test",
+            agent=LlmAgent(
+                name="specialist", model=Fake(model="offline"), tools=[delete_task],
+                before_tool_callback=api.intercept_mutations,
+            ),
+        )
+        user = str(USER.subject_id)
+        session = await runner.session_service.create_session(
+            app_name="approval_test", user_id=user
+        )
+        try:
+            events = [
+                e async for e in runner.run_async(
+                    user_id=user, session_id=session.id, new_message=types.Content(
+                        role="user", parts=[types.Part(text="Confirm delete task 9")],
+                    ),
+                )
+            ]
+            result, = [r.response for event in events for r in event.get_function_responses()]
+            assert result["status"] == ("blocked" if fail else "approval_required")
+            assert "private" not in str(result)
+        finally:
+            await runner.close()
+
+    asyncio.run(run())
+    assert not mutations
+    store.assert_awaited_once_with("action_propose", {"operation": "delete_task", "ids": [9]})
