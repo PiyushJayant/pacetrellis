@@ -1,0 +1,108 @@
+"""Print an offline review plan. No configuration loading, credentials or apply mode."""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import re
+
+_ORIGIN = r"https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+run\.app"
+
+
+def plan(project: str, region: str, url: str, toolbox_url: str, queue: str = "workflow") -> dict:
+    """Build a disabled configuration overlay for the approved assistant image."""
+    for name, value, pattern in (
+        ("project", project, r"[a-z][a-z0-9-]{4,28}[a-z0-9]"),
+        ("region", region, r"[a-z]+-[a-z]+[0-9]+"),
+        ("url", url, _ORIGIN),
+        ("toolbox-url", toolbox_url, _ORIGIN),
+        ("queue", queue, r"[a-zA-Z0-9_-]{1,100}"),
+    ):
+        if not re.fullmatch(pattern, value):
+            raise ValueError(f"Invalid {name}")
+    if url == toolbox_url:
+        raise ValueError("Dispatch and Toolbox must be separate services")
+
+    domain = f"@{project}.iam.gserviceaccount.com"
+    runtime, scanner, worker = (f"workflow-{name}{domain}" for name in ("runtime", "scan", "work"))
+    queue_path = f"projects/{project}/locations/{region}/queues/{queue}"
+    return {
+        "schema_version": 1,
+        "mode": "offline_plan",
+        "cloud_change_performed": False,
+        "requires_phase5_approval": True,
+        "service": {
+            "image": "approved assistant image pinned by digest",
+            "command": ["uvicorn"],
+            "args": [
+                "productivity_intelligence.dispatch:app", "--app-dir", "/app/agents",
+                "--host", "0.0.0.0", "--port", "8080",
+            ],
+            "min_instances": 0,
+            "max_instances": 2,
+            "timeout_seconds": 120,
+            "allow_unauthenticated": False,
+            "service_account": runtime,
+            "base_config": "Supply the validated Settings configuration and pinned secret "
+                           "references separately. Apply these overrides to the worker only.",
+            "environment_overrides": {
+                "ENABLE_WORKFLOW_DISPATCH": "false",
+                "GOOGLE_CLOUD_PROJECT": project, "REGION": region,
+                "ENVIRONMENT": "production", "APP_MODE": "full", "AUTH_MODE": "identity_platform",
+                "DISPATCH_URL": url, "DISPATCH_QUEUE": queue,
+                "DISPATCH_SCHEDULER_SA": scanner, "DISPATCH_TASKS_SA": worker,
+                "TOOLBOX_URL": toolbox_url, "TOOLBOX_AUDIENCE": toolbox_url,
+            },
+        },
+        "iam": [
+            {"resource": url, "role": "roles/run.invoker", "accounts": [scanner, worker]},
+            {"resource": toolbox_url, "role": "roles/run.invoker", "accounts": [runtime]},
+            {"resource": queue_path, "role": "roles/cloudtasks.enqueuer", "accounts": [runtime]},
+            {"resource": worker, "role": "roles/iam.serviceAccountUser", "accounts": [runtime]},
+        ],
+        "queue": {
+            "name": queue_path, "paused": True,
+            "rateLimits": {"maxDispatchesPerSecond": 2, "maxConcurrentDispatches": 4},
+            "retryConfig": {
+                "maxAttempts": 5, "minBackoff": "5s", "maxBackoff": "60s", "maxDoublings": 3,
+            },
+            "per_task_target": {
+                "httpMethod": "POST", "url": f"{url}/internal/work",
+                "oidcToken": {"serviceAccountEmail": worker, "audience": url},
+            },
+        },
+        "scheduler": {
+            "paused": True, "schedule": "*/5 * * * *", "timeZone": "UTC",
+            "httpTarget": {
+                "httpMethod": "POST", "uri": f"{url}/internal/scan",
+                "headers": {"Content-Type": "application/json"},
+                "body": base64.b64encode(b'{"limit":10}').decode("ascii"),
+                "oidcToken": {"serviceAccountEmail": scanner, "audience": url},
+            },
+        },
+        "suspend": [
+            "Pause Scheduler, then pause the queue and wait for in-flight calls to settle.",
+            "Disable workflow dispatch before suspending the database.",
+        ],
+        "rollback": [
+            "Keep both triggers paused. Restore the last verified compatible worker revision.",
+            "Reconcile pending job IDs and leases before approving queue and Scheduler resume.",
+        ],
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("project", "region", "url", "toolbox-url"):
+        parser.add_argument("--" + name, required=True)
+    parser.add_argument("--queue", default="workflow")
+    try:
+        result = plan(**vars(parser.parse_args()))
+    except ValueError as exc:
+        parser.error(str(exc))
+    print(json.dumps(result, indent=2, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()
