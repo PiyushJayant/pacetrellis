@@ -658,7 +658,8 @@ promote() {
 runtime_promote() {
   local target
   [[ "${AUTH_MODE}" == "identity_platform" && "${APP_MODE}" == "full" &&
-     "${ENVIRONMENT}" == "production" && -n "${SMOKE_ID_TOKEN:-}" &&
+     "${ENVIRONMENT}" == "production" && "${COST_PROFILE}" == "production" &&
+     -n "${SMOKE_ID_TOKEN:-}" &&
      $# == 2 && -f "$1" && -f "$2" ]] || {
     echo "Error: runtime promotion requires authenticated full production mode and both evidence files." >&2
     return 1

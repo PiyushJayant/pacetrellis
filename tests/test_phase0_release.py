@@ -268,6 +268,7 @@ promote
         ("smoke_failure", ["gate", "smoke"]),
         ("no_restore", []),
         ("demo", []),
+        ("lean", []),
     ],
 )
 def test_runtime_promotion_checks_evidence_before_smoke_and_traffic(tmp_path, scenario, expected):
@@ -278,6 +279,8 @@ def test_runtime_promotion_checks_evidence_before_smoke_and_traffic(tmp_path, sc
 AUTH_MODE=identity_platform
 if [[ "$scenario" == demo ]]; then AUTH_MODE=disabled; fi
 ENVIRONMENT=production
+COST_PROFILE=production
+if [[ "$scenario" == lean ]]; then COST_PROFILE=lean; fi
 APP_MODE=full
 SMOKE_ID_TOKEN=fixture
 BUILD_TAG=approved

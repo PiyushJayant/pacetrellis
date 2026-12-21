@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import time
 from datetime import UTC, datetime
@@ -25,10 +26,13 @@ GATES = {
     "AUTH_MODE": "identity_platform",
     "APP_MODE": "full",
     "ENVIRONMENT": "production",
+    "COST_PROFILE": "production",
 }
 
 
 def _command(*args: str) -> str:
+    if args[0] == "gcloud":
+        args = (shutil.which("gcloud.cmd") or "gcloud", *args[1:])
     return subprocess.run(
         args,
         cwd=ROOT,
@@ -214,7 +218,7 @@ def probe(execute: bool = False) -> dict:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--evidence", type=Path)
     args = parser.parse_args()

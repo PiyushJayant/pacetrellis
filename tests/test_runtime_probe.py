@@ -171,3 +171,19 @@ def test_phase5_probe_follows_explicit_billing_check():
     assert command.index("require_phase5_acknowledgement") < command.index("--execute")
     assert "export -n SMOKE_ID_TOKEN" in command
     assert "$SMOKE_ID_TOKEN" not in source
+
+
+def test_abbreviated_execute_cannot_start_probe(fake, monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["runtime_probe", "--ex"])
+    with pytest.raises(SystemExit) as stop:
+        probe.main()
+    assert stop.value.code == 2
+    fake[1].assert_not_called()
+
+
+def test_cloud_sdk_launcher_is_resolved_before_execution(monkeypatch):
+    run = MagicMock(return_value=MagicMock(stdout="ok"))
+    monkeypatch.setattr(probe.subprocess, "run", run)
+    monkeypatch.setattr(probe.shutil, "which", lambda name: "sdk/bin/" + name)
+    assert probe._command("gcloud", "version") == "ok"
+    assert run.call_args.args[0] == ("sdk/bin/gcloud.cmd", "version")

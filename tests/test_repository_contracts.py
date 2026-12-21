@@ -241,9 +241,9 @@ def test_deployment_requires_an_explicit_project_and_installs_monitoring():
     assert '"${SCRIPT_DIR}/monitoring.sh"' in full_block
     build_tag_actions = (
         '"${ACTION}" =~ '
-        "^(toolbox|migrate|assistant|lifecycle|privacy|deploy|verify|promote)$"
+        "^(toolbox|migrate|assistant|lifecycle|privacy|deploy|verify|promote|runtime-promote)$"
     )
-    assert build_tag_actions in deploy
+    assert build_tag_actions + " ]]; then\n  verify_release" in deploy
 
 
 def test_single_environment_file_is_the_deployment_source_of_truth():
