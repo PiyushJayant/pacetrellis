@@ -27,6 +27,7 @@ from productivity_intelligence.analytics_contract import (  # noqa: E402
     validate_rows,
 )
 from productivity_intelligence.tokenization import subject_token, tenant_token  # noqa: E402
+from setup.cloud_guard import require_phase5  # noqa: E402
 
 SCHEMA_VERSION = 2
 MAX_AGE_HOURS = 24
@@ -94,6 +95,9 @@ def reconcile(start: date, end: date) -> dict[str, object]:
     for name in ("BIGQUERY_DATASET", "BIGQUERY_ANALYTICS_PROCEDURE", "BIGQUERY_NATIVE_TVF"):
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", os.environ[name]):
             raise ValueError(f"Invalid identifier for {name}")
+    require_phase5(project, "cdc-reconcile")
+    if os.getenv("ENABLE_DATASTREAM") != "true":
+        raise RuntimeError("CDC reconciliation requires Phase 5 and an enabled stream")
     client = bigquery.Client(project=project)
     shared = [
         bigquery.ScalarQueryParameter("start", "DATE", start),
@@ -219,7 +223,8 @@ def main() -> None:
     check.add_argument("--expected-sha256", required=True)
     args = parser.parse_args()
     if args.action == "run":
-        if os.getenv("PHASE5_ACTIVE") != "true" or os.getenv("ENABLE_DATASTREAM") != "true":
+        require_phase5(os.getenv("GOOGLE_CLOUD_PROJECT", ""), "cdc-reconcile")
+        if os.getenv("ENABLE_DATASTREAM") != "true":
             raise RuntimeError("CDC reconciliation requires Phase 5 and an enabled stream")
         evidence = reconcile(args.start, args.end)
         args.output.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")

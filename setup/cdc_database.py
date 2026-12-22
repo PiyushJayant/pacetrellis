@@ -9,6 +9,8 @@ from contextlib import closing
 
 from google.cloud.alloydb.connector import Connector, IPTypes
 
+from setup.job_guard import approved_instance_uri
+
 IDENTIFIER = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
 
 
@@ -18,10 +20,11 @@ def _identifier(name: str) -> str:
     return name
 
 
-def _connect():
+def _connect(action: str):
+    target = approved_instance_uri(f"cdc-{action}")
     connector = Connector()
     connection = connector.connect(
-        os.environ["ALLOYDB_INSTANCE_URI"],
+        target,
         "pg8000",
         user=os.environ["ADMIN_DB_USER"],
         password=os.environ["ADMIN_DB_PASSWORD"],
@@ -102,7 +105,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=("prepare", "cleanup"))
     args = parser.parse_args()
-    connector, connection = _connect()
+    connector, connection = _connect(args.action)
     try:
         (prepare if args.action == "prepare" else cleanup)(connection)
     finally:

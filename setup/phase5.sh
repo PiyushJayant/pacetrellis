@@ -38,16 +38,33 @@ require_phase5_acknowledgement() {
 }
 
 ACTION="${1:-help}"
+# The protected workflow can supply an empty revision placeholder.
+if [[ $# == 2 && -z "$2" ]]; then set -- "$1"; fi
+case "${ACTION}" in
+  rollback|privacy-erase) [[ $# == 2 && -n "$2" ]] || {
+    echo "Expected one explicit target." >&2; exit 2;
+  } ;;
+  cdc-reconcile) [[ $# == 4 && -n "$2" && -n "$3" && -n "$4" ]] || {
+    echo "Expected a start date, end date and output path." >&2; exit 2;
+  } ;;
+  runtime-promote) [[ $# == 3 && -f "$2" && -f "$3" ]] || exit 2 ;;
+  runtime-probe) [[ $# -le 2 ]] || { echo "Expected at most one output path." >&2; exit 2; } ;;
+  *) [[ $# -le 1 ]] || { echo "Unexpected Phase 5 arguments." >&2; exit 2; } ;;
+esac
 case "${ACTION}" in
   help)
     cat <<'EOF'
 Usage: setup/phase5.sh ACTION
   plan       print validated configuration without cloud mutation
+  preflight  verify deployment configuration and project access
+  resume     resume the application
+  cleanup    request deletion after separate interactive project confirmation
   identity   configure and validate Identity Platform
   provision  provision networking, data and security resources
   build      build immutable images
   migrate    run authenticated database migrations
   deploy     deploy candidate revisions without bypassing checks
+  toolbox, assistant, lifecycle, analytics  run the named deployment step
   verify     run authenticated cloud smoke tests
   runtime-probe [OUTPUT_PATH]  check the approved candidate's authenticated runtime reads
   runtime-promote PROBE_JSON RESTORE_JSON  validate evidence, smoke test and promote
@@ -65,6 +82,7 @@ Usage: setup/phase5.sh ACTION
   cdc-status inspect stream state without mutation
   load       run the bounded authenticated analytics load contract
   monitoring-plan  validate the monitoring contract without cloud mutation
+  monitoring-apply  configure monitoring
   monitoring-validate  compare deployed monitoring inventory to the contract
   dr-plan    validate the HA/PITR drill contract without cloud mutation
   dr-ha      execute an approved HA failover drill
@@ -96,14 +114,11 @@ EOF
     ;;
   cdc-status)
     require_command gcloud
+    require_phase5_acknowledgement
     validate_config
     bash "${SCRIPT_DIR}/datastream_setup.sh" status
     ;;
   runtime-promote)
-    [[ $# == 3 && -f "$2" && -f "$3" ]] || {
-      echo "runtime-promote requires candidate and restore evidence files" >&2
-      exit 2
-    }
     export -n SMOKE_ID_TOKEN
     require_command gcloud
     require_phase5_acknowledgement
@@ -121,13 +136,17 @@ EOF
       "${PYTHON_BIN}" -m setup.runtime_probe --execute --evidence "${2:-runtime-probe.json}"
     )
     ;;
-  identity|provision|build|migrate|deploy|verify|promote|rollback|security|privacy|privacy-erase|native|cdc-provision|cdc-start|cdc-pause|cdc-reconcile|load|monitoring-validate|dr-ha|dr-pitr|dr-cleanup|full)
+  identity|provision|build|migrate|deploy|verify|promote|rollback|security|privacy|privacy-erase|native|cdc-provision|cdc-start|cdc-pause|cdc-reconcile|load|monitoring-validate|monitoring-apply|dr-ha|dr-pitr|dr-cleanup|full|preflight|resume|cleanup|toolbox|assistant|lifecycle|analytics)
     require_command gcloud
     require_phase5_acknowledgement
     if [[ "${ACTION}" =~ ^(verify|promote|full)$ ]]; then
       export SMOKE_ID_TOKEN
     fi
     case "${ACTION}" in
+      preflight|resume|toolbox|assistant|lifecycle|analytics)
+        bash "${SCRIPT_DIR}/deploy.sh" "${ACTION}"
+        ;;
+      cleanup) bash "${SCRIPT_DIR}/../cleanup/cleanup_all.sh" ;;
       identity) "${PYTHON_BIN}" "${SCRIPT_DIR}/identity_setup.py" --apply ;;
       provision) bash "${SCRIPT_DIR}/provision.sh" ;;
       build) bash "${SCRIPT_DIR}/deploy.sh" build ;;
@@ -135,27 +154,19 @@ EOF
       deploy) bash "${SCRIPT_DIR}/deploy.sh" deploy ;;
       verify) bash "${SCRIPT_DIR}/deploy.sh" verify ;;
       promote) bash "${SCRIPT_DIR}/deploy.sh" promote ;;
-      rollback)
-        [[ -n "${2:-}" ]] || { echo "rollback requires a revision" >&2; exit 2; }
-        bash "${SCRIPT_DIR}/deploy.sh" rollback "$2"
-        ;;
+      rollback) bash "${SCRIPT_DIR}/deploy.sh" rollback "$2" ;;
       security) bash "${SCRIPT_DIR}/security_setup.sh" ;;
       privacy) bash "${SCRIPT_DIR}/deploy.sh" privacy ;;
-      privacy-erase)
-        [[ -n "${2:-}" ]] || { echo "privacy-erase requires a request UUID" >&2; exit 2; }
-        bash "${SCRIPT_DIR}/deploy.sh" privacy-erase "$2"
-        ;;
+      privacy-erase) bash "${SCRIPT_DIR}/deploy.sh" privacy-erase "$2" ;;
       native) "${PYTHON_BIN}" "${SCRIPT_DIR}/native_bigquery_setup.py" ;;
       cdc-provision) bash "${SCRIPT_DIR}/datastream_setup.sh" provision ;;
       cdc-start) bash "${SCRIPT_DIR}/datastream_setup.sh" start ;;
       cdc-pause) bash "${SCRIPT_DIR}/datastream_setup.sh" pause ;;
       cdc-reconcile)
-        [[ -n "${2:-}" && -n "${3:-}" && -n "${4:-}" ]] || {
-          echo "cdc-reconcile requires START_DATE END_DATE OUTPUT_PATH" >&2; exit 2;
-        }
         "${PYTHON_BIN}" "${SCRIPT_DIR}/cdc_reconcile.py" run "$2" "$3" --output "$4"
         ;;
       load) "${PYTHON_BIN}" "${SCRIPT_DIR}/load_test.py" --execute ;;
+      monitoring-apply) bash "${SCRIPT_DIR}/monitoring.sh" apply ;;
       monitoring-validate)
         (cd "${REPO_ROOT}" && "${PYTHON_BIN}" -m setup.observability_inventory)
         ;;

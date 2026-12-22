@@ -204,6 +204,7 @@ def test_migration_image_contains_the_complete_versioned_migration_runtime():
         "!setup/__init__.py",
         "!setup/migration_runner.py",
         "!setup/migrate.py",
+        "!setup/job_guard.py",
         "!setup/lifecycle.py",
         "!setup/seed_demo.sql",
         "!setup/alloydb_schema.sql",

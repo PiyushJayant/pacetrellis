@@ -10,6 +10,7 @@ from pathlib import Path
 
 from google.cloud.alloydb.connector import Connector, IPTypes
 
+from setup.job_guard import approved_instance_uri
 from setup.migration_runner import (
     Migration,
     apply_migrations,
@@ -39,7 +40,7 @@ def quote_identifier(value: str, setting: str = "ALLOYDB_DATABASE") -> str:
 
 
 def main() -> None:
-    instance_uri = required("ALLOYDB_INSTANCE_URI")
+    instance_uri = approved_instance_uri("migrate")
     database = required("ALLOYDB_DATABASE")
     admin_user = required("ADMIN_DB_USER")
     app_user = required("ALLOYDB_USER")

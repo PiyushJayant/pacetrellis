@@ -5,7 +5,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=setup/common.sh
 source "${SCRIPT_DIR}/common.sh"
 
-ACTION="${1:-status}"
+[[ $# -le 1 ]] || { echo "Expected one CDC action." >&2; exit 2; }
+ACTION="${1:-plan}"
 
 require_cdc_host() {
   [[ "${DATASTREAM_DB_HOST}" != replace-* && "${DATASTREAM_DB_HOST}" != localhost ]] || {
@@ -88,6 +89,7 @@ start() {
           --location="${DATASTREAM_LOCATION}" --project="${PROJECT_ID}" || true
         gcloud run jobs execute "${MIGRATION_JOB_NAME}" --region="${REGION}" \
           --project="${PROJECT_ID}" --wait \
+          --update-env-vars="APPROVED_JOB_SCOPE=${PROJECT_ID}/${MIGRATION_JOB_NAME}/cdc-cleanup" \
           --args="-m,setup.cdc_database,cleanup" >/dev/null 2>&1 || true
       fi
     fi
@@ -100,6 +102,7 @@ start() {
   # Database publication/slot preparation is run only after threshold evidence passes.
   gcloud run jobs execute "${MIGRATION_JOB_NAME}" --region="${REGION}" \
     --project="${PROJECT_ID}" --wait \
+    --update-env-vars="APPROVED_JOB_SCOPE=${PROJECT_ID}/${MIGRATION_JOB_NAME}/cdc-prepare" \
     --args="-m,setup.cdc_database,prepare" >/dev/null
   if ! gcloud datastream streams describe "${DATASTREAM_STREAM}" \
     --location="${DATASTREAM_LOCATION}" --project="${PROJECT_ID}" >/dev/null 2>&1; then
@@ -133,15 +136,16 @@ start() {
 
 case "${ACTION}" in
   plan) "${PYTHON_BIN}" "${SCRIPT_DIR}/cdc_contract.py" ;;
-  provision) require_phase5; provision ;;
-  start) require_phase5; start ;;
+  provision) require_phase5 cdc-provision; provision ;;
+  start) require_phase5 cdc-start; start ;;
   pause)
-    require_phase5
+    require_phase5 cdc-pause
     gcloud datastream streams update "${DATASTREAM_STREAM}" --state=paused \
       --location="${DATASTREAM_LOCATION}" --project="${PROJECT_ID}"
     echo "[WARN] A paused stream can retain WAL; monitor and clean up deliberately."
     ;;
   status)
+    require_phase5 cdc-status
     gcloud datastream streams describe "${DATASTREAM_STREAM}" \
       --location="${DATASTREAM_LOCATION}" --project="${PROJECT_ID}"
     ;;

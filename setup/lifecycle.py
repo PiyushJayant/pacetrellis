@@ -5,12 +5,15 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 
 import google.auth
 from google.auth.transport.requests import Request
+
+from setup.job_guard import RESOURCE_NAME, require_job
 
 
 def required_env(name: str) -> str:
@@ -39,6 +42,9 @@ def build_lifecycle_update(
     policies = {"resume": "ALWAYS", "suspend": "NEVER"}
     if action not in policies:
         raise ValueError("action must be resume or suspend")
+    for name in (project, region, cluster, instance):
+        if not re.fullmatch(RESOURCE_NAME, name):
+            raise ValueError("AlloyDB resource names contain unsupported characters")
     resource = (
         f"projects/{project}/locations/{region}/clusters/{cluster}/instances/{instance}"
     )
@@ -54,7 +60,12 @@ def build_lifecycle_update(
     return LifecycleUpdate(url=url, body=body)
 
 
-def execute_update(update: LifecycleUpdate) -> dict[str, object]:
+def execute_update(action: str, instance: str) -> dict[str, object]:
+    project = require_job(action)
+    update = build_lifecycle_update(
+        project=project, region=required_env("ALLOYDB_REGION"),
+        cluster=required_env("ALLOYDB_CLUSTER"), instance=instance, action=action,
+    )
     credentials, _ = google.auth.default(
         scopes=["https://www.googleapis.com/auth/cloud-platform"]
     )
@@ -81,10 +92,7 @@ def configured_instances(primary: str, additional: str) -> tuple[str, ...]:
         name = candidate.strip()
         if not name:
             continue
-        if not all(
-            character.islower() or character.isdigit() or character == "-"
-            for character in name
-        ):
+        if not re.fullmatch(RESOURCE_NAME, name):
             raise ValueError("AlloyDB instance names contain unsupported characters")
         if name not in instances:
             instances.append(name)
@@ -95,23 +103,13 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--action", choices=("resume", "suspend"), required=True)
     args = parser.parse_args()
-    project = required_env("GOOGLE_CLOUD_PROJECT")
-    region = required_env("ALLOYDB_REGION")
-    cluster = required_env("ALLOYDB_CLUSTER")
     instances = configured_instances(
         required_env("ALLOYDB_INSTANCE"),
         os.getenv("ALLOYDB_ADDITIONAL_INSTANCES", ""),
     )
     operations = []
     for instance in instances:
-        update = build_lifecycle_update(
-            project=project,
-            region=region,
-            cluster=cluster,
-            instance=instance,
-            action=args.action,
-        )
-        operations.append(execute_update(update).get("name", "unknown"))
+        operations.append(execute_update(args.action, instance).get("name", "unknown"))
     print(
         json.dumps(
             {

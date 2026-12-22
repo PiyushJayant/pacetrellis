@@ -6,12 +6,21 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 # shellcheck source=setup/common.sh
 source "${SCRIPT_DIR}/common.sh"
 
-ACTION="${1:-full}"
+ACTION="${1:-}"
+# Reject mistakes before any lookup or release side effect.
+case "${ACTION}" in
+  rollback|privacy-erase) [[ $# == 2 && -n "$2" ]] || exit 2 ;;
+  runtime-promote) [[ $# == 3 && -f "$2" && -f "$3" ]] || exit 2 ;;
+  preflight|provision|build|resume|suspend|cost-status|toolbox|migrate|analytics|assistant|lifecycle|privacy|deploy|verify|promote|full)
+    [[ $# == 1 ]] || { echo "Unexpected deployment arguments." >&2; exit 2; }
+    ;;
+  *) echo "Specify a supported deployment action." >&2; exit 2 ;;
+esac
 # The end-user credential is only needed by the smoke subprocess. Do not
 # propagate it to build helpers, registry clients, or deployment commands.
 export -n SMOKE_ID_TOKEN
 if [[ "${ACTION}" != "suspend" && "${ACTION}" != "cost-status" ]]; then
-  require_phase5
+  require_phase5 "${ACTION}"
 fi
 
 # A partial production configuration must never fall through to the demo path.
@@ -174,7 +183,7 @@ run_migration() {
     --cpu="${MIGRATION_CPU}" --memory="${MIGRATION_MEMORY}" \
     --labels="${RESOURCE_LABELS}" \
     --command=python --args=-m,setup.migrate \
-    --set-env-vars="ALLOYDB_INSTANCE_URI=${instance_uri},ALLOYDB_DATABASE=${ALLOYDB_DATABASE},ADMIN_DB_USER=${ADMIN_DB_USER},ALLOYDB_USER=${ALLOYDB_USER},ANALYTICS_DB_USER=${ANALYTICS_DB_USER},PRIVACY_DB_USER=${PRIVACY_DB_USER},CDC_DB_USER=${CDC_DB_USER},EMBEDDING_MODEL=${EMBEDDING_MODEL},EMBEDDING_DIMENSIONS=${EMBEDDING_DIMENSIONS},SEED_DEMO=${SEED_DEMO},TAXONOMY_VERSION=${TAXONOMY_VERSION},AUTH_MODE=${AUTH_MODE},IDENTITY_PLATFORM_PROJECT_ID=${IDENTITY_PLATFORM_PROJECT_ID},DEFAULT_TENANT_ID=${DEFAULT_TENANT_ID},DEMO_SUBJECT_ID=${DEMO_SUBJECT_ID},BOOTSTRAP_IDP_SUBJECT=${BOOTSTRAP_IDP_SUBJECT},ANALYTICS_QUERY_TIMEOUT_SECONDS=${ANALYTICS_QUERY_TIMEOUT_SECONDS},DATASTREAM_PUBLICATION=${DATASTREAM_PUBLICATION},DATASTREAM_REPLICATION_SLOT=${DATASTREAM_REPLICATION_SLOT},DATASTREAM_SOURCE_SCHEMA=${DATASTREAM_SOURCE_SCHEMA},DATASTREAM_SOURCE_TABLE=${DATASTREAM_SOURCE_TABLE}" \
+    --set-env-vars="GOOGLE_CLOUD_PROJECT=${PROJECT_ID},APPROVED_JOB_SCOPE=${PROJECT_ID}/${MIGRATION_JOB_NAME}/migrate,ALLOYDB_INSTANCE_URI=${instance_uri},ALLOYDB_DATABASE=${ALLOYDB_DATABASE},ADMIN_DB_USER=${ADMIN_DB_USER},ALLOYDB_USER=${ALLOYDB_USER},ANALYTICS_DB_USER=${ANALYTICS_DB_USER},PRIVACY_DB_USER=${PRIVACY_DB_USER},CDC_DB_USER=${CDC_DB_USER},EMBEDDING_MODEL=${EMBEDDING_MODEL},EMBEDDING_DIMENSIONS=${EMBEDDING_DIMENSIONS},SEED_DEMO=${SEED_DEMO},TAXONOMY_VERSION=${TAXONOMY_VERSION},AUTH_MODE=${AUTH_MODE},IDENTITY_PLATFORM_PROJECT_ID=${IDENTITY_PLATFORM_PROJECT_ID},DEFAULT_TENANT_ID=${DEFAULT_TENANT_ID},DEMO_SUBJECT_ID=${DEMO_SUBJECT_ID},BOOTSTRAP_IDP_SUBJECT=${BOOTSTRAP_IDP_SUBJECT},ANALYTICS_QUERY_TIMEOUT_SECONDS=${ANALYTICS_QUERY_TIMEOUT_SECONDS},DATASTREAM_PUBLICATION=${DATASTREAM_PUBLICATION},DATASTREAM_REPLICATION_SLOT=${DATASTREAM_REPLICATION_SLOT},DATASTREAM_SOURCE_SCHEMA=${DATASTREAM_SOURCE_SCHEMA},DATASTREAM_SOURCE_TABLE=${DATASTREAM_SOURCE_TABLE}" \
     --set-secrets="ADMIN_DB_PASSWORD=${ADMIN_DB_SECRET}:${admin_version},APP_DB_PASSWORD=${APP_DB_SECRET}:${app_version},ANALYTICS_DB_PASSWORD=${ANALYTICS_DB_SECRET}:${analytics_version},PRIVACY_DB_PASSWORD=${PRIVACY_DB_SECRET}:${privacy_version},CDC_DB_PASSWORD=${CDC_DB_SECRET}:${cdc_version}" \
     --max-retries=0 --task-timeout="${MIGRATION_TIMEOUT}s"
   gcloud run jobs execute "${MIGRATION_JOB_NAME}" --region="${REGION}" \
@@ -233,7 +242,7 @@ deploy_lifecycle_automation() {
       --args="-m,setup.lifecycle,--action=${action}" \
       --cpu=1 --memory=512Mi --max-retries=1 --task-timeout=300s \
       --labels="${RESOURCE_LABELS}" \
-      --set-env-vars="GOOGLE_CLOUD_PROJECT=${PROJECT_ID},ALLOYDB_REGION=${ALLOYDB_REGION},ALLOYDB_CLUSTER=${ALLOYDB_CLUSTER},ALLOYDB_INSTANCE=${ALLOYDB_INSTANCE},ALLOYDB_ADDITIONAL_INSTANCES=${additional_instances}"
+      --set-env-vars="GOOGLE_CLOUD_PROJECT=${PROJECT_ID},APPROVED_JOB_SCOPE=${PROJECT_ID}/${job_name}/${action},ALLOYDB_REGION=${ALLOYDB_REGION},ALLOYDB_CLUSTER=${ALLOYDB_CLUSTER},ALLOYDB_INSTANCE=${ALLOYDB_INSTANCE},ALLOYDB_ADDITIONAL_INSTANCES=${additional_instances}"
     gcloud run jobs add-iam-policy-binding "${job_name}" --region="${REGION}" \
       --project="${PROJECT_ID}" --member="serviceAccount:${SCHEDULER_SA}" \
       --role=roles/run.invoker --quiet >/dev/null
@@ -262,7 +271,7 @@ deploy_privacy_job() {
     --command=python --args="-m,setup.privacy_job,retention" \
     --cpu=1 --memory=512Mi --max-retries=1 --task-timeout=900s \
     --labels="${RESOURCE_LABELS}" \
-    --set-env-vars="ALLOYDB_INSTANCE_URI=${instance_uri},ALLOYDB_DATABASE=${ALLOYDB_DATABASE},PRIVACY_DB_USER=${PRIVACY_DB_USER},PRIVACY_RETENTION_DAYS=${PRIVACY_RETENTION_DAYS},PRIVACY_BATCH_SIZE=${PRIVACY_BATCH_SIZE},PRIVACY_MAX_BATCHES=${PRIVACY_MAX_BATCHES}" \
+    --set-env-vars="GOOGLE_CLOUD_PROJECT=${PROJECT_ID},APPROVED_JOB_SCOPE=${PROJECT_ID}/${PRIVACY_JOB_NAME}/retention,ALLOYDB_INSTANCE_URI=${instance_uri},ALLOYDB_DATABASE=${ALLOYDB_DATABASE},PRIVACY_DB_USER=${PRIVACY_DB_USER},PRIVACY_RETENTION_DAYS=${PRIVACY_RETENTION_DAYS},PRIVACY_BATCH_SIZE=${PRIVACY_BATCH_SIZE},PRIVACY_MAX_BATCHES=${PRIVACY_MAX_BATCHES}" \
     --set-secrets="PRIVACY_DB_PASSWORD=${PRIVACY_DB_SECRET}:${privacy_version},PSEUDONYMIZATION_KEY=${PSEUDONYMIZATION_SECRET}:${pseudonymization_version}"
   gcloud run jobs add-iam-policy-binding "${PRIVACY_JOB_NAME}" \
     --region="${REGION}" --project="${PROJECT_ID}" \
@@ -291,6 +300,7 @@ execute_privacy_erasure() {
   }
   gcloud run jobs execute "${PRIVACY_JOB_NAME}" --region="${REGION}" \
     --project="${PROJECT_ID}" \
+    --update-env-vars="APPROVED_JOB_SCOPE=${PROJECT_ID}/${PRIVACY_JOB_NAME}/erase/${request_id}" \
     --args="-m,setup.privacy_job,erase,--request-id=${request_id}" --wait
 }
 
@@ -619,7 +629,7 @@ resume_application() {
     set_schedulers_state resume "${PRIVACY_JOB_NAME}-retention"
   fi
   if [[ "${ENABLE_MONITORING}" == "true" ]]; then
-    bash "${SCRIPT_DIR}/monitoring.sh"
+    bash "${SCRIPT_DIR}/monitoring.sh" apply
   fi
   echo "[OK] Application resumed. Production ingress requires separate IAM review."
 }
@@ -858,7 +868,7 @@ case "${ACTION}" in
     deploy_privacy_job
     verify_candidate
     if [[ "${ENABLE_MONITORING}" == "true" ]]; then
-      bash "${SCRIPT_DIR}/monitoring.sh"
+      bash "${SCRIPT_DIR}/monitoring.sh" apply
     fi
     if production_release; then
       echo "[PENDING] Use runtime-probe and runtime-promote to release this candidate."

@@ -5,7 +5,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=setup/common.sh
 source "${SCRIPT_DIR}/common.sh"
 
-require_phase5
+[[ $# == 0 ]] || { echo "Unexpected provisioning arguments." >&2; exit 2; }
+require_phase5 provision full
 preflight
 
 APIS=(

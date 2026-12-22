@@ -6,6 +6,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/common.sh"
 
 ACTION="${1:-plan}"
+if [[ $# -gt 1 && ( "${ACTION}" != "evidence" || $# -gt 2 ) ]]; then
+  echo "Unexpected disaster recovery arguments." >&2
+  exit 2
+fi
 
 validate_restore_target() {
   [[ "${DR_RESTORE_CLUSTER}" != "${ALLOYDB_CLUSTER}" &&
@@ -23,7 +27,7 @@ case "${ACTION}" in
     "${PYTHON_BIN}" "${SCRIPT_DIR}/dr_contract.py" --result --commit "${2:-}"
     ;;
   ha-failover)
-    require_phase5
+    require_phase5 dr-ha
     [[ "${ALLOYDB_AVAILABILITY_TYPE}" == "REGIONAL" ]] || {
       echo "HA failover requires a REGIONAL primary instance." >&2; exit 1;
     }
@@ -38,7 +42,7 @@ case "${ACTION}" in
     echo "{\"schema_version\":1,\"evidence_type\":\"ha_failover\",\"rto_seconds\":$((completed-started)),\"operator_verification_required\":true,\"measured_at\":\"$(date -u +%FT%TZ)\"}"
     ;;
   pitr-restore)
-    require_phase5
+    require_phase5 dr-pitr
     validate_restore_target
     [[ -n "${DR_PITR_TIMESTAMP}" ]] || {
       echo "DR_PITR_TIMESTAMP must be set in .env." >&2; exit 1;
@@ -65,7 +69,7 @@ case "${ACTION}" in
     echo "{\"schema_version\":1,\"evidence_type\":\"pitr_restore\",\"rto_seconds\":$((completed-started)),\"rpo_requires_marker_verification\":true,\"restore_cluster\":\"${DR_RESTORE_CLUSTER}\",\"measured_at\":\"$(date -u +%FT%TZ)\"}"
     ;;
   cleanup-restore)
-    require_phase5
+    require_phase5 dr-cleanup
     validate_restore_target
     [[ "${DR_CONFIRM:-}" == "DELETE_RESTORE_APPROVED" ]] || {
       echo "DR_CONFIRM=DELETE_RESTORE_APPROVED is required." >&2; exit 1;

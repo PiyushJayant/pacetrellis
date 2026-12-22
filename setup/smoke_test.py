@@ -26,6 +26,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from productivity_intelligence.response_validation import validate_visible_response  # noqa: E402
 from productivity_intelligence.tokenization import subject_token, tenant_token  # noqa: E402
+from setup.cloud_guard import require_phase5  # noqa: E402
 
 
 def create_bindings(identity: dict[str, str]) -> dict[str, str]:
@@ -186,8 +187,9 @@ def main() -> None:
     parser.add_argument("--demo-subject-id", required=True)
     args = parser.parse_args()
 
-    if os.getenv("PHASE5_ACTIVE") != "true":
-        raise RuntimeError("Cloud smoke tests are restricted to Phase 5")
+    require_phase5(args.project, "verify", "promote", "runtime-promote", "full")
+    if args.identity_project != args.project:
+        raise RuntimeError("Phase 5 identity project differs from approved project")
     if not args.assistant_url and (args.analytics_only or args.auth_mode == "identity_platform"):
         raise ValueError("A candidate assistant URL is required for this smoke test")
     marker = f"smoke-{uuid.uuid4().hex[:10]}"

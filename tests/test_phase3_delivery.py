@@ -138,7 +138,7 @@ def test_phase3_scripts_keep_billable_execution_gated():
     load = Path("setup/load_test.py").read_text(encoding="utf-8")
     dr = Path("setup/dr_drill.sh").read_text(encoding="utf-8")
     monitoring = Path("setup/monitoring.sh").read_text(encoding="utf-8")
-    assert "PHASE5_ACTIVE" in load
+    assert 'require_phase5(args.project, "load")' in load
     assert dr.count("require_phase5") >= 3
     assert "require_phase5" in monitoring
     assert "--path=/health " in monitoring

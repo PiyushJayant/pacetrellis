@@ -16,6 +16,7 @@ from pathlib import Path
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+from setup.cloud_guard import BILLING_GATES, require_phase5
 from setup.migration_runner import discover_migrations, migration_manifest_sha256
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,9 +31,7 @@ RESPONSES = {
 PATHS = tuple(RESPONSES)
 LIMIT = 256 * 1024
 GATES = {
-    "PHASE5_ACTIVE": "true",
-    "ENABLE_BILLABLE_PHASE": "true",
-    "BILLING_ACK": "I_ACKNOWLEDGE_GCP_CHARGES",
+    **BILLING_GATES,
     "AUTH_MODE": "identity_platform",
     "APP_MODE": "full",
     "ENVIRONMENT": "production",
@@ -246,6 +245,7 @@ def probe(execute: bool = False) -> dict:
         return result
     failure = "gate"
     try:
+        require_phase5(os.getenv("GOOGLE_CLOUD_PROJECT", ""), "runtime-probe")
         if any(os.getenv(k) != v for k, v in GATES.items()):
             raise ValueError()
         token = os.environ["SMOKE_ID_TOKEN"]

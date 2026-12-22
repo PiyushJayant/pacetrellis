@@ -12,6 +12,7 @@ from typing import Any, cast
 from google.cloud.alloydb.connector import Connector, IPTypes
 
 from productivity_intelligence.tokenization import subject_token, tenant_token
+from setup.job_guard import approved_instance_uri
 
 
 def required(name: str) -> str:
@@ -31,9 +32,9 @@ def bounded_integer(name: str, minimum: int, maximum: int) -> int:
     return value
 
 
-def _connect(connector: Connector):
+def _connect(connector: Connector, target: str):
     return connector.connect(
-        required("ALLOYDB_INSTANCE_URI"),
+        target,
         "pg8000",
         user=required("PRIVACY_DB_USER"),
         password=required("PRIVACY_DB_PASSWORD"),
@@ -140,19 +141,26 @@ def run_erasure(connection: Any, request_id: str) -> dict[str, str]:
 
 
 def run(operation: str, request_id: str | None) -> dict[str, object]:
+    if operation == "erase" and request_id:
+        request = uuid.UUID(request_id)
+        if str(request) != request_id.lower() or request.version not in range(1, 6):
+            raise ValueError("erase requires a canonical request UUID")
+        action = f"erase/{request_id}"
+    elif operation == "retention" and request_id is None:
+        action = "retention"
+    else:
+        raise ValueError("only erase requires --request-id")
+    target = approved_instance_uri(action)
     connector = Connector()
-    connection = _connect(connector)
     try:
-        connection.autocommit = False
-        if operation == "retention":
-            result = cast(dict[str, object], run_retention(connection))
-        else:
-            if not request_id:
-                raise ValueError("--request-id is required for erase")
-            result = cast(dict[str, object], run_erasure(connection, request_id))
-        return {"operation": operation, "status": "ok", **result}
+        with closing(_connect(connector, target)) as connection:
+            connection.autocommit = False
+            if request_id is None:
+                result = cast(dict[str, object], run_retention(connection))
+            else:
+                result = cast(dict[str, object], run_erasure(connection, request_id))
+            return {"operation": operation, "status": "ok", **result}
     finally:
-        connection.close()
         connector.close()
 
 

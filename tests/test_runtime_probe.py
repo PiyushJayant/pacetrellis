@@ -35,6 +35,7 @@ PAYLOADS = {
 def fake(monkeypatch, tmp_path):
     for name, value in {
         **probe.GATES,
+        "PHASE5_APPROVED_ACTION": "runtime-probe", "PHASE5_APPROVED_PROJECT": "test-project",
         "SMOKE_ID_TOKEN": TOKEN,
         "GOOGLE_CLOUD_PROJECT": "test-project",
         "REGION": "us-central1",
@@ -141,7 +142,10 @@ def test_empty_lists_chat_booking_and_task_page_cursor_are_supported():
         assert probe._shape("/api/console/tasks", body)
 
 
-@pytest.mark.parametrize("gate", [*probe.GATES, "SMOKE_ID_TOKEN", "MONITORING_P95_LATENCY_MS"])
+@pytest.mark.parametrize("gate", [
+    *probe.GATES, "SMOKE_ID_TOKEN", "MONITORING_P95_LATENCY_MS",
+    "PHASE5_APPROVED_PROJECT", "PHASE5_APPROVED_ACTION",
+])
 def test_missing_gate_rejects_before_network(fake, monkeypatch, gate):
     monkeypatch.delenv(gate)
     result = probe.probe(True)

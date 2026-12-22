@@ -7,6 +7,7 @@ import os
 import subprocess
 from datetime import UTC, datetime
 
+from setup.cloud_guard import require_phase5
 from setup.observability_contract import from_environment, validate_inventory
 
 
@@ -55,9 +56,8 @@ def gcloud_json(arguments: list[str]) -> list[dict[str, object]]:
 
 
 def main() -> None:
-    if os.getenv("PHASE5_ACTIVE") != "true":
-        raise RuntimeError("authenticated observability validation is restricted to Phase 5")
     project = os.getenv("GOOGLE_CLOUD_PROJECT", "")
+    require_phase5(project, "monitoring-validate")
     if not project:
         raise ValueError("GOOGLE_CLOUD_PROJECT is required")
     inventory = canonical_inventory(

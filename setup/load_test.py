@@ -29,6 +29,7 @@ from productivity_intelligence.analytics_contract import (  # noqa: E402
     require_retained_start,
     validate_rows,
 )
+from setup.cloud_guard import require_phase5  # noqa: E402
 
 IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,1023}$")
 PROJECT_ID = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
@@ -196,8 +197,7 @@ def main() -> None:
     if not args.execute:
         write_evidence(plan, args.evidence)
         return
-    if os.getenv("PHASE5_ACTIVE") != "true":
-        raise RuntimeError("authenticated load testing is restricted to Phase 5")
+    require_phase5(args.project, "load")
     if not args.project or not args.tenant_id or not args.subject_id:
         raise ValueError("project and backend-injected test identities are required")
 

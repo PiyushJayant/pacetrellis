@@ -95,6 +95,10 @@ def test_native_tvf_uses_local_boundaries_and_counts_supported_events_only(monke
 @pytest.fixture
 def comparison(monkeypatch):
     for key, value in {
+        "PHASE5_ACTIVE": "true", "ENABLE_BILLABLE_PHASE": "true",
+        "BILLING_ACK": "I_ACKNOWLEDGE_GCP_CHARGES",
+        "PHASE5_APPROVED_PROJECT": "test-project", "PHASE5_APPROVED_ACTION": "cdc-reconcile",
+        "ENABLE_DATASTREAM": "true",
         "LOAD_TEST_SUBJECT_ID": str(uuid4()), "LOAD_TEST_TENANT_ID": str(uuid4()),
         "BIGQUERY_NATIVE_TABLE": "events", "CDC_ACCEPT_COUNTS_ONLY": "true",
     }.items():

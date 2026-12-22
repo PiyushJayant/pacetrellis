@@ -39,7 +39,10 @@ def configured(monkeypatch, tmp_path):
     monkeypatch.setattr(load_test.bigquery, "Client", Mock(return_value=client))
     monkeypatch.setattr(sys, "argv", ["load_test", "--execute", "--evidence", str(report)])
     for name, value in {
-        "PHASE5_ACTIVE": "true", "LOAD_TEST_CONCURRENCY": "2", "LOAD_TEST_SAMPLES": "2",
+        "PHASE5_ACTIVE": "true", "ENABLE_BILLABLE_PHASE": "true",
+        "BILLING_ACK": "I_ACKNOWLEDGE_GCP_CHARGES",
+        "PHASE5_APPROVED_PROJECT": "test-project", "PHASE5_APPROVED_ACTION": "load",
+        "LOAD_TEST_CONCURRENCY": "2", "LOAD_TEST_SAMPLES": "2",
         "LOAD_TEST_RANGE_DAYS": "2", "LOAD_TEST_SUBJECT_ID": "synthetic-subject",
         "LOAD_TEST_TENANT_ID": "synthetic-tenant",
         # Bind both values to this fixture, including on a GitHub-hosted runner.
