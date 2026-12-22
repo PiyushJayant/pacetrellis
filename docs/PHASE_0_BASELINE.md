@@ -93,3 +93,21 @@ matched each recorded prefix.
 | 0022 | `a6ac79e` | `a37f6777ab0e555ae2a632292ec7dd14b8eaece121c71239eb076d96f1b48709` |
 | 0034 | `15eb059` | `a0611e7737ff03082ba6004868e6e268b8b2f163a8a0799196830057cf991517` |
 | 0038 | `e50cfcd` | `8dab73cb2d8d1f7b1718bc0a86fc2f3f3feafbca68ce60dfbbff69f9e791b428` |
+
+On the reference revision, discovery accepted both an edited 0038 and a
+directory missing 0038. A fresh installation has no recorded checksum for
+either case. Discovery now checks the reviewed 38-template prefix and the
+sequence of all later filenames. The [migration job](../setup/migrate.py)
+checks authorization first, then verifies the templates before opening a
+connector. Under the session lock it checks database history before creating
+roles. The history table can still be initialized by that check. The job
+renders the same verified templates and keeps their original checksums.
+
+The [baseline tests](../tests/test_release_baseline.py) exercise edited and
+missing templates, skipped versions, changed checksums and unknown history.
+Synthetic 0039 and 0040 exercise ordered application and replay only in a
+temporary fixture. No migration was added or edited. The [upgrade suite](../tests/test_upgrade_postgres.py)
+compares fresh grants with upgrades from 0022 and 0034, checks an empty
+second application and exercises existing connections, approvals, sessions
+and queued work. A future suffix automatically includes populated 0038 in
+the grant and state checks.

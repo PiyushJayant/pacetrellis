@@ -9,6 +9,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
 
+# Merged at e50cfcd. Check the packaged templates even on an empty database,
+# before parameter substitution or any comparison with database history.
+REVIEWED_COUNT = 38
+REVIEWED_MANIFEST_SHA256 = "8dab73cb2d8d1f7b1718bc0a86fc2f3f3feafbca68ce60dfbbff69f9e791b428"
+
 LEGACY_SCHEMA_MARKERS = frozenset(
     {
         "001_deployment_readiness",
@@ -55,7 +60,7 @@ class MigrationPlan:
 
 
 def discover_migrations(base_dir: Path) -> list[Migration]:
-    """Return the baseline followed by lexically ordered versioned migrations."""
+    """Verify the released templates and accept only a consecutive suffix."""
     paths = [base_dir / "alloydb_schema.sql"]
     paths.extend(sorted((base_dir / "migrations").glob("*.sql")))
     migrations: list[Migration] = []
@@ -76,6 +81,8 @@ def discover_migrations(base_dir: Path) -> list[Migration]:
                 checksum=hashlib.sha256(sql.encode()).hexdigest(),
             )
         )
+    if migration_manifest_sha256(migrations[:REVIEWED_COUNT]) != REVIEWED_MANIFEST_SHA256:
+        raise ValueError(f"migration history through {REVIEWED_COUNT:04d} is incomplete or changed")
     return migrations
 
 

@@ -1,4 +1,4 @@
-"""Rehearse upgrading populated schemas 0022 and 0034 while application and queue state survive."""
+"""Rehearse populated upgrades from each earlier release while app and queue state survive."""
 
 import json
 import os
@@ -8,6 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+from migration_fixtures import MERGED_BASELINES
 from test_action_approvals_postgres import decide, invoke
 from test_console_postgres import overview
 from test_dispatch_postgres import dispatch, scan
@@ -27,10 +28,9 @@ pytestmark = pytest.mark.skipif(
     not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL"
 )
 
-# The reviewed migration history of master at a6ac79e. A new migration belongs
-# after this immutable prefix, even if the desired change affects legacy data.
-MERGED_COUNT = 22
-MERGED_MANIFEST = "a37f6777ab0e555ae2a632292ec7dd14b8eaece121c71239eb076d96f1b48709"
+# A suffix automatically adds the previous serving release to both rehearsals.
+MIGRATIONS = discover_migrations(Path("setup"))
+BASELINES = tuple(pair for pair in MERGED_BASELINES if pair[0] < len(MIGRATIONS))
 
 
 def session(db, operation, **values):
@@ -45,31 +45,25 @@ def session(db, operation, **values):
 
 
 def upgrade(database, count, manifest):
-    migrations = [
-        replace(item, sql=render(item.sql)) for item in discover_migrations(Path("setup"))
-    ]
+    migrations = [replace(item, sql=render(item.sql)) for item in MIGRATIONS]
     baseline = migrations[:count]
     assert migration_manifest_sha256(baseline) == manifest
     pending = [item.version for item in migrations[count:]]
-    assert pending[-1] == "0038_session_summaries"
+    assert pending
     with closing(connect(database)) as deployer:
         deployer.autocommit = True
         cursor = deployer.cursor()
         cursor.execute("SET lock_timeout='5s'")
         plan = plan_migrations(cursor, migrations)
+        assert plan.manifest_sha256 == migration_manifest_sha256(MIGRATIONS)
         assert plan.applied == tuple(item.version for item in baseline)
         assert plan.pending == tuple(pending)
         assert apply_migrations(cursor, migrations) == pending
         complete = plan_migrations(cursor, migrations)
         assert complete.applied == plan.known and not complete.pending
         assert apply_migrations(cursor, migrations) == []
+        assert plan_migrations(cursor, migrations) == complete
         cursor.close()
-
-
-BASELINES = (
-    (MERGED_COUNT, MERGED_MANIFEST),
-    (34, "a0611e7737ff03082ba6004868e6e268b8b2f163a8a0799196830057cf991517"),
-)
 
 
 def public_grants(db):
