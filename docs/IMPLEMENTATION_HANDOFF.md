@@ -1,4 +1,6 @@
-# Working tree review · 22 December 2026
+# Historical working tree review · 22 December 2026
+
+This handoff predates the merge at [15eb059](https://github.com/PiyushJayant/productivity-intelligence-platform/commit/15eb0595c832623f0154b4f7bc778bb443db7637). Use [offline hardening](OFFLINE_HARDENING.md) for current changes. The branch names, counts and proposed commits below describe the previous checkout.
 
 **Release on hold.** The working branch is `feature/production-readiness` at `a6ac79e08ef1b05afdc2ec389eeaa35f93ba1bdc`. Read-only GitHub inspection found the same tip on [master](https://github.com/PiyushJayant/productivity-intelligence-platform/commit/a6ac79e08ef1b05afdc2ec389eeaa35f93ba1bdc), [PR 1](https://github.com/PiyushJayant/productivity-intelligence-platform/pull/1) merged and [CI 50867552068](https://github.com/PiyushJayant/productivity-intelligence-platform/actions/runs/50867552068) successful for that tip. The older `b8cffee` reference belongs to a prior assessment. No new commit, push, review or deployment was made.
 

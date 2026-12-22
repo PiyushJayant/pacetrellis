@@ -10,7 +10,7 @@ A scheduled workflow child has one capability, `task_agent.observe_task_status`.
 
 ## Phase ledger
 
-The phase ledger below describes the original runtime through 0022. The current manifest runs through 0034. See the [upgrade regression](../tests/test_upgrade_postgres.py) for the populated-database rehearsal.
+The phase ledger below describes the original runtime through 0022. The current manifest runs through 0038. See the [upgrade regression](../tests/test_upgrade_postgres.py) for the populated-database rehearsal.
 
 | Phase | Implementation | Compatibility and local exit | Recovery |
 |---|---|---|---|
@@ -39,6 +39,7 @@ The phase ledger below describes the original runtime through 0022. The current 
 | 0032 | `POST /api/creations` commits 1–32 task and note creates in order under a single UUID key. A changed request conflicts. |
 | 0033 | [Maintenance](PRIVACY_MAINTENANCE.md) purges expired state in bounded transactions. Pending self-erasure after revocation requires a new authorized confirmation. |
 | 0034 | [Calendar provenance](ARCHITECTURE.md#b-plan-and-book-a-study-slot) requires an explicit source zone and valid offset for legacy times. Recheck stale tasks and calendars before deciding. |
+| 0035–0038 | [Offline hardening](OFFLINE_HARDENING.md) covers chat expiry, reporting authorization, versioned event review and bounded session summaries. |
 
 ## Runtime and trust boundaries
 
@@ -62,7 +63,11 @@ flowchart TD
   DB --> Inbox["Owner inbox and checkpoints"]
 ```
 
-The authenticated ADK service URI is `productivity://private`. App, subject, tenant and membership scope precede access to session state and artifacts. Session IDs use 1–128 ASCII letters, digits, hyphens or underscores. App state stays private to the membership. Each session uses a revision marker and unique event IDs. Re-read on conflict. An old handle cannot append to a recreated session. Artifacts accept text or inline data up to 512 KiB of serialized part data. A `user:` filename shares data only across sessions within the membership.
+The authenticated ADK service URI is `productivity://private`. App, subject, tenant and membership scope precede access to session state and artifacts. Session IDs use 1–128 ASCII letters, digits, hyphens or underscores. Apply 0038 before updating the ADK service. The list returns the newest 100 session summaries without state. An older active session is still accessible by ID.
+
+The default history is the newest 64 matching events in append order over at most four 16-event reads. Set `GetSessionConfig.num_recent_events` to request up to 256. A timestamp alone retains the default limit. A window limits reads and leaves older events stored. A changed revision, failed page or cancelled read invalidates the partial result. Retry from the first page. Run the synthetic 4,096-event regression with `pytest -s` on a disposable database for local round trips, elapsed time and traced Python heap. Those observations include connection setup and tracing overhead.
+
+App state stays private to the membership. Each session uses a revision marker and unique event IDs. Re-read on conflict. An old handle cannot append to a recreated session. Artifacts accept text or inline data up to 512 KiB of serialized part data. A `user:` filename shares data only across sessions within the membership.
 
 Private operations are absent from model toolsets. The HTTP service verifies credentials and supplies IDs. The database checks active tenant, subject and membership in the transaction. SQL trusts the service's identity binding. Do not grant users direct Toolbox access. Migration 0016 revokes application access to `dispatch_command`. The `productivity_dispatch` group has no login and can invoke the bounded dispatch function. Provision a separate inheriting login only after review. Neither the assistant nor the worker should be able to call the other service’s Toolbox.
 
@@ -112,6 +117,10 @@ An index enforces one queued delivery per goal. A scan requests 1–20 envelopes
 
 ## Decisions, reviews and study planning
 
+In **Approvals**, review the title, task or target IDs, and exact time before confirming. Keyboard focus starts on **Go back**. Closing the dialog sends nothing. After a decision the console checks the returned ID, state and original details against what you saw. An approved booking must include a positive event ID. A decline must leave the event ID empty.
+
+If a reply is lost or cannot be verified, check your inbox and calendar. The console only repeats a request when you explicitly submit it again. An identical decision in the same signed-in tab reuses its key until verified. Another tab has its own keys. A stale decision, including one already handled elsewhere, clears the affected controls. Select **Refresh** and review the current proposal before deciding again.
+
 In authenticated full mode, open `/console` over HTTPS or on loopback. The shell and its two static assets contain no user data. Cloud Run ingress and IAM restrictions still apply. Sign in with your Identity Platform email and password. A new member supplies their invitation ID once. The same-origin `POST /auth/sign-in` exchange requires server-side configuration of `IDENTITY_PLATFORM_WEB_API_KEY`. Leave that setting empty for local work and use the synthetic browser fixtures.
 
 The console holds both tokens in page memory. Within 30 seconds of expiry, the next request first rotates the credentials through `POST /auth/refresh` and checks the tenant and subject. Idle expiry, failed refresh, access denial, sign-out and page unload clear the workspace and abort pending requests. Sign-out ends this browser session locally. Account revocation is an independent administrative operation. An aborted request may already have committed, so inspect the workspace before repeating a change. `GET /api/console/overview` returns at most 100 owner-scoped goals.
@@ -122,7 +131,7 @@ Use **Send** or **Ctrl/⌘ + Enter** to ask the assistant. On first use the brow
 |---|---|
 | `GET /api/approvals` | Inspect pending specialist proposals for task status changes or deletion of tasks, notes and calendar events. A separate booking decision is required for calendar creation. Authenticated task and note creation uses receipts. The workflow's goal command approval is separate. |
 | `GET /api/bookings/legacy` | Select **Review missing time zones** in the Approvals sidebar to load your unzoned events. Older pages use `before_id`. Opening the workspace does not request this list. |
-| `POST /api/bookings/legacy/{event_id}/resolve` | Enter the event's original IANA zone and explicit UTC offset. Review the unchanged wall time, offset and UTC instant before confirming. For repeated hours, the offset selects the occurrence. Leave an unknown zone or nonexistent time unresolved. The console sends `timezone`, `start` and `confirmation` set to `CONFIRM_TIMEZONE`. Preview schedules again after resolving an event. |
+| `POST /api/bookings/legacy/{event_id}/resolve` | Enter the original IANA zone and explicit UTC offset. Review the event version, wall time, offset and UTC instant. For repeated hours, the offset selects the occurrence. Leave an unknown zone or nonexistent time unresolved. The console sends the displayed `version`, `timezone`, `start` and `confirmation` set to `CONFIRM_TIMEZONE`. If the version changed, reopen the event and review the new details. Preview schedules again after resolving an event. |
 | `POST /api/approvals/{approval_id}/approve` or `/decline` | Supply a UUID `Idempotency-Key` and the corresponding `{"confirmation":"APPROVE"}` or `{"confirmation":"DECLINE"}`. A five-minute proposal binds exact target versions. An edited target invalidates approval. A chat reply cannot execute a proposal. |
 | `POST /api/reviews` | Send `{"goal_id":"<uuid>"}` with a UUID `Idempotency-Key`. Read the result at `GET /api/reviews/{review_id}`. |
 | `POST /api/reviews/{review_id}/advance` or `/cancel` | Send an empty body. Advance requests task and calendar observations under a 30-second lease. Three attempts are available. Inspect state after a timeout. Start a fresh review if the result is stale. |
@@ -141,7 +150,7 @@ Use **Send** or **Ctrl/⌘ + Enter** to ask the assistant. On first use the brow
 | `GET /api/watches` and `GET /api/watches/inbox` | Read subscriptions and up to 50 delivered notices. Non-synthetic task completions, calendar additions and deletions qualify. Event IDs deduplicate watches. Goal notices have a separate scope and use goal versions. |
 | `DELETE /api/watches/{source}` | Drop the subscription and inbox records. Revocation also clears watches. |
 
-The scanner runs bounded cleanup even on idle scans. The 30-day horizon applies to inactive chat state, artifact versions, finished jobs and watch events. Terminal goals and receipts are eligible after 90 days. Active and paused goals can outlive that window. Expired memory is excluded on read. Cleanup may lag during suspension. Membership erasure cascades through the runtime. Backup deletion, audit retention and the replay horizon require operator sign-off.
+After migration 0035, only the privacy job expires chat records. The scanner still cleans up finished jobs on idle scans. The 30-day horizon applies to inactive chat state, artifact versions, finished jobs and watch events. Terminal goals are eligible after 90 days. See [receipt limits](PRIVACY_MAINTENANCE.md). Active and paused goals can outlive that window. Expired memory is excluded on read. Cleanup may lag during suspension. Membership erasure cascades through the runtime. Backup deletion, audit retention and the replay horizon require operator sign-off.
 
 ## Offline verification
 
@@ -156,7 +165,7 @@ python -m setup.dispatch_plan --project test-project --region us-central1 --url 
 python -m setup.runtime_monitoring --service workflow-dispatch --queue workflow --region us-central1
 ```
 
-The 18 routing and tool cases validate a manifest. Real model outputs require a captured results file for `evaluate_contracts.py --results`. The SQL scenarios check task evidence, permission failures, approval replay, progress and notices at each step. The labelled preference dataset measures topic selection only. A deterministic pass cannot establish production model accuracy or user satisfaction.
+The [22 routing and tool cases](EVALUATION.md) validate the manifest, expected decisions and evidence requirements. Real model outputs require a captured results file for `evaluate_contracts.py --results`. The SQL scenarios check task evidence, permission failures, approval replay, progress and notices at each step. The labelled preference dataset measures topic selection only. A deterministic pass cannot establish production model accuracy or user satisfaction.
 
 ## Operations and recovery
 
@@ -180,3 +189,7 @@ The 18 routing and tool cases validate a manifest. Real model outputs require a 
 | P2 | Extend background execution beyond owned task facts. | Specify one bounded capability and a reconciliation rule per specialist. Rehearse new approval, cancellation and privacy cases before enabling writes. |
 
 No live model quality, cloud queue, OIDC forwarding, AlloyDB rehearsal, image scan, production throughput, restore time or recovery point was measured by the local suite. The dispatch and monitoring plans are offline only.
+
+### Local recovery evidence
+
+[Dispatch recovery](../tests/test_dispatch_recovery_postgres.py) runs the HTTP handlers against PostgreSQL with a synthetic queue. A limit of four drains nine completed goals in three successful waves after a rate limit and a lost enqueue response. Replayed deliveries preserve one check and one completion notification per goal. Three idle scans perform zero queue writes or model calls. This leaves provider task retention, IAM and live throughput unverified.

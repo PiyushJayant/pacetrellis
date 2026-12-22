@@ -2,7 +2,7 @@
 
 Use the assistant to organize personal tasks, notes and calendar events. The authenticated console turns owned tasks into a goal, checks progress and proposes study slots for approval. Reports summarize personal activity within the retained history.
 
-**Start with [the architecture](docs/ARCHITECTURE.md), [the implementation plan from Phase 0](docs/IMPLEMENTATION_PHASES.md) and [the verification record](docs/RELEASE_READINESS.md).** The local implementation builds on merged commit `a6ac79e` and adds migrations 0023–0034. Live rollout remains approval-gated. Use synthetic data for testing.
+**Start with [the architecture](docs/ARCHITECTURE.md), [the implementation plan from Phase 0](docs/IMPLEMENTATION_PHASES.md) and [the verification record](docs/RELEASE_READINESS.md).** The offline hardening builds on merged master `15eb059` and adds migrations 0035–0038. The [handoff](docs/OFFLINE_HARDENING.md) covers compatibility and local testing. Live rollout remains approval-gated. Use synthetic data for testing.
 
 ## Architecture
 
@@ -143,13 +143,15 @@ bash ./setup/phase5.sh build
 bash ./setup/phase5.sh migrate
 bash ./setup/phase5.sh deploy
 bash ./setup/phase5.sh verify
-# Only with an approved recovery drill and explicit traffic authorization
+# Collect evidence separately. Use an independently approved bundle for each stage.
 bash ./setup/phase5.sh runtime-probe runtime-probe.json
-bash ./setup/phase5.sh runtime-promote runtime-probe.json runtime-restore.json
+bash ./setup/phase5.sh runtime-promote "$BUNDLE" "$BUILD_RUN_ID" "$PERCENT"
 bash ./setup/deploy.sh cost-status
 ```
 
-Delivery/resilience plans are safe offline. Their live counterparts remain
+Read the [stage gate and rollback procedure](docs/ROLLOUT.md) before reviewing a promotion. Each approved stage requires pinned evidence for the prior split, candidate build, probe, load and recovery.
+
+Delivery and resilience plans are safe offline. Their live counterparts remain
 billing-gated and additionally enforce bounded query cost or action-specific DR
 confirmation:
 

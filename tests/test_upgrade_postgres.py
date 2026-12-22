@@ -1,4 +1,4 @@
-"""Rehearse upgrading populated schema 0022 while application and queue state survive."""
+"""Rehearse upgrading populated schemas 0022 and 0034 while application and queue state survive."""
 
 import json
 import os
@@ -44,13 +44,13 @@ def session(db, operation, **values):
     return result
 
 
-def upgrade(database):
+def upgrade(database, count, manifest):
     migrations = [
         replace(item, sql=render(item.sql)) for item in discover_migrations(Path("setup"))
     ]
-    baseline = migrations[:MERGED_COUNT]
-    assert migration_manifest_sha256(baseline) == MERGED_MANIFEST
-    pending = [item.version for item in migrations[MERGED_COUNT:]]
+    baseline = migrations[:count]
+    assert migration_manifest_sha256(baseline) == manifest
+    pending = [item.version for item in migrations[count:]]
     assert pending[-1] == "0038_session_summaries"
     with closing(connect(database)) as deployer:
         deployer.autocommit = True
@@ -66,8 +66,58 @@ def upgrade(database):
         cursor.close()
 
 
-def test_upgrade_from_merged_release_preserves_data_and_pending_actions():
-    with operational_database(through=MERGED_COUNT) as db:
+BASELINES = (
+    (MERGED_COUNT, MERGED_MANIFEST),
+    (34, "a0611e7737ff03082ba6004868e6e268b8b2f163a8a0799196830057cf991517"),
+)
+
+
+def public_grants(db):
+    # Compare names and grants, never OIDs, across independently created databases.
+    cursor = db.cursor()
+    cursor.execute("""
+        SELECT 'relation', relname::text, relacl::text FROM pg_class
+         WHERE relnamespace='public'::regnamespace AND relkind IN ('r','v','m','S','p')
+        UNION ALL
+        SELECT 'column', c.relname || '.' || a.attname, a.attacl::text
+          FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid
+         WHERE c.relnamespace='public'::regnamespace AND a.attacl IS NOT NULL
+        UNION ALL
+        SELECT 'function', oid::regprocedure::text, proacl::text FROM pg_proc
+         WHERE pronamespace='public'::regnamespace
+         ORDER BY 1,2
+    """)
+    return cursor.fetchall()
+
+
+def test_fresh_and_both_upgraded_schemas_have_matching_grants():
+    # These fixtures own fixed cluster roles. Close each before starting the next.
+    with operational_database() as db:
+        expected = public_grants(db)
+        cursor = db.cursor()
+        cursor.execute("""
+            SELECT rolname, proname FROM pg_roles CROSS JOIN pg_proc
+             WHERE rolname IN ('productivity_app','productivity_analytics','productivity_dispatch',
+                                'productivity_privacy','productivity_cdc')
+               AND pronamespace='public'::regnamespace
+               AND proname IN ('runtime_command','runtime_history_command',
+                               'runtime_storage_command','track_event_review_version',
+                               'reporting_actor_active')
+               AND has_function_privilege(rolname, pg_proc.oid, 'EXECUTE')
+        """)
+        assert {tuple(row) for row in cursor.fetchall()} == {
+            ("productivity_app", "runtime_command"),
+            ("productivity_analytics", "reporting_actor_active"),
+        }
+    for count, manifest in BASELINES:
+        with operational_database(through=count) as db:
+            upgrade(scalar(db, "SELECT current_database()"), count, manifest)
+            assert public_grants(db) == expected
+
+
+@pytest.mark.parametrize("count,manifest", BASELINES)
+def test_upgrade_from_merged_release_preserves_data_and_pending_actions(count, manifest):
+    with operational_database(through=count) as db:
         database = scalar(db, "SELECT current_database()")
         db.cursor().execute(render(Path("setup/seed_demo.sql").read_text(encoding="utf-8")))
         task_id = scalar(db, "SELECT id FROM tasks")
@@ -89,7 +139,7 @@ def test_upgrade_from_merged_release_preserves_data_and_pending_actions():
 
         # Migrate from a separate connection. Older clients must still work
         # through their original connection, including pre-upgrade receipts.
-        upgrade(database)
+        upgrade(database, count, manifest)
         assert scalar(db, "SELECT to_jsonb(n) FROM notes n") == note
         assert scalar(db, "SELECT to_jsonb(e) FROM events e") == {
             **event, "starts_at": None, "event_timezone": None, "review_version": 1,

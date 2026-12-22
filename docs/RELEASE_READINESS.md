@@ -1,6 +1,28 @@
 # Release readiness
 
-## Working tree through 0034 · 22 December 2026
+## Current working tree through 0038
+
+**Production remains on hold.** The [nine offline packages](OFFLINE_HARDENING.md) start from merged master [15eb059](https://github.com/PiyushJayant/productivity-intelligence-platform/commit/15eb0595c832623f0154b4f7bc778bb443db7637). Migrations 0001–0034 are unchanged. The ordered template digest through 0038 is `8dab73cb2d8d1f7b1718bc0a86fc2f3f3feafbca68ce60dfbbff69f9e791b428`. The previous merge's CI applies only to that revision. Review the current local evidence separately. Use the [stage procedure](ROLLOUT.md) and [operator checklist](OPERATOR_CHECKLIST.md) for any future authorized window.
+
+### Local verification on Windows · 22 December 2026
+
+These observations apply to the local changes on top of the merge. Test groups overlap. Do not add their counts to the full run.
+
+| Check | Evidence | Limit |
+|---|---|---|
+| Dependencies and analysis | Python 3.12.16 with ADK 1.40.0 and OpenTelemetry API 1.45.2 passed `pip check`, `setup.verify_environment`, Ruff and mypy across 80 files. All four requirements files are unchanged. | The development interpreter is separate from the stale checkout environment. Fresh advisory checks and Python 3.11 CI remain pending. |
+| Full suite | **1,578 passed, zero failures, zero errors, zero skips and 15 warnings in 530.26 seconds.** Coverage was **93%** of 3,912 Python statements with 290 missed. The first run had 1,534 passes and two failures. The skills fixture still expected scanner deletion. The shutdown fixture stamped evidence at collection. Both corrected cases and the ten-minute expiry boundary passed before the full rerun. | Coverage includes `main` and `productivity_intelligence`. SQL, setup scripts and browser JavaScript are outside the percentage. Warnings concern Starlette test transport, loopback HTTP and experimental ADK credentials. |
+| Database | Private loopback PostgreSQL 18 passed clean setup, populated upgrades from both 0022 and 0034 through 0038, and an empty second pass. Existing history, approvals, replay and queued work survived. A grant comparison added after full-suite collection confirmed matching public-schema relation, column and function grants for all three paths. That final subset passed 10 tests with one warning. All 294 upgrade, baseline, rollout, runtime release, stage and shell cases passed together with one Starlette warning. | The fixture substitutes the embedding function and vector type. Rehearse the actual AlloyDB environment and recovery separately. |
+| Release environment | With `GITHUB_SHA` set to the merged SHA, 300 tests passed across the load, probe, workflow, stage, rollout and release suites. | A simulated CI setting cannot attest a build. |
+| Retention and identity | The initial reproduction removed 199 remaining events and a younger file on a session listing. The corrected path preserves both. A fixture with 101 old events drains in batches of 40, 40 and 21. Provider doubles verify the configured realm, readback and preservation of unrelated claims. The reporting query excludes disabled members. | Real provider policy, backlog, grants and read performance remain unverified. |
+| Quotas and evaluation | Tests exercise suspension during admission, known unused reservations, uncertain usage and a single transport attempt. Both the module and CI script accepted all 22 [evaluation cases](EVALUATION.md). | No model calls or live usage measurements. |
+| Browser | All 12 console scenarios passed in a separate sandboxed Chromium headless shell run, including keyboard access, competing windows, lost responses and invalid receipts. Each invocation used a fresh pytest base. | Local synthetic routes. No claim about provider availability or device accessibility. |
+| History and overload | Three reads over 4,096 synthetic events with 2 KiB of text each returned the newest 64 in four calls per read. Elapsed times were 748.11, 1,220.17 and 988.46 ms. Peak traced Python heap was 824,125 bytes. The queue fixture exercised throttling, ambiguous delivery and three idle scans with zero model calls. | Local loopback times include connection setup and memory tracing. They do not establish production latency or memory use. |
+| Source checks | Node syntax, eight YAML files, nine Bash scripts, ShellCheck, local links across 22 Markdown files and `git diff --check` passed. New files were checked separately. Gitleaks scanned the nonignored working tree with redaction and found no leaks. | Git reported six line-ending conversion warnings. Repeat the scan with history on the proposed commit. |
+| Local images | All four offline image rebuilds passed with `--network=none --pull=false`. The assistant matched 52 files and the migration image matched 50. Both passed `pip check`. Migration imports and the 0038 digest passed. The two Toolbox manifests matched byte for byte. | BuildKit lost the first job. The local Docker builder reused the dependency and base layers from the existing `localcheck-8a7d4ed8` images by immutable ID and replayed the source and configuration instructions. Clean builds, dependency resolution, signing and registry provenance remain outstanding. |
+| Operator controls | CLI and API doubles exercise action scopes, inventory drift, evidence rejection, one traffic step at a time and blocked shutdown on unfinished work. `setup.phase3_validate` passed with 38 migrations. The runtime probe returned `mode=plan`, `cloud_accessed=false`, `passed=false`. | No live identity, project, billing, service, queue, traffic, monitoring or shutdown verification. The shutdown parser requires the reviewed project ID. Numeric aliases need provider validation. |
+
+## Historical working tree through 0034 · 22 December 2026
 
 **Hold production.** `feature/production-readiness` and the inspected GitHub default branch shared `a6ac79e08ef1b05afdc2ec389eeaa35f93ba1bdc`. The working tree contains local changes. The index remains empty. [PR 1](https://github.com/PiyushJayant/productivity-intelligence-platform/pull/1) and its upstream checks cover the merged baseline through 0022. Follow the [phase evidence, commands and draft PR](IMPLEMENTATION_HANDOFF.md), [architecture](ARCHITECTURE.md) and [operator checklist](OPERATOR_CHECKLIST.md).
 
@@ -34,7 +56,7 @@ The ordered template manifest SHA-256 through 0029 is `cb8b819f3f7960a02b060c6e5
 
 ### Release decision
 
-Keep scheduled execution, CDC and billing disabled until approved. Confirm the clean commit, browser and container checks, Identity Platform claim flow, independent service permissions, alert delivery, real fixture size, measured sustained load, contention across replicas, and isolated recovery before activating production. A production traffic change still moves 100% of the assistant. Reversing assistant traffic leaves shared schema, reporting and Toolbox changes in place.
+Keep scheduled execution, CDC and billing disabled until approved. Confirm the clean commit, browser and container checks, Identity Platform claim flow, independent service permissions, alert delivery, real fixture size, measured sustained load, contention across replicas, and isolated recovery before activating production. At that time a production traffic change moved 100% of the assistant. Reversing assistant traffic leaves shared schema, reporting and Toolbox changes in place.
 
 ## Historical evidence through migration 0022
 
