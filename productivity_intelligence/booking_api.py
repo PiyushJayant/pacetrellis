@@ -5,7 +5,7 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Path, Query
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from productivity_intelligence.config import settings
@@ -19,6 +19,7 @@ from productivity_intelligence.runtime_store import StorageUnavailable, execute
 
 router = APIRouter(prefix="/api/bookings", tags=["bookings"])
 Key = Annotated[UUID, Header(alias="Idempotency-Key")]
+BrowserID = Annotated[int, Field(strict=True, gt=0, lt=2**53)]
 Title = Annotated[str, Field(min_length=1, max_length=180)]
 Minutes = Annotated[int, Field(strict=True, ge=1, le=1440)]
 
@@ -62,7 +63,7 @@ class _Booking(_Slot):
     booking_id: UUID
     expires_at: AwareDatetime
     state: Literal["pending", "approved", "declined"]
-    event_id: PositiveID | None
+    event_id: BrowserID | None
 
     @model_validator(mode="after")
     def validate_booking(self):
@@ -76,10 +77,8 @@ class _Inbox(_Strict):
     bookings: list[_Booking] = Field(max_length=50)
 
 
-BrowserID = Annotated[int, Field(strict=True, gt=0, lt=2**53)]
-
-
 class LegacyEvent(_Strict):
+    version: BrowserID
     event_id: BrowserID
     title: str = Field(max_length=180)
     wall_time: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$")
@@ -92,6 +91,7 @@ class LegacyPage(_Strict):
 
 
 class ResolveTime(_Strict):
+    version: BrowserID
     confirmation: Literal["CONFIRM_TIMEZONE"]
     start: str = Field(
         pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:[0-5]\d)$"
@@ -139,6 +139,8 @@ async def _command(verb: str, payload: dict) -> dict:
                 "subject_token": current_subject_token(),
             }
         result = await execute("learning_booking_" + verb, payload)
+        if not isinstance(result, dict):
+            raise StorageUnavailable()
         if "error" in result:
             code = {"invalid": 422, "not_found": 404, "conflict": 409, "expired": 409}.get(
                 result["error"], 503
@@ -147,7 +149,10 @@ async def _command(verb: str, payload: dict) -> dict:
         if verb == "legacy":
             return LegacyPage.model_validate(result).model_dump()
         if verb == "resolve":
-            if result.get("resolved") is not True or result.get("event_id") != payload["event_id"]:
+            if (
+                result.keys() != {"resolved", "event_id"} or result["resolved"] is not True
+                or type(result["event_id"]) is not int or result["event_id"] != payload["event_id"]
+            ):
                 raise StorageUnavailable()
             return {"resolved": True, "event_id": payload["event_id"]}
         if verb == "list":
@@ -214,7 +219,9 @@ async def legacy(before_id: Annotated[int | None, Query(gt=0, lt=2**53)] = None)
 
 
 @router.post("/legacy/{event_id}/resolve")
-async def resolve_legacy(event_id: int, body: ResolveTime):
+async def resolve_legacy(
+    event_id: Annotated[int, Path(gt=0, lt=2**53)], body: ResolveTime,
+):
     return await _command("resolve", {"event_id": event_id, **body.model_dump()})
 
 

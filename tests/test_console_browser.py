@@ -19,8 +19,8 @@ ASSETS = Path(__file__).parents[1] / "productivity_intelligence" / "console"
 _HARNESS = """
 const el = id => document.getElementById(id);
 const check = (value, message) => { if (!value) throw new Error(message); };
-const waitForAction = async id => {
-  const main = el('main');
+const waitForAction = async (id, doc = document) => {
+  const main = doc.getElementById('main');
   if (!main.hasAttribute('aria-busy')) return;
   await new Promise((resolve, reject) => {
     const observer = new MutationObserver(() => {
@@ -44,6 +44,12 @@ const click = async id => {
 const login = {
   id_token: 'demo', refresh_token: 'rotate', expires_in: 3600,
   subject_id: crypto.randomUUID(), tenant_id: crypto.randomUUID(), role: 'member'
+};
+const booking = {
+  booking_id: crypto.randomUUID(), state: 'pending', event_id: null,
+  title: 'Study calendar', description: '', start: '2030-03-04T11:30:00Z',
+  timezone: 'Asia/Kolkata', duration_minutes: 45, study: null,
+  expires_at: '2030-03-04T10:05:00Z'
 };
 const routes = {
   '/auth/sign-in': login,
@@ -85,6 +91,8 @@ def run_console(tmp_path, scenario):
 """
     assets = {
         "/console": ("text/html", page.encode()),
+        "/other-tab": ("text/html", page.replace("/test.js", "/connected.js").encode()),
+        "/connected.js": ("text/javascript", b"opener.postMessage('ready', location.origin);"),
         "/console/console.js": ("text/javascript", (ASSETS / "console.js").read_bytes()),
         "/console/console.css": ("text/css", (ASSETS / "console.css").read_bytes()),
         "/test.js": ("text/javascript", script.encode()),
@@ -185,7 +193,8 @@ def test_booking_requires_confirmation_for_exact_displayed_slot(tmp_path):
         check(options.body === JSON.stringify({confirmation}), 'unexpected decision payload');
         submitted.push(options.headers['Idempotency-Key']);
         routes['/api/bookings'] = {bookings: []};
-        return {};
+        return {...proposal, booking_id, state: action + 'd',
+          event_id: action === 'approve' ? 9 : null};
       };
       await signIn();
       const inbox = el('inbox');
@@ -209,6 +218,224 @@ def test_booking_requires_confirmation_for_exact_displayed_slot(tmp_path):
       await click('exit');
     }
     check(new Set(submitted).size === 2, 'two different operations shared a key');
+    """)
+
+
+def test_booking_lost_and_invalid_receipts_reuse_key_until_verified(tmp_path):
+    run_console(tmp_path, """
+    const receipt = {...booking, state: 'approved', event_id: 11};
+    const invalid = [
+      () => { throw new TypeError('response lost'); }, {}, null,
+      new Response('bad'), Response.json(receipt, {status: 202}),
+      {...receipt, booking_id: crypto.randomUUID()}, {...receipt, state: 'declined'},
+      {...receipt, event_id: 0}, {...receipt, event_id: true}, {...receipt, event_id: 2 ** 53},
+      {...receipt, event_id: null}, {...receipt, title: 'changed title'},
+      {...receipt, start: '2030-03-04T12:30:00Z'}, {...receipt, timezone: 'UTC'},
+      {...receipt, duration_minutes: 46}, {...receipt, study: {task_id: 7}}
+    ];
+    const attempts = [];
+    let response;
+    routes['/api/bookings'] = {bookings: [booking]};
+    routes['/api/bookings/' + booking.booking_id + '/approve'] = options => {
+      attempts.push(options.headers['Idempotency-Key']);
+      return typeof response === 'function' ? response() : response;
+    };
+    await signIn();
+    const dialog = el('decision');
+    const open = el('inbox').querySelector('button');
+    open.focus();
+    open.click();
+    const back = dialog.querySelector('[data-dismiss]');
+    check(document.activeElement === back &&
+      dialog.getAttribute('aria-describedby') === 'description',
+      'missing keyboard-safe decision details');
+    back.click();
+    el('confirm').requestSubmit();
+    check(document.activeElement === open && !dialog.open && !attempts.length,
+      'closed decision submitted or lost focus');
+    open.click();
+    for (response of invalid) {
+      await click('agree');
+      check(dialog.open && dialog.querySelector('[role=alert]').textContent &&
+        !el('notice').textContent.includes('booked'), 'accepted an unverifiable result');
+    }
+    response = receipt;
+    routes['/api/console/overview'] = new Response(null, {status: 503});
+    await click('agree');
+    check(attempts.length === invalid.length + 1 && attempts[0] && new Set(attempts).size === 1,
+      'lost the operation key on retry');
+    check(!dialog.open && !el('inbox').querySelector('button') &&
+      el('notice').textContent.includes('Refresh'), 'stale consent after refresh failure');
+    """)
+
+
+def test_two_tabs_cannot_approve_one_booking_twice(tmp_path):
+    run_console(tmp_path, """
+    const ready = new Promise(resolve => window.addEventListener('message', e => {
+      if (e.origin === location.origin && e.data === 'ready') resolve(e.source);
+    }));
+    check(window.open('/other-tab', '_blank'), 'cannot open second tab');
+    const other = await ready;
+    const doc = other.document;
+    other.fetch = window.fetch;
+    routes['/api/bookings'] = {bookings: [booking]};
+    const attempts = [];
+    routes['/api/bookings/' + booking.booking_id + '/approve'] = options => {
+      attempts.push(options.headers['Idempotency-Key']);
+      if (attempts.length > 1) return new Response(null, {status: 409});
+      routes['/api/bookings'] = {bookings: []};
+      return {...booking, state: 'approved', event_id: 44};
+    };
+    await signIn();
+    doc.getElementById('email').value = 'member@example.test';
+    doc.getElementById('password').value = 'synthetic';
+    doc.getElementById('open').click();
+    await waitForAction('second sign-in', doc);
+    doc.querySelector('#inbox button').click();
+    el('inbox').querySelector('button').click();
+    await click('agree');
+    check(el('notice').textContent.includes('booked'), 'first decision failed');
+    doc.getElementById('agree').click();
+    await waitForAction('stale approval', doc);
+    check(attempts.length === 2 && new Set(attempts).size === 2, 'tabs shared a key');
+    check(!doc.getElementById('decision').open && !doc.querySelector('#inbox button') &&
+      doc.getElementById('notice').textContent.includes('Refresh'), 'stale decision still active');
+    other.close();
+    """)
+
+
+def test_approval_decision_matches_displayed_targets_and_status(tmp_path):
+    run_console(tmp_path, """
+    const approval = {
+      approval_id: crypto.randomUUID(), operation: 'update_tasks_status',
+      status: 'in_progress', ids: [7, 8], state: 'pending', expires_at: booking.expires_at
+    };
+    const result = {...approval, state: 'approved'};
+    const attempts = [];
+    let receipt;
+    routes['/api/approvals'] = {approvals: [approval]};
+    routes['/api/approvals/' + approval.approval_id + '/approve'] = options => {
+      attempts.push(options.headers['Idempotency-Key']);
+      return receipt;
+    };
+    await signIn();
+    el('inbox').querySelector('button').click();
+    check(el('description').textContent.includes('7, 8') &&
+      el('description').textContent.includes('in progress'), 'omitted the target or status');
+    for (receipt of [
+      {}, {...result, state: 'pending'}, {...result, approval_id: crypto.randomUUID()},
+      {...result, ids: [8, 7]}, {...result, status: 'done'}, {...result, ids: [7]},
+      {...result, operation: 'delete_tasks', status: null}
+    ]) {
+      await click('agree');
+      check(el('decision').open, 'accepted an unrelated approval receipt');
+    }
+    routes['/api/approvals'] = {approvals: []};
+    receipt = result;
+    await click('agree');
+    check(attempts.length === 8 && attempts[0] && new Set(attempts).size === 1,
+      'approval did not retain its retry key');
+    check(!el('decision').open && el('notice').textContent === 'Decision recorded.' &&
+      document.activeElement === el('inbox'), 'missing outcome or keyboard focus');
+    """)
+
+
+def test_malformed_inbox_and_old_legacy_versions_cannot_authorize_changes(tmp_path):
+    run_console(tmp_path, """
+    routes['/api/bookings'] = {bookings: [booking]};
+    await signIn();
+    for (const invalid of [
+      [booking, booking], [{...booking, state: 'approved'}], [{...booking, event_id: 1}],
+      [{...booking, booking_id: '../bad'}], [{...booking, start: 'undated'}],
+      [{...booking, timezone: 'Unknown/City'}], null
+    ]) {
+      routes['/api/bookings'] = {bookings: invalid};
+      await click('refresh');
+      check(!el('inbox').querySelector('button') && el('notice').classList.contains('error'),
+        'accepted malformed inbox');
+    }
+    routes['/api/bookings'] = {bookings: [booking]};
+    await click('refresh');
+    const event = {event_id: 7, version: 1, title: 'Review', duration_minutes: 30,
+      wall_time: '2030-03-04T11:30:00'};
+    routes['/api/bookings/legacy'] = {events: [event], next_before_id: null};
+    const versions = [];
+    routes['/api/bookings/legacy/7/resolve'] = options => {
+      versions.push(JSON.parse(options.body).version);
+      event.version++;
+      return versions.length === 1 ? new Response(null, {status: 409}) :
+        {event_id: 7, resolved: true};
+    };
+    for (const version of [1, 2]) {
+      await click('legacy-toggle');
+      const form = el('legacy').querySelector('form');
+      form.elements.timezone.value = 'UTC';
+      form.elements.offset.value = '+00:00';
+      form.requestSubmit();
+      check(el('description').textContent.includes('version ' + version), 'version not shown');
+      await click('agree');
+      check(el('legacy').hidden && !el('decision').open && !el('inbox').querySelector('button'),
+        'kept stale event controls');
+      if (version === 1) check(el('notice').textContent.includes('Refresh'), 'missed conflict');
+    }
+    check(versions.join() === '1,2' && el('notice').textContent.includes('saved'),
+      'did not recheck the current version');
+    """)
+
+
+def test_study_proposal_must_match_preview_and_remain_pending(tmp_path):
+    run_console(tmp_path, """
+    const goal_id = crypto.randomUUID();
+    const goal = {
+      goal_id, version: 4, outcome: 'Study', state: 'active', deadline: '2030-03-05T03:00:00Z',
+      done_count: 0, total: 1, checks_left: 5
+    };
+    const slot = {task_id: 5, title: booking.title, start: '2030-03-04T17:00:00+05:30',
+      end: '2030-03-04T17:45:00+05:30'};
+    const plan = {goal_id, version: 4, timezone: booking.timezone, minutes_per_task: 45,
+      daily_limit: 3, work_hours: '09:00-18:00', blockers: [], unscheduled_ids: [],
+      missing_ids: [], slots: [slot]};
+    const proposal = {...booking, study: {goal_id, version: 4, task_id: 5}};
+    routes['/api/console/overview'].goals = [goal];
+    routes['/api/learning/plan'] = {...plan, version: 3};
+    await signIn();
+    const preview = async () => {
+      el('detail').querySelector('form').requestSubmit();
+      await waitForAction('preview');
+    };
+    await preview();
+    check(!el('detail').querySelector('li button'), 'stale schedule allowed');
+    routes['/api/learning/plan'] = plan;
+    await preview();
+    const propose = async () => {
+      el('detail').querySelector('li button').click();
+      await waitForAction('study offer');
+    };
+    for (const invalid of [
+      {}, {...proposal, study: {...proposal.study, version: 5}},
+      {...proposal, study: {...proposal.study, task_id: 7}},
+      {...proposal, state: 'approved', event_id: 8},
+      {...proposal, start: '2030-03-04T11:30:00.000001Z'}
+    ]) {
+      routes['/api/bookings/study'] = invalid;
+      await propose();
+      check(el('notice').classList.contains('error') && !el('inbox').querySelector('button'),
+        'accepted an unrelated proposal');
+    }
+    routes['/api/bookings/study'] = new Response(null, {status: 409});
+    await propose();
+    check(!el('detail').querySelector('li button'), 'kept stale schedule');
+    await preview();
+    routes['/api/bookings/study'] = options => {
+      const request = JSON.parse(options.body);
+      check(request.start === slot.start && request.task_id === 5, 'wrong study slot');
+      routes['/api/bookings'] = {bookings: [{...booking, booking_id: crypto.randomUUID()},
+        proposal]};
+      return proposal;
+    };
+    await propose();
+    check(!el('decision').open && document.activeElement ===
+      el('booking-' + booking.booking_id).querySelector('button'), 'wrong pending booking');
     """)
 
 
@@ -385,7 +612,7 @@ def test_stream_rejects_partial_malformed_and_oversize_responses(tmp_path):
 
 def test_legacy_time_requires_explicit_zone_offset_and_confirmation(tmp_path):
     run_console(tmp_path, """
-    const event = {event_id: 9, title: '<img src="unexpected">', duration_minutes: 45,
+    const event = {event_id: 9, version: 3, title: '<img src="unexpected">', duration_minutes: 45,
       wall_time: '2030-03-10T02:30:00'};
     const fold = {...event, event_id: 8, wall_time: '2030-11-03T01:30:00.123456'};
     const calls = [], decisions = [];
@@ -445,13 +672,16 @@ def test_legacy_time_requires_explicit_zone_offset_and_confirmation(tmp_path):
     check(decisions.length === 2 && JSON.stringify(body) === JSON.stringify(decisions[1])
       && body.timezone === zone
       && body.start === fold.wall_time + '-05:00' && body.confirmation === 'CONFIRM_TIMEZONE'
-      && Object.keys(body).length === 3, 'wrong resolution');
+      && body.version === fold.version && Object.keys(body).length === 4, 'wrong resolution');
     check(!list.textContent.includes(fold.title), 'retained resolved event');
     await click('legacy-toggle');
     check(list.childElementCount && !list.hidden, 'cannot inspect remaining events');
     await click('legacy-toggle');
     for (const invalid of [
       {events: [{...event, event_id: 2 ** 53}], next_before_id: null},
+      {events: [{...event, version: 2 ** 53}], next_before_id: null},
+      {events: [{...event, version: 0}], next_before_id: null},
+      {events: [{...event, version: undefined}], next_before_id: null},
       {events: [event], next_before_id: 2 ** 53}
     ]) {
       routes['/api/bookings/legacy'] = invalid;

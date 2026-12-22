@@ -214,6 +214,11 @@ def test_console_preview_consent_and_retry_through_owner_sql(client, monkeypatch
         event, = client.get(BASE + "/legacy").json()["events"]
         resolve = BASE + f"/legacy/{event['event_id']}/resolve"
         data = dict(confirmation="CONFIRM_TIMEZONE", timezone="UTC", start=event["wall_time"]+"Z")
+        assert client.post(resolve, json=data).status_code == 422
+        data["version"] = event["version"]
+        assert client.post(resolve, json=dict(data, version=True)).status_code == 422
+        stale = dict(data, version=event["version"] + 1)
+        assert client.post(resolve, json=stale).status_code == 409
         for change in ({"timezone": "Unknown/Zone"}, {"start": event["wall_time"]},
                        {"start": event["wall_time"]+"+05:30"}, {"confirmation": "ok"}):
             assert client.post(resolve, json=data | change).status_code == 422
@@ -253,3 +258,16 @@ def test_console_preview_consent_and_retry_through_owner_sql(client, monkeypatch
             scalar(db, "SELECT count(*) FROM activity_events WHERE event_type='event_scheduled'")
             == 2
         )
+
+
+@pytest.mark.parametrize("receipt", [
+    None, {}, {"event_id": True, "resolved": True}, {"event_id": 1, "resolved": 1},
+    {"event_id": 2, "resolved": True}, {"event_id": 1, "resolved": True, "secret": "private"},
+])
+def test_incomplete_or_inexact_resolution_never_claims_success(client, store, receipt):
+    store.return_value = receipt
+    result = client.post(BASE + "/legacy/1/resolve", json={
+        "confirmation": "CONFIRM_TIMEZONE", "timezone": "UTC", "version": 1,
+        "start": "2031-03-04T04:30:00Z",
+    })
+    assert result.status_code == 503 and "private" not in result.text

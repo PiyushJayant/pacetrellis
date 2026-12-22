@@ -86,7 +86,7 @@
         <article id="detail" aria-label="Goal details" tabindex="-1"></article>
         <aside aria-labelledby="inbox-title">
           <div class="between"><h2 id="inbox-title">Approvals</h2><strong id="count"></strong></div>
-          <div id="inbox"></div>
+          <div id="inbox" tabindex="-1" role="group" aria-labelledby="inbox-title"></div>
           <div class="tools">
             <button type="button" id="legacy-toggle" aria-controls="legacy" aria-expanded="false">Review missing time zones</button>
             <div id="legacy" tabindex="-1" hidden></div>
@@ -123,7 +123,7 @@
       <div class="row"><button type="button" data-dismiss>Back</button><button class="primary">Create goal</button></div>
     </form>
   </dialog>
-  <dialog id="decision" aria-labelledby="question">
+  <dialog id="decision" aria-labelledby="question" aria-describedby="description">
     <form id="confirm">
       <h2 id="question"></h2>
       <p id="description"></p>

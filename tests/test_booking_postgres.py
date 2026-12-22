@@ -283,7 +283,8 @@ def test_legacy_zone_resolution_is_explicit_scoped_and_replayable(db, start):
         (TENANT, OWNER, member),
     )
     assert booking(db, "legacy", {}, owner=member)["events"] == []
-    request = dict(event_id=old, start=(start+timedelta(hours=4)).isoformat(),
+    request = dict(event_id=old, version=legacy["events"][0]["version"],
+                   start=(start+timedelta(hours=4)).isoformat(),
                    timezone="UTC", confirmation="CONFIRM_TIMEZONE")
     assert booking(db, "resolve", request, owner=member) == ABSENT
     for change in ({"confirmation": "yes"}, {"timezone": "Unknown/Zone"}, {"start": "bad"}):
@@ -301,7 +302,9 @@ def test_dst_gap_and_fold_require_an_actual_offset(db):
         event_id = scalar(db, "INSERT INTO events(tenant_id,created_by_subject_id,title,date,time) "
                           "VALUES(%s,%s,'Study',%s,%s) RETURNING id",
                           (TENANT, OWNER, wall[:10], wall[11:]))
-        request = dict(event_id=event_id, timezone="America/New_York",
+        current = booking(db, "legacy", {})["events"][0]
+        assert current["event_id"] == event_id
+        request = dict(event_id=event_id, version=current["version"], timezone="America/New_York",
                        confirmation="CONFIRM_TIMEZONE", start=wall)
         assert booking(db, "resolve", request) == INVALID
         assert booking(db, "resolve", dict(request, start=wall+"+01:00")) == CONFLICT
@@ -345,3 +348,57 @@ def test_legacy_keyset_and_exact_proposal_validity_window(db, start):
     db.cursor().execute("UPDATE calendar_bookings SET expires_at=clock_timestamp()")
     assert booking(db, "approve", approval(proposal)) == {"error": "expired"}
     assert booking(db, "propose", slot(start))["booking_id"] != proposal["booking_id"]
+
+
+@pytest.mark.parametrize("change", [
+    "title='Other event'", "duration_minutes=120", "description='Changed description'",
+])
+def test_stale_zone_confirmation_cannot_authorize_changed_or_restored_facts(db, start, change):
+    events(db, start + timedelta(hours=4), 45)
+    before, = booking(db, "legacy", {})["events"]
+    request = dict(event_id=before["event_id"], version=before["version"],
+                   start=before["wall_time"] + "Z", timezone="UTC", confirmation="CONFIRM_TIMEZONE")
+    db.cursor().execute(f"UPDATE events SET {change}")
+    assert booking(db, "resolve", request) == CONFLICT
+    db.cursor().execute(
+        "UPDATE events SET duration_minutes=%s, title=%s, description='private details'",
+        (before["duration_minutes"], before["title"]),
+    )
+    assert booking(db, "resolve", request) == CONFLICT
+    current, = booking(db, "legacy", {})["events"]
+    assert current["version"] > before["version"]
+    fresh = dict(request, version=current["version"])
+    for value in (None, True, -1, 0, "3", 1.1):
+        assert booking(db, "resolve", dict(fresh, version=value)) == INVALID
+    approved = booking(db, "resolve", fresh)
+    assert approved == {"resolved": True, "event_id": before["event_id"]}
+    assert booking(db, "resolve", fresh) == approved
+    db.cursor().execute("UPDATE events SET title='Different title'")
+    assert booking(db, "resolve", fresh) == CONFLICT
+
+
+def test_competing_legacy_decisions_choose_only_one_occurrence(db):
+    database = scalar(db, "SELECT current_database()")
+    db.cursor().execute(
+        "INSERT INTO events(tenant_id,created_by_subject_id,title,date,time) "
+        "VALUES(%s,%s,'Review','2030-11-03','01:30')", (TENANT, OWNER),
+    )
+    event, = booking(db, "legacy", {})["events"]
+    race = Barrier(2, timeout=15)
+
+    def confirm(offset):
+        request = {
+            "event_id": event["event_id"], "version": event["version"],
+            "start": event["wall_time"] + offset, "timezone": "America/New_York",
+            "confirmation": "CONFIRM_TIMEZONE",
+        }
+        with closing(connect(database)) as worker:
+            race.wait()
+            return request, booking(worker, "resolve", request)
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        outcomes = list(workers.map(confirm, ["-04:00", "-05:00"]))
+    assert sum(result == CONFLICT for _, result in outcomes) == 1
+    winner, = [request for request, reply in outcomes if reply.get("resolved") is True]
+    assert booking(db, "resolve", winner)["resolved"]
+    assert scalar(db, "SELECT starts_at FROM events") == datetime.fromisoformat(winner["start"])
