@@ -1,6 +1,6 @@
 # Productivity Intelligence Platform architecture
 
-**22 December 2026 · Merged baseline [15eb059](https://github.com/PiyushJayant/productivity-intelligence-platform/commit/15eb0595c832623f0154b4f7bc778bb443db7637) · Working tree through 0038**
+**22 December 2026 · Merged baseline [e50cfcd](https://github.com/PiyushJayant/productivity-intelligence-platform/commit/e50cfcd11f12d02b4c8c56b829f94b7194a58dc9) · Migrations through 0038**
 
 This is the current implementation map. The [delivery plan](IMPLEMENTATION_PHASES.md) defines the order of work. The [evidence ledger](RELEASE_READINESS.md) separates local verification from deployment. The [original six-pattern study](architecture/persistent-agents.md) describes intake at `b8cffee` and is historical.
 
