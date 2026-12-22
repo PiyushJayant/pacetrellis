@@ -1,9 +1,11 @@
 # Phase 0 release baseline
 
-**HOLD · Offline only · 22 December 2026.** Release engineering owns 0.1 and 0.2.
-The [completion plan](IMPLEMENTATION_PHASES.md#local-acceptance-sequence) requires
-all checks, cleanup and independent review before Phase 1. No cloud inspection,
-deployment, billing change or service activation is part of this record.
+**HOLD (pending independent review and sign-off) · Offline only · 22 December 2026.**
+Release engineering owns 0.1 and 0.2. The
+[completion plan](IMPLEMENTATION_PHASES.md#local-acceptance-sequence) requires
+all checks, cleanup and independent review before Phase 1. Technical checks
+passed in the rerun recorded below; no cloud inspection, deployment, billing
+change or service activation is part of this record.
 
 ## 0.1 · Source and test inventory
 
@@ -172,3 +174,56 @@ absence of the acceptance container, unit fixture
 containers. No database, persistent volume or image was created.
 No GCP requests, remote workflows or billing actions ran. Live suspension
 remains unverified. Phase 1 has not started.
+
+## Offline acceptance rerun · 22 December 2026
+
+**All technical checks passed; HOLD remains pending independent review and
+sign-off.** Tested `codex/phase-0-release-baseline` at
+`cc3e2491b65fe9e8205cee67ab1ae3ab5c65e6c0` (clean tree, migrations `5f7148d9e9e59d83c9ebc10d689920509fa144e2`,
+tests `79e69f188fe44b34ad9809a8951bbbb0604ea426`, `.env` absent, all 16 direct
+pins and five reference Git object IDs unchanged). Installed
+`cpython-3.11.18-linux-x86_64-gnu` via `uv` and built a local Linux x86_64
+wheel cache for [requirements-dev.txt](../requirements-dev.txt) containing
+**159 wheels** (sorted inventory SHA-256
+`0d9f9ba634a8704c76bc5adb040206313a07e5355c4a2e7db3078af85f46c936`), including
+the three previously missing wheels:
+`ruff-0.12.4-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl`,
+`PyYAML-6.0.2-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl` and
+`mypy-1.17.0-cp311-cp311-manylinux2014_x86_64.manylinux2_17_x86_64.manylinux_2_28_x86_64.whl`.
+
+All runs held `PYTHON_DOTENV_DISABLED=1`, `ENABLE_BILLABLE_PHASE=false`,
+`BILLING_ACK=NOT_ACKNOWLEDGED`, `ALLOYDB_ACTIVATION_POLICY=NEVER` and
+`ANALYTICS_BACKEND=federated` with an explicit `env -i` allowlist.
+
+### Rerun verification
+
+| Check | Observed result |
+|---|---|
+| Checkpoint 1 · Isolated offline install and static checks (`unshare -rn`, fresh venv, `--no-index --find-links`) | `pip install -r requirements-dev.txt` exited **0**. `pip check`: no broken requirements. `setup.verify_environment`: all direct requirements matched. `ruff check .`: all checks passed. `mypy main.py productivity_intelligence setup`: **0 issues in 80 source files**. |
+| Checkpoint 2 · Disposable PostgreSQL 16.16 ownership (`127.0.0.1:55432`, `scram-sha-256`, random test-only password, unprinted) | Verified `pid=19345`, `host(inet_server_addr())=127.0.0.1`, port, database, user, socket directory and `data_directory` against `postmaster.pid`. |
+| Checkpoint 3 · Full pytest suite (`TEST_CHROMIUM=/usr/bin/google-chrome`, Chrome `158.0.8127.36`, sandbox enabled, fresh `--basetemp`) | **1,586 passed, 0 failed, 0 errors, 0 skips, 15 warnings** in 263.71 seconds. Coverage was **93%** (3,912 statements, 290 missed). Warnings matched the triaged breakdown exactly: 1 `StarletteDeprecationWarning` (`fastapi/testclient.py:1`), 2 `UserWarning` from `toolbox_core/utils.py:56`, 6 `UserWarning` (`InMemoryCredentialService` in `google/adk/cli/fast_api.py:314`) and 6 `UserWarning` (`BaseCredentialService` in `google/adk/auth/credential_service/in_memory_credential_service.py:33`). |
+| Checkpoint 4 · Contracts and offline probe (`unshare -rn`) | [evaluate_contracts.py](../setup/evaluate_contracts.py) (module and script): **22 cases valid**. [phase3_validate.py](../setup/phase3_validate.py): `status=pass`, `cloud_accessed=false`, `cloud_change_performed=false`, migration digest `8dab73cb2d8d1f7b1718bc0a86fc2f3f3feafbca68ce60dfbbff69f9e791b428` (evidence SHA-256 `59d98b2030269057da289bbd7cdf0532aff8bf7936d0db590d740883efc9d152`). [runtime_probe.py](../setup/runtime_probe.py): `mode=plan`, `passed=false`, `cloud_accessed=false`, `cloud_change_performed=false`. |
+| Shell, JS, YAML, links and Git | ShellCheck 0.9.0 on `setup/` and `cleanup/`: exit **0**. `bash -n` (9 scripts) and `node --check` (`console.js`): passed. YAML parse (8 files): passed. Local Markdown links (23 files): 0 broken. `git diff --check e50cfcd..HEAD`: clean. |
+| Secret scan (`gitleaks` 8.16.0, `--redact`) | History scan (81 commits) and working tree (`--no-git`): **no leaks found**. |
+| Dependency scan (`pip-audit`, public PyPI advisory service) | [requirements.txt](../requirements.txt) (CI command) and [requirements-migrate.txt](../requirements-migrate.txt) (both transitive): **no known vulnerabilities found**. Full dev venv (`--local`) flagged 3 dev/venv-only findings recorded under Caveats below. |
+| Four Docker images (unauthenticated `DOCKER_CONFIG`, `--network none` inspections; `python:3.11-slim` resolved to `3.11.18`) | `productivity-intelligence:test` (`sha256:11d659f0568e511fb09ca442e4d9a1e67f2f12980664e3bf36f2d76eb95324d2`): `pip check` ok, 50 `productivity_intelligence` files matched checkout, no `.env`. `productivity-migrate:test` (`sha256:dba932d92721c244cde59caf92f232d4abf0379081f084700ee4a55579f2532d`): `pip check` ok, imports ok, 47 allowlisted `setup` files matched, `0038` digest matched, no `.env`. `productivity-toolbox:test` (`sha256:ea853937c8b762823bcdab5974bc831c42a341835f0f5970d7274a6b9ca1d8ee`): `tools.yaml` byte-identical. `productivity-dispatch-toolbox:test` (`sha256:8f50349d7b5c9dec1a8d92a4e260d4a261b1eec2275b55b7e30b9246910391e1`): `dispatch.yaml` byte-identical. |
+
+### Caveats for independent review
+
+1. **Advisory scan scope:** No pre-staged air-gapped advisory database existed on the VM, so `pip-audit` queried the public PyPI advisory service (read-only, no GCP access). Both runtime and migration requirement trees passed cleanly; `--local` reported three dev/venv-only advisories:
+   - `pytest==8.4.1`: `PYSEC-2026-1845` (`CVE-2025-71176`, `GHSA-6w46-j5rx-g56g`, fix `9.0.3`) — predictable `/tmp/pytest-of-{user}` directory on UNIX; mitigated in acceptance by passing explicit `--basetemp`.
+   - `setuptools==79.0.1` (bundled by `venv`, unpinned in repository requirements): `PYSEC-2026-3447` (`CVE-2026-59890`, `GHSA-h35f-9h28-mq5c`, fix `83.0.0`, macOS APFS/HFS+ only) and `GHSA-xmj3-9gf7-h52w` (fix `84.1.0`, Windows-only).
+2. **Transitive resolution in [Dockerfile.migrate](../Dockerfile.migrate):** The unpinned migration build resolved `opentelemetry-api-1.46.2`, `protobuf-7.37.1`, `tzdata-2026.6` and `python-dateutil-4.0.0`, whereas [requirements.txt](../requirements.txt) directly pins `opentelemetry-api==1.45.2` and `tzdata==2026.3`.
+3. **Network isolation for Checkpoints 2–3:** `unshare -rn` maps UID 0 inside the user namespace, which `initdb` and sandboxed Chrome reject. Checkpoints 1 and 4 ran inside kernel-isolated `unshare -rn`. Checkpoints 2 and 3 ran as non-root `antigravity` with `env -i`, `PYTHON_DOTENV_DISABLED=1`, `GOOGLE_APPLICATION_CREDENTIALS=/nonexistent` and proxy/metadata endpoints blackholed to `127.0.0.1:9` (`NO_PROXY=127.0.0.1,localhost`).
+4. **Release sign-off and cloud state:** No GCP requests, credentials, remote workflows or billing actions ran. Live suspension remains unverified until Phase 11. Independent review covering this rerun evidence and caveat disposition is required before starting Phase 1.
+
+**Cleanup verified.** The disposable PostgreSQL 16 cluster was stopped and
+`/tmp/p0-accept.LYEbqf` (venv, wheel cache, `pgdata`, socket directory,
+`pytest-base`, `phase3-evidence.json` and `pip-audit` cache/JSON) was
+removed. Verified no `p0-accept` directories remain in `/tmp`, no `postgres`
+processes are running and system `postgresql.service` is `inactive` and
+`disabled`. All four `:test` Docker images were removed (`docker images`,
+`docker ps -a` and `docker volume ls` are empty). `.coverage` and
+`.coverage.devbox.*` were removed before this ledger update. System packages
+installed for repeatability (`uv` Python 3.11.18, disabled `postgresql-16`,
+`shellcheck` and `gitleaks`) remain on the VM. Phase 1 has not started.
