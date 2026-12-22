@@ -8,6 +8,7 @@ source "${SCRIPT_DIR}/common.sh"
 
 # Billing and project lookups do not need the synthetic end-user credential.
 export -n SMOKE_ID_TOKEN
+unset PHASE5_ACTIVE PHASE5_APPROVED_PROJECT PHASE5_APPROVED_ACTION
 
 require_phase5_acknowledgement() {
   [[ "${ENABLE_BILLABLE_PHASE}" == "true" ]] || {
@@ -19,18 +20,20 @@ require_phase5_acknowledgement() {
     exit 1
   }
   local enabled
-  enabled="$(gcloud billing projects describe "${PROJECT_ID}" \
-    --format='value(billingEnabled)' 2>/dev/null || true)"
-  [[ "${enabled}" == "True" || "${enabled}" == "true" ]] || {
+  if ! enabled="$(gcloud billing projects describe "${PROJECT_ID}" \
+    --format='value(billingEnabled)' 2>/dev/null)" ||
+    [[ "${enabled}" != "True" && "${enabled}" != "true" ]]; then
     echo "Phase 5 stopped: billing is not enabled for ${PROJECT_ID}." >&2
     exit 1
-  }
+  fi
   local active_project
-  active_project="$(gcloud config get-value project 2>/dev/null || true)"
-  [[ "${active_project}" == "${PROJECT_ID}" ]] || {
+  if ! active_project="$(gcloud config get-value project 2>/dev/null)" ||
+    [[ "${active_project}" != "${PROJECT_ID}" ]]; then
     echo "Phase 5 stopped: active gcloud project '${active_project}' differs from '${PROJECT_ID}'." >&2
     exit 1
-  }
+  fi
+  export PHASE5_APPROVED_PROJECT="${PROJECT_ID}"
+  export PHASE5_APPROVED_ACTION="${ACTION}"
   export PHASE5_ACTIVE=true
 }
 

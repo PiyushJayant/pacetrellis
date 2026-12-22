@@ -14,6 +14,16 @@ from test_release_postgres import OWNER, TENANT, operational_database
 from setup import bigquery_setup, load_test
 
 
+@pytest.fixture(autouse=True)
+def simulated_phase5(monkeypatch):
+    for name, value in {
+        "PHASE5_ACTIVE": "true", "ENABLE_BILLABLE_PHASE": "true",
+        "BILLING_ACK": "I_ACKNOWLEDGE_GCP_CHARGES",
+        "PHASE5_APPROVED_PROJECT": "test-project", "PHASE5_APPROVED_ACTION": "analytics",
+    }.items():
+        monkeypatch.setenv(name, value)
+
+
 class CompletedQuery:
     def result(self):
         return []
@@ -114,6 +124,13 @@ def test_federated_payload_is_private_and_distinguishes_cohorts_from_activity(mo
             )
         cursor.execute("SET LOCAL ROLE productivity_analytics")
         query = template % ("2026-07-01", "2026-07-02", period, TENANT, OWNER, "YYYY-MM-DD")
+        cursor.execute(
+            "SELECT has_table_privilege(current_user,'public.subjects','SELECT'), "
+            "has_function_privilege(current_user,'public.tenant_actor_role(uuid,uuid)','EXECUTE'), "
+            "has_function_privilege('productivity_app',"
+            "'public.reporting_actor_active(uuid,uuid)','EXECUTE')"
+        )
+        assert not any(cursor.fetchone())
         cursor.execute(query)
         rows = cursor.fetchall()
         assert len(rows) == 1
@@ -122,6 +139,14 @@ def test_federated_payload_is_private_and_distinguishes_cohorts_from_activity(mo
             "2026-07-01", 1, 0, 1, 0, 0.0, 1, 1, 0, 0, "personal_v1:Asia/Kolkata",
         )
         cursor.execute("RESET ROLE")
+        cursor.execute("UPDATE subjects SET disabled_at=clock_timestamp() WHERE id=%s", (OWNER,))
+        cursor.execute("SET LOCAL ROLE productivity_analytics")
+        cursor.execute(query)
+        assert not cursor.fetchall()
+        cursor.execute("RESET ROLE")
+        cursor.execute("UPDATE subjects SET disabled_at=NULL WHERE id=%s", (OWNER,))
+        cursor.execute(query)
+        assert cursor.fetchall() == rows
         cursor.execute("UPDATE tenant_memberships SET status = 'revoked' WHERE tenant_id=%s",
                        (TENANT,))
         cursor.execute("SET LOCAL ROLE productivity_analytics")
@@ -135,7 +160,7 @@ def test_load_query_uses_an_inclusive_local_range_and_requires_activity(monkeypa
     monkeypatch.setattr(load_test.bigquery, "Client", lambda project: client)
     monkeypatch.setattr(sys, "argv", ["load_test", "--execute"])
     for key, value in {
-        "PHASE5_ACTIVE": "true", "LOAD_TEST_RANGE_DAYS": "1", "LOAD_TEST_SAMPLES": "1",
+        "PHASE5_APPROVED_ACTION": "load", "LOAD_TEST_RANGE_DAYS": "1", "LOAD_TEST_SAMPLES": "1",
         "LOAD_TEST_SUBJECT_ID": str(uuid4()), "LOAD_TEST_TENANT_ID": str(uuid4()),
     }.items():
         monkeypatch.setenv(key, value)
