@@ -11,9 +11,7 @@ from setup.observability_contract import (
     LOG_METRICS,
     POLICIES,
     ObservabilityContract,
-    validate_inventory,
 )
-from setup.observability_inventory import canonical_inventory
 
 
 class FakeCursor:
@@ -95,43 +93,17 @@ def test_dr_result_fails_when_recovery_was_not_verified(monkeypatch):
     assert set(result["violations"]) == {"rto", "recovery_verification"}
 
 
-def test_observability_inventory_requires_every_control():
-    contract = ObservabilityContract(300, 0, 2000, 80, 70, False, True, False)
-    inventory = {"alert_policies": sorted(POLICIES), "log_metrics": sorted(LOG_METRICS)}
-    assert validate_inventory(inventory, contract) == []
-    inventory["alert_policies"] = []
-    assert validate_inventory(inventory, contract)
+def test_names_cannot_prove_deployed_controls(monkeypatch):
+    from setup import observability_inventory as inventory
+
+    minimal = {"alert_policies": sorted(POLICIES), "log_metrics": sorted(LOG_METRICS)}
+    assert inventory.check_resources(minimal, {key: [] for key in inventory.KINDS})
 
 
-def test_production_observability_requires_enabled_notification_channels():
-    contract = ObservabilityContract(300, 0, 2000, 80, 70, False, True, True)
-    inventory = {
-        "alert_policies": sorted(POLICIES),
-        "alert_policy_details": {
-            name: {"enabled": True, "notification_channels": []} for name in POLICIES
-        },
-        "log_metrics": sorted(LOG_METRICS),
-    }
-    missing = validate_inventory(inventory, contract)
-    assert len([item for item in missing if item.startswith("notification_channel:")]) == len(
-        POLICIES
-    )
-
-
-def test_cloud_inventory_is_normalized_without_provider_metadata():
-    inventory = canonical_inventory(
-        [{"displayName": "Policy", "name": "provider-id"}],
-        [{"name": "projects/p/metrics/metric-name"}],
-        [{"displayName": "Uptime", "name": "provider-id"}],
-    )
-    assert inventory == {
-        "alert_policies": ["Policy"],
-        "alert_policy_details": {
-            "Policy": {"enabled": True, "notification_channels": []}
-        },
-        "log_metrics": ["metric-name"],
-        "uptime_checks": ["Uptime"],
-    }
+def test_disabling_log_metrics_removes_dependent_alerts():
+    contract = ObservabilityContract(300, 0, 2000, 80, 70, False, False, False)
+    assert len(contract.manifest()["required_alert_policies"]) == 4
+    assert contract.manifest()["required_log_metrics"] == []
 
 
 def test_phase3_scripts_keep_billable_execution_gated():
@@ -141,7 +113,7 @@ def test_phase3_scripts_keep_billable_execution_gated():
     assert 'require_phase5(args.project, "load")' in load
     assert dr.count("require_phase5") >= 3
     assert "require_phase5" in monitoring
-    assert "--path=/health " in monitoring
+    assert "setup.monitoring_apply" in monitoring
 
 
 def test_phase3_operator_values_are_declared_in_single_env_template():

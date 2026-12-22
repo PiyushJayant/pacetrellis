@@ -58,13 +58,13 @@ def build_evidence(root: Path) -> dict[str, object]:
     guarded_scripts = [root / "setup" / name for name in (
         "load_test.py", "dr_drill.sh", "monitoring.sh", "observability_inventory.py",
         "bigquery_setup.py", "native_bigquery_setup.py", "identity_setup.py",
-        "smoke_test.py", "cdc_reconcile.py", "runtime_probe.py",
+        "smoke_test.py", "cdc_reconcile.py", "runtime_probe.py", "monitoring_apply.py",
     )]
     for script in guarded_scripts:
         entry = {"identity_setup": "configure", "runtime_probe": "probe"}.get(script.stem, "main")
         verify_operator_guard(script, entry)
     guarded_scripts.extend(root / "setup" / name for name in (
-        "cloud_guard.py", "job_guard.py", "phase5.sh", "common.sh",
+        "cloud_guard.py", "job_guard.py", "phase5.sh", "common.sh", "monitoring_spec.py",
     ))
     return {
         "schema_version": 1,

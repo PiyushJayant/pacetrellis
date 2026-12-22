@@ -36,3 +36,11 @@ successful and failed requests, including provider sign-in, refresh, chat and
 worker delivery. Stop validation if identifiers, credentials, raw prompts,
 query text, tool input or output appear. Disable the affected exporter and
 review access and retention before resuming.
+
+## Monitoring drift checks
+
+[The desired resource definitions](../setup/monitoring_spec.py) drive both guarded provisioning and validation. Review the monitoring plan before any approved changes. Set the assistant and Toolbox service names, region, primary and analytics instances. Use full project-scoped notification channel names. When dispatch is enabled, set `WORKER_SERVICE_NAME` and `DISPATCH_QUEUE` for the worker metrics and dashboard. Keep them unset and dispatch disabled while suspended.
+
+To validate synthetic inventory offline, run `python -m setup.observability_contract --inventory FILE` in a synthetic environment. Supply `MONITORING_ASSISTANT_HOST` for uptime checks. The input is an object with six arrays of provider-shaped records named `policies`, `metrics`, `uptime`, `exclusions`, `channels` and `dashboards`. Use [the drift fixtures](../tests/test_inventory_drift.py) as examples. Name-only exports are insufficient. Failure codes use a control group, its zero-based position in the desired list and the failure reason. They omit provider payloads and channel destinations.
+
+The live validator needs a separate Phase 5 window. Check filter scope, metric descriptors, enabled alert policies, trigger, alignment, threshold, duration, uptime endpoint and active channel references. Resolve ambiguous matches and drift before repeating an apply. After configuration passes, independently test delivery, acknowledgements and recovery on each required channel with authorization. Inventory validation cannot prove delivery.
