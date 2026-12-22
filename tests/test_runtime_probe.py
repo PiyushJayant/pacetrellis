@@ -297,3 +297,25 @@ def test_cloud_sdk_launcher_is_resolved_before_execution(monkeypatch):
     monkeypatch.setattr(probe.shutil, "which", lambda name: "sdk/bin/" + name)
     assert probe._command("gcloud", "version") == "ok"
     assert run.call_args.args[0] == ("sdk/bin/gcloud.cmd", "version")
+
+
+def test_private_invoker_token_forwarded_without_leaking_to_gcloud_or_evidence(fake, monkeypatch):
+    _, http = fake
+    invoker = "synthetic.invoker.token"
+    monkeypatch.setenv("ASSISTANT_INVOKER_TOKEN", invoker)
+    orig_run = probe.subprocess.run
+
+    def checked_run(args, **kwargs):
+        assert "ASSISTANT_INVOKER_TOKEN" not in kwargs["env"]
+        assert invoker not in str(args)
+        return orig_run(args, **kwargs)
+
+    monkeypatch.setattr(probe.subprocess, "run", checked_run)
+    result = probe.probe(True)
+    assert result["passed"] and invoker not in str(result)
+    for call in http.return_value.request.call_args_list:
+        assert call.kwargs["headers"]["Authorization"] == "Bearer " + TOKEN
+        assert call.kwargs["headers"]["X-Serverless-Authorization"] == "Bearer " + invoker
+    monkeypatch.setenv("ASSISTANT_INVOKER_TOKEN", "bad token")
+    rejected = probe.probe(True)
+    assert not rejected["passed"] and rejected["failure"] == "gate"

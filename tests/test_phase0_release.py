@@ -519,3 +519,193 @@ gcloud() {
             split += f",app-000={100 - percent}"
         assert "--update-tags=rollback=app-000" in result.stdout
         assert "--to-revisions=" + split == result.stdout.splitlines()[0].split()[-1]
+
+
+def test_production_verify_candidate_uses_serverless_invoker_header(tmp_path):
+    script = r"""
+ENVIRONMENT=production COST_PROFILE=production
+PROJECT_ID=test REGION=region ASSISTANT_SERVICE_NAME=assistant ASSISTANT_SA=app-sa
+APP_MODE=full AUTH_MODE=identity_platform SMOKE_ID_TOKEN=synthetic-user-token
+BIGQUERY_DATASET=test BIGQUERY_CONNECTION_ID=test DEFAULT_TIMEZONE=UTC
+IDENTITY_PLATFORM_PROJECT_ID=test BOOTSTRAP_IDP_SUBJECT=test DEFAULT_TENANT_ID=test
+DEMO_SUBJECT_ID=test TOOLBOX_SERVICE_NAME=toolbox SCRIPT_DIR=stub PYTHON_BIN=python_stub
+ASSISTANT_IMAGE="registry/app@sha256:$(printf '%064d' 1)"
+gcloud() {
+  if [[ "$*" == "run services describe assistant "* && "$*" == *"--format=json" ]]; then
+    printf '{"status":{"traffic":[{"tag":"candidate","revisionName":"assistant-001",'
+    printf '"url":"https://candidate---assistant.example.run.app"}]}}'
+  elif [[ "$*" == "run revisions describe "* ]]; then
+    echo "$ASSISTANT_IMAGE"
+  elif [[ "$*" == "auth print-identity-token --impersonate-service-account="* ]]; then
+    echo synthetic-toolbox-token
+  elif [[ "$*" == "auth print-identity-token --audiences=https://candidate---assistant"* ]]; then
+    echo synthetic-invoker-token
+  else echo https://toolbox.run.app
+  fi
+}
+curl() {
+  [[ "$*" != *"synthetic-toolbox-token"* && "$*" != *"synthetic-invoker-token"* ]] || exit 88
+  if [[ "$*" == *"readyz"* ]]; then
+    header="$(cat)"
+    [[ "$header" == "X-Serverless-Authorization: Bearer synthetic-invoker-token" ]] || exit 89
+    echo '{"ready":true,"loaded_agents":[
+      "task_agent","analytics_agent","notes_agent","calendar_agent"]}'
+  elif [[ "$*" == *"healthz"* ]]; then
+    header="$(cat)"
+    [[ "$header" == "X-Serverless-Authorization: Bearer synthetic-invoker-token" ]] || exit 90
+    echo 404
+  elif [[ "$*" == *"/health"* ]]; then
+    header="$(cat)"
+    [[ "$header" == "X-Serverless-Authorization: Bearer synthetic-invoker-token" ]] || exit 91
+  elif [[ "$*" == *"-H @-"* ]]; then
+    cat >/dev/null
+  else echo 403
+  fi
+}
+python_stub() {
+  if [[ "$1" == stub/smoke_test.py ]]; then
+    [[ "$*" != *"synthetic-user-token"* && "$*" != *"synthetic-invoker-token"* ]]
+    [[ "${ASSISTANT_INVOKER_TOKEN:-}" == "synthetic-invoker-token" ]]
+  else "$TEST_PYTHON" "$@"
+  fi
+}
+verify_candidate
+[[ -z "${assistant_invoker_token:-}" ]]
+"""
+    result = run_functions(tmp_path, script)
+    assert result.returncode == 0, result.stderr
+    assert "synthetic-invoker-token" not in result.stdout + result.stderr
+    assert "synthetic-user-token" not in result.stdout + result.stderr
+    assert "[OK] Candidate verified: assistant-001" in result.stdout
+
+
+def test_smoke_dual_headers_and_invoker_token_validation(monkeypatch):
+    seen = []
+
+    class FakeResponse:
+        def __init__(self, url, body):
+            self._url = url
+            self._body = body
+
+        def geturl(self):
+            return self._url
+
+        def read(self):
+            return self._body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    def fake_urlopen(request, timeout=300):
+        headers = {k.lower(): v for k, v in request.header_items()}
+        seen.append((request.full_url, headers))
+        if request.full_url.endswith("/auth/me") and "authorization" not in headers:
+            raise urllib.error.HTTPError(request.full_url, 401, "unauthorized", {}, None)
+        return FakeResponse(request.full_url, b'{"tenant_id":"t","subject_id":"u"}')
+
+    monkeypatch.setattr(smoke_test.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setenv("SMOKE_ID_TOKEN", "user-jwt")
+    monkeypatch.setenv("ASSISTANT_INVOKER_TOKEN", "invoker-jwt")
+    invoker = smoke_test.pop_invoker_token()
+    assert invoker == "invoker-jwt" and "ASSISTANT_INVOKER_TOKEN" not in os.environ
+    token = smoke_test.verify_smoke_identity(
+        "https://candidate.run.app", {"tenant_id": "t", "subject_id": "u"}, invoker_token=invoker
+    )
+    assert token == "user-jwt"
+    assert seen[0][1]["x-serverless-authorization"] == "Bearer invoker-jwt"
+    assert "authorization" not in seen[0][1]
+    assert seen[1][1]["x-serverless-authorization"] == "Bearer invoker-jwt"
+    assert seen[1][1]["authorization"] == "Bearer user-jwt"
+    monkeypatch.setenv("ASSISTANT_INVOKER_TOKEN", "bad token")
+    with pytest.raises(ValueError, match="ASSISTANT_INVOKER_TOKEN"):
+        smoke_test.pop_invoker_token()
+
+
+def test_production_deploy_and_provision_require_and_bind_web_key_secret():
+    deploy = Path("setup/deploy.sh").read_text(encoding="utf-8")
+    app = deploy.split("deploy_assistant() {")[1].split("setup_analytics() {")[0]
+    assert 'production_release && [[ "${AUTH_MODE}" == "identity_platform"' in app
+    assert '-z "${IDENTITY_PLATFORM_WEB_API_KEY_SECRET:-}"' in app
+    provision = Path("setup/provision.sh").read_text(encoding="utf-8")
+    assert 'gcloud secrets add-iam-policy-binding "${IDENTITY_PLATFORM_WEB_API_KEY_SECRET}"' in (
+        provision
+    )
+    common = Path("setup/common.sh").read_text(encoding="utf-8")
+    assert (
+        "production full Identity Platform mode requires IDENTITY_PLATFORM_WEB_API_KEY_SECRET"
+        in common
+    )
+    assert (
+        "IDENTITY_CONTROLLED_REGISTRATION=true requires an HTTPS IDENTITY_BEFORE_CREATE_URL"
+        in common
+    )
+
+
+def test_common_validate_config_enforces_web_key_secret_and_hook_url(tmp_path):
+    bash = shutil.which("bash")
+    if os.name == "nt":
+        bash = shutil.which(str(Path(os.environ["ProgramFiles"]) / "Git/bin/bash.exe"))
+    if not bash:
+        pytest.skip("Bash is required for common.sh tests")
+    common = Path("setup/common.sh").read_text(encoding="utf-8")
+    helpers = common[common.index("require_boolean() {"):common.index("preflight() {")]
+    base_vars = {
+        "PROJECT_ID": "test-project", "REGION": "us-central1", "ALLOYDB_REGION": "us-central1",
+        "APP_MODE": "full", "ANALYTICS_BACKEND": "federated", "AUTH_MODE": "identity_platform",
+        "ENABLE_DATASTREAM": "false",
+        "ANALYTICS_MAX_RANGE_DAYS": "90", "ANALYTICS_QUERY_TIMEOUT_SECONDS": "30",
+        "ANALYTICS_MAX_BYTES_BILLED": "1073741824", "TAXONOMY_VERSION": "taxonomy_v1",
+        "ENVIRONMENT": "production", "COST_PROFILE": "production",
+        "DEFAULT_TENANT_ID": "11111111-1111-4111-8111-111111111111",
+        "DEMO_SUBJECT_ID": "22222222-2222-4222-8222-222222222222",
+        "LOAD_TEST_TENANT_ID": "11111111-1111-4111-8111-111111111111",
+        "LOAD_TEST_SUBJECT_ID": "22222222-2222-4222-8222-222222222222",
+        "ALLOYDB_CLUSTER": "cluster", "DR_RESTORE_CLUSTER": "cluster-dr-restore",
+        "DR_RESTORE_INSTANCE": "dr-primary", "LOAD_TEST_P95_LIMIT_SECONDS": "5",
+        "LOAD_TEST_P99_LIMIT_SECONDS": "10", "LOAD_TEST_MAX_ERROR_RATE_PERCENT": "1",
+        "LOAD_TEST_FIXTURE_EVENTS": "1000000", "BOOTSTRAP_IDP_SUBJECT": "real-uid",
+        "IDENTITY_PLATFORM_WEB_API_KEY_SECRET": "",
+        "IDENTITY_CONTROLLED_REGISTRATION": "true",
+        "IDENTITY_BEFORE_CREATE_URL": "https://example.invalid/before-create",
+        "IDENTITY_PASSWORD_MIN_LENGTH": "12", "IDENTITY_PASSWORD_MAX_LENGTH": "128",
+        "PYTHON_BIN": Path(sys.executable).as_posix(),
+    }
+    cases = [
+        ({"IDENTITY_PLATFORM_WEB_API_KEY_SECRET": ""}, "IDENTITY_PLATFORM_WEB_API_KEY_SECRET"),
+        (
+            {"IDENTITY_PLATFORM_WEB_API_KEY_SECRET": "bad/secret"},
+            "IDENTITY_PLATFORM_WEB_API_KEY_SECRET",
+        ),
+        (
+            {
+                "IDENTITY_PLATFORM_WEB_API_KEY_SECRET": "idp-web-key",
+                "IDENTITY_BEFORE_CREATE_URL": "",
+            },
+            "IDENTITY_BEFORE_CREATE_URL",
+        ),
+        (
+            {
+                "IDENTITY_PLATFORM_WEB_API_KEY_SECRET": "idp-web-key",
+                "IDENTITY_BEFORE_CREATE_URL": "http://example.invalid/hook",
+            },
+            "IDENTITY_BEFORE_CREATE_URL",
+        ),
+        (
+            {
+                "IDENTITY_PLATFORM_WEB_API_KEY_SECRET": "idp-web-key",
+                "IDENTITY_BEFORE_CREATE_URL": "https://user:pass@example.invalid/hook",
+            },
+            "IDENTITY_BEFORE_CREATE_URL",
+        ),
+    ]
+    for overrides, expected in cases:
+        assignments = "\n".join(f'export {k}="{v}"' for k, v in {**base_vars, **overrides}.items())
+        script = f"set -euo pipefail\n{assignments}\n{helpers}\nvalidate_config\n"
+        result = subprocess.run(
+            [bash, "--noprofile", "--norc", "-s"], input=script, cwd=tmp_path,
+            text=True, capture_output=True, timeout=15,
+        )
+        assert result.returncode != 0 and expected in result.stderr, (overrides, result.stderr)

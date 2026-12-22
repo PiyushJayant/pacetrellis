@@ -445,6 +445,11 @@ deploy_assistant() {
     echo "Error: no numeric pseudonymization secret version is available." >&2
     exit 1
   }
+  if production_release && [[ "${AUTH_MODE}" == "identity_platform" && "${APP_MODE}" == "full" &&
+        -z "${IDENTITY_PLATFORM_WEB_API_KEY_SECRET:-}" ]]; then
+    echo "Error: production full Identity Platform mode requires IDENTITY_PLATFORM_WEB_API_KEY_SECRET." >&2
+    return 1
+  fi
   if [[ -n "${IDENTITY_PLATFORM_WEB_API_KEY_SECRET:-}" ]]; then
     [[ "${IDENTITY_PLATFORM_WEB_API_KEY_SECRET}" =~ ^[A-Za-z0-9_-]{1,255}$ ]] || return 1
     web_key_version="$(secret_version "${IDENTITY_PLATFORM_WEB_API_KEY_SECRET}")"
@@ -811,18 +816,43 @@ verify_candidate() {
     curl -fsS -H @- "${toolbox_url}" >/dev/null
   unset identity_token
 
-  local health_status readiness_file
-  health_status="$(curl -sS -o /dev/null -w '%{http_code}' "${assistant_url}/healthz")"
-  if [[ "${health_status}" == "404" ]]; then
-    # Google Front End reserves exact /healthz on run.app services.
-    curl -fsS "${assistant_url}/health" >/dev/null
-  elif [[ "${health_status}" != "200" ]]; then
-    echo "Error: candidate liveness failed with HTTP ${health_status}." >&2
-    exit 1
+  local health_status readiness_file assistant_invoker_token=""
+  if production_release; then
+    assistant_invoker_token="$(gcloud auth print-identity-token \
+      --audiences="${assistant_url}")"
+    [[ -n "${assistant_invoker_token}" && ! "${assistant_invoker_token}" =~ [[:space:]] ]] || {
+      unset assistant_invoker_token
+      echo "Error: failed to acquire private candidate invoker token." >&2
+      exit 1
+    }
+    health_status="$(printf 'X-Serverless-Authorization: Bearer %s\n' "${assistant_invoker_token}" | \
+      curl -sS -o /dev/null -w '%{http_code}' -H @- "${assistant_url}/healthz")"
+    if [[ "${health_status}" == "404" ]]; then
+      # Google Front End reserves exact /healthz on run.app services.
+      printf 'X-Serverless-Authorization: Bearer %s\n' "${assistant_invoker_token}" | \
+        curl -fsS -H @- "${assistant_url}/health" >/dev/null
+    elif [[ "${health_status}" != "200" ]]; then
+      unset assistant_invoker_token
+      echo "Error: candidate liveness failed with HTTP ${health_status}." >&2
+      exit 1
+    fi
+    readiness_file="$(mktemp)"
+    trap 'rm -f "${readiness_file}"' RETURN
+    printf 'X-Serverless-Authorization: Bearer %s\n' "${assistant_invoker_token}" | \
+      curl -fsS -H @- "${assistant_url}/readyz" >"${readiness_file}"
+  else
+    health_status="$(curl -sS -o /dev/null -w '%{http_code}' "${assistant_url}/healthz")"
+    if [[ "${health_status}" == "404" ]]; then
+      # Google Front End reserves exact /healthz on run.app services.
+      curl -fsS "${assistant_url}/health" >/dev/null
+    elif [[ "${health_status}" != "200" ]]; then
+      echo "Error: candidate liveness failed with HTTP ${health_status}." >&2
+      exit 1
+    fi
+    readiness_file="$(mktemp)"
+    trap 'rm -f "${readiness_file}"' RETURN
+    curl -fsS "${assistant_url}/readyz" >"${readiness_file}"
   fi
-  readiness_file="$(mktemp)"
-  trap 'rm -f "${readiness_file}"' RETURN
-  curl -fsS "${assistant_url}/readyz" >"${readiness_file}"
   "${PYTHON_BIN}" - "${readiness_file}" "${APP_MODE}" <<'PY'
 import json, sys
 data = json.load(open(sys.argv[1], encoding="utf-8"))
@@ -839,7 +869,8 @@ PY
   else
     assistant_smoke_arg+=(--analytics-only)
   fi
-  SMOKE_ID_TOKEN="${SMOKE_ID_TOKEN:-}" "${PYTHON_BIN}" "${SCRIPT_DIR}/smoke_test.py" \
+  SMOKE_ID_TOKEN="${SMOKE_ID_TOKEN:-}" ASSISTANT_INVOKER_TOKEN="${assistant_invoker_token}" \
+    "${PYTHON_BIN}" "${SCRIPT_DIR}/smoke_test.py" \
     --project="${PROJECT_ID}" --region="${REGION}" \
     --toolbox-url="${toolbox_url}" --service-account="${ASSISTANT_SA}" \
     "${assistant_smoke_arg[@]}" --dataset="${BIGQUERY_DATASET}" \
@@ -849,6 +880,7 @@ PY
     --bootstrap-subject="${BOOTSTRAP_IDP_SUBJECT}" \
     --tenant-id="${DEFAULT_TENANT_ID}" \
     --demo-subject-id="${DEMO_SUBJECT_ID}"
+  unset assistant_invoker_token
   [[ "$(candidate_target)" == "${target}" ]] || {
     echo "Error: candidate changed during verification." >&2
     exit 1

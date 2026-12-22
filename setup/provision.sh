@@ -163,6 +163,15 @@ gcloud secrets add-iam-policy-binding "${PSEUDONYMIZATION_SECRET}" \
 gcloud secrets add-iam-policy-binding "${PSEUDONYMIZATION_SECRET}" \
   --project="${PROJECT_ID}" --member="serviceAccount:${ASSISTANT_SA}" \
   --role=roles/secretmanager.secretAccessor --condition=None --quiet >/dev/null
+if [[ -n "${IDENTITY_PLATFORM_WEB_API_KEY_SECRET:-}" ]]; then
+  [[ "${IDENTITY_PLATFORM_WEB_API_KEY_SECRET}" =~ ^[A-Za-z0-9_-]{1,255}$ ]] || {
+    echo "Error: IDENTITY_PLATFORM_WEB_API_KEY_SECRET must be a valid Secret Manager name." >&2
+    exit 1
+  }
+  gcloud secrets add-iam-policy-binding "${IDENTITY_PLATFORM_WEB_API_KEY_SECRET}" \
+    --project="${PROJECT_ID}" --member="serviceAccount:${ASSISTANT_SA}" \
+    --role=roles/secretmanager.secretAccessor --condition=None --quiet >/dev/null
+fi
 gcloud secrets add-iam-policy-binding "${PSEUDONYMIZATION_SECRET}" \
   --project="${PROJECT_ID}" --member="serviceAccount:${MIGRATION_SA}" \
   --role=roles/secretmanager.secretAccessor --condition=None --quiet >/dev/null
