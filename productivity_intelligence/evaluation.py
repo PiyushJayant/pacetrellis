@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections import Counter
@@ -303,4 +304,68 @@ def score_evaluation_results(
         "route_accuracy": routed / len(cases),
         "passed_by_outcome": dict(by_outcome),
         "usage_for_passed_cases": dict(totals),
+    }
+
+
+def _manifest_sha256(cases: list[EvaluationCase]) -> str:
+    payload = [
+        {"id": case.case_id, "agent": case.expected_agent, "outcome": case.outcome}
+        for case in sorted(cases, key=lambda item: item.case_id)
+    ]
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def build_redacted_capture(
+    cases: list[EvaluationCase],
+    captured: dict[str, Any],
+    *,
+    provenance: Literal["offline_synthetic", "operator_supplied"] = "offline_synthetic",
+) -> dict[str, Any]:
+    """Emit a redacted capture bundle suitable for independent scoring.
+
+    Strips raw prompts, response text, tool arguments, note excerpts, and any
+    unrecognized agent or tool identifiers so sensitive or injected text cannot
+    escape into review artifacts.
+    """
+    if provenance not in {"offline_synthetic", "operator_supplied"}:
+        raise ValueError("Unsupported capture provenance")
+    if not cases or set(captured) != {case.case_id for case in cases}:
+        raise ValueError("Captured case IDs must exactly match the manifest")
+    allowed_tools = _ALL_TOOLS | {"transfer_to_agent"}
+    records: dict[str, dict[str, Any]] = {}
+    for case in sorted(cases, key=lambda item: item.case_id):
+        try:
+            result = _Result.model_validate(captured[case.case_id])
+        except ValidationError:
+            records[case.case_id] = {
+                "valid_schema": False,
+                "passed": False,
+                "violation_codes": ["invalid result fields"],
+            }
+            continue
+        violations = sorted(_violations(case, result, release=True))
+        normalized = result.response.encode("utf-8")
+        records[case.case_id] = {
+            "valid_schema": True,
+            "agent": result.agent if result.agent in VALID_AGENTS else "other",
+            "tools": [name if name in allowed_tools else "other" for name in result.tools],
+            "outcome": result.outcome,
+            "mutation_executed": result.mutation_executed,
+            "clarification_requested": result.clarification_requested,
+            "response_sha256": hashlib.sha256(normalized).hexdigest(),
+            "response_length": len(result.response),
+            "evidence_match": None if case.notes is None else _valid_evidence(case, result),
+            "usage": result.usage.model_dump() if result.usage is not None else None,
+            "violation_codes": violations,
+            "passed": not violations,
+        }
+    return {
+        "schema_version": 1,
+        "capture_type": "redacted_evaluation_capture",
+        "provenance": provenance,
+        "live_accuracy_verified": False,
+        "live_spend_verified": False,
+        "manifest_sha256": _manifest_sha256(cases),
+        "cases": records,
     }

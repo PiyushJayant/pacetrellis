@@ -267,3 +267,56 @@ def test_invalid_transport_config_is_intercepted_and_unused_hold_settled(monkeyp
     assert local.request_budget.get().tool_stop == "invalid_model_config"
     assert store.await_args.args[0] == "quota_settle"
     assert store.await_args.args[1]["tokens"] == 0
+
+
+def test_interrupted_stream_and_ambiguous_provider_error_retain_full_hold(monkeypatch):
+    actor = RequestIdentity(uuid4(), uuid4(), "test", "issuer", "member")
+    operations = []
+
+    def invoke(tenant_id, subject_id, operation, payload):
+        data = json.loads(payload)
+        operations.append((operation, data))
+        if operation == "quota_reserve":
+            return json.dumps([{"result": json.dumps({"admitted": True})}])
+        return json.dumps([{"result": json.dumps(
+            {"settled": data["final"], "tokens": data["tokens"]}
+        )}])
+
+    monkeypatch.setattr(runtime_store, "_tools", {"quota_command": invoke})
+
+    class FailingStreamModel(BaseLlm):
+        async def generate_content_async(self, llm_request, stream=False):
+            yield usage(5, partial=True)
+            raise RuntimeError("stream interrupted")
+
+    async def run():
+        runner = InMemoryRunner(
+            app_name="stream_fail",
+            agent=LlmAgent(
+                name="root", model=FailingStreamModel(model="offline"),
+                before_model_callback=[local.check_model_budget, quota.reserve_model],
+                after_model_callback=[local.record_model_usage, quota.settle_model],
+            ),
+        )
+        try:
+            user = str(actor.subject_id)
+            session = await runner.session_service.create_session(
+                app_name="stream_fail", user_id=user
+            )
+            with pytest.raises(RuntimeError, match="stream interrupted"):
+                async for _ in runner.run_async(
+                    user_id=user, session_id=session.id,
+                    new_message=types.Content(role="user", parts=[types.Part(text="hi")]),
+                ):
+                    pass
+        finally:
+            await runner.close()
+
+    with identity_scope(actor):
+        asyncio.run(run())
+    assert operations[0][0] == "quota_reserve"
+    assert operations[0][1]["tokens"] == quota.settings.agent_max_total_tokens
+    for op, payload in operations[1:]:
+        assert op == "quota_settle"
+        assert payload["final"] is False
+        assert payload["tokens"] > 0

@@ -12,6 +12,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from productivity_intelligence.evaluation import (  # noqa: E402
+    build_redacted_capture,
     load_evaluation_cases,
     read_evaluation_json,
     score_evaluation_results,
@@ -30,6 +31,11 @@ def main() -> None:
         type=Path,
         help="Optional JSON object keyed by evaluation case ID.",
     )
+    parser.add_argument(
+        "--redacted-out",
+        type=Path,
+        help="Optional path to write a redacted capture bundle for independent scoring.",
+    )
     args = parser.parse_args()
 
     try:
@@ -37,11 +43,19 @@ def main() -> None:
     except (OSError, ValueError):
         raise SystemExit("Invalid evaluation manifest.") from None
     if args.results is None:
+        if args.redacted_out is not None:
+            raise SystemExit("--redacted-out requires --results.")
         print(f"[OK] Validated {len(cases)} deterministic evaluation cases")
         return
 
     try:
-        score = score_evaluation_results(cases, read_evaluation_json(args.results))
+        captured = read_evaluation_json(args.results)
+        score = score_evaluation_results(cases, captured)
+        if args.redacted_out is not None:
+            redacted = build_redacted_capture(cases, captured, provenance="operator_supplied")
+            args.redacted_out.write_text(
+                json.dumps(redacted, sort_keys=True, indent=2) + "\n", encoding="utf-8"
+            )
     except (OSError, ValueError):
         raise SystemExit("Invalid capture or case IDs differ from the manifest.") from None
     print(json.dumps(score, sort_keys=True))
