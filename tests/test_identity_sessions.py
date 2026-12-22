@@ -208,3 +208,116 @@ def test_disabled_route_and_cross_site_posts_never_exchange_credentials(auth, mo
         session_api, "settings", replace(session_api.settings, identity_platform_web_api_key="")
     )
     assert client.post("/auth/sign-in", json=LOGIN).status_code == 503
+
+
+@pytest.mark.parametrize(("token_realm", "account_realm", "expected"), [
+    ("", "realm-a", 401),
+    ("realm-b", "realm-a", 401),
+    ("realm-a", "realm-b", 401),
+    ("realm-a", "", 401),
+    ("realm-a", "realm-a", 200),
+])
+def test_realm_mismatch_is_rejected_at_token_and_account_checks(
+    auth, monkeypatch, token_realm, account_realm, expected,
+):
+    client, state = auth
+    configured = replace(
+        identity.settings,
+        auth_mode="identity_platform",
+        identity_platform_tenant_id="realm-a",
+        identity_platform_web_api_key="test-key",
+    )
+    for module in (identity, identity_provider, session_api):
+        monkeypatch.setattr(module, "settings", configured)
+
+    def token(*args, **kwargs):
+        firebase = {"tenant": token_realm} if token_realm else {}
+        return {
+            "iss": f"https://securetoken.google.com/{configured.identity_platform_project_id}",
+            "sub": "account", "auth_time": state["auth_time"],
+            "firebase": firebase, **state["signed"],
+        }
+
+    def admin(action, **payload):
+        assert action == "lookup"
+        user = {
+            "localId": "account", "customAttributes": json.dumps(state["claims"]),
+            "validSince": "0", "disabled": False,
+        }
+        if account_realm:
+            user["tenantId"] = account_realm
+        return {"users": [user]}
+
+    monkeypatch.setattr(identity.id_token, "verify_firebase_token", token)
+    monkeypatch.setattr(provider, "_admin", admin)
+    response = client.post("/decision", headers={"Authorization": "Bearer session"})
+    assert response.status_code == expected
+
+
+def test_orphan_claims_confer_no_access_and_block_cross_tenant_invite(auth, monkeypatch):
+    client, state = auth
+    other_tenant = str(uuid.uuid4())
+    state.update(revoked=True, claims={"app_tenant_id": other_tenant, "app_role": "member"})
+    state["signed"] = state["claims"].copy()
+    assert client.post("/decision", headers={"Authorization": "Bearer session"}).status_code == 403
+    ops = []
+
+    def invitation(operation, **fields):
+        ops.append(operation)
+        assert operation == "prepare"
+        return {"tenant_id": TENANT, "role": "member"}
+
+    monkeypatch.setattr(membership_store, "invitation", invitation)
+    response = client.post("/auth/sign-in", json={**LOGIN, "invitation_id": INVITE})
+    assert response.status_code == 409
+    assert ops == ["prepare"]
+    assert state["claims"]["app_tenant_id"] == other_tenant
+
+
+@pytest.mark.parametrize("failure_mode", ["lookup_503", "adc_error"])
+def test_provider_outage_denies_protected_routes_and_refresh(monkeypatch, auth, failure_mode):
+    client, _ = auth
+    if failure_mode == "lookup_503":
+        resp = MagicMock(status_code=503)
+        session = MagicMock()
+        session.__enter__.return_value = session
+        session.post.return_value = resp
+        monkeypatch.setattr(identity_provider.google.auth, "default", lambda **kw: ("adc", None))
+        monkeypatch.setattr(identity_provider, "AuthorizedSession", lambda _: session)
+        admin_fn = identity_provider.IdentityPlatform._admin.__get__(provider)
+        monkeypatch.setattr(provider, "_admin", admin_fn)
+    else:
+        def boom(**kwargs):
+            raise identity.GoogleAuthError("provider offline")
+
+        monkeypatch.setattr(identity_provider.google.auth, "default", boom)
+        admin_fn = identity_provider.IdentityPlatform._admin.__get__(provider)
+        monkeypatch.setattr(provider, "_admin", admin_fn)
+    assert client.post("/decision", headers={"Authorization": "Bearer session"}).status_code == 503
+    assert client.post("/auth/refresh", json={"refresh_token": "rotate"}).status_code == 503
+
+
+@pytest.mark.parametrize(("db_role", "expected"), [
+    ("viewer", 403), ("member", 403), ("admin", 200), ("owner", 200),
+])
+def test_tenant_admin_route_uses_database_role_not_claimed_owner(
+    monkeypatch, db_role, expected,
+):
+    from productivity_intelligence import tenant_admin
+
+    configured = replace(identity.settings, auth_mode="identity_platform")
+    for module in (identity, tenant_admin):
+        monkeypatch.setattr(module, "settings", configured)
+    claimed = identity.RequestIdentity(
+        uuid.UUID(TENANT), uuid.uuid4(), "account", "issuer", "owner", claimed_role="owner",
+    )
+    monkeypatch.setattr(identity._verifier, "verify", lambda _: claimed)
+    monkeypatch.setattr(membership_store, "authorize", lambda **_: db_role)
+    monkeypatch.setattr(membership_store, "list_members", lambda *_a, **_kw: [])
+    app = FastAPI()
+    app.middleware("http")(identity.identity_middleware)
+    app.include_router(tenant_admin.router)
+    response = TestClient(app).get(
+        "/api/tenant/members", headers={"Authorization": "Bearer valid"}
+    )
+    assert response.status_code == expected

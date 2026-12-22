@@ -107,3 +107,5 @@ provider errors and trace redaction before admitting real users. Current
 [HTTP tests](../tests/test_identity_sessions.py) use a provider double.
 [Integration tests](../tests/test_invitation_postgres.py) exercise the actual
 Toolbox statements, SQL policy, actor revocation, expiry and replay on PostgreSQL.
+See [Phase 1 identity, tenancy and permissions](PHASE_1_IDENTITY_ACCESS.md) for
+the credential/endpoint separation map, private-route probe contract and SQL/IAM matrix.

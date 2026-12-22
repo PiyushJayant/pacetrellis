@@ -232,3 +232,20 @@ def test_concurrent_demotion_and_revocation_cannot_remove_both_owners():
             competing.execute("SELECT tenant_actor_role(%s, %s)", (TENANT, ADMIN))
             assert competing.fetchone()[0] == "owner"
             second.rollback()
+
+
+@pytest.mark.parametrize("actor_role", ["viewer", "member"])
+def test_viewer_and_peer_member_cannot_administer_or_escalate(actor_role):
+    with operational_database() as connection:
+        cursor = app_cursor(connection)
+        cursor.execute(PROVISION, (TENANT, OWNER, OTHER, "peer", actor_role))
+        assert cursor.fetchone()[2] == actor_role
+        rejected(cursor, "SELECT * FROM list_tenant_members(%s, %s)", (TENANT, OTHER))
+        rejected(cursor, PROVISION, (TENANT, OTHER, OTHER, "peer", "owner"))
+        rejected(cursor, PROVISION, (TENANT, OTHER, MEMBER, "member", "viewer"))
+        rejected(cursor, UPDATE, (TENANT, OTHER, OTHER, "admin"))
+        rejected(cursor, UPDATE, (TENANT, OTHER, MEMBER, "viewer"))
+        rejected(cursor, REVOKE, (TENANT, OTHER, MEMBER))
+        rejected(cursor, REQUEST, (TENANT, OTHER, MEMBER))
+        cursor.execute("SELECT tenant_actor_role(%s, %s)", (TENANT, OTHER))
+        assert cursor.fetchone()[0] == actor_role

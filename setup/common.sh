@@ -290,6 +290,21 @@ validate_config() {
     echo "Error: BOOTSTRAP_IDP_SUBJECT is still a placeholder." >&2
     return 1
   fi
+  if [[ ( "${ENVIRONMENT,,}" == "production" || "${COST_PROFILE,,}" == "production" ) &&
+        "${AUTH_MODE}" == "identity_platform" && "${APP_MODE}" == "full" ]]; then
+    [[ "${IDENTITY_PLATFORM_WEB_API_KEY_SECRET:-}" =~ ^[A-Za-z0-9_-]{1,255}$ ]] || {
+      echo "Error: production full Identity Platform mode requires IDENTITY_PLATFORM_WEB_API_KEY_SECRET." >&2
+      return 1
+    }
+  fi
+  if [[ "${AUTH_MODE}" == "identity_platform" &&
+        "${IDENTITY_CONTROLLED_REGISTRATION}" == "true" ]]; then
+    "${PYTHON_BIN}" -c \
+      'import os, urllib.parse; u=urllib.parse.urlsplit(os.getenv("IDENTITY_BEFORE_CREATE_URL","").strip()); assert u.scheme=="https" and bool(u.hostname) and u.username is None' || {
+      echo "Error: IDENTITY_CONTROLLED_REGISTRATION=true requires an HTTPS IDENTITY_BEFORE_CREATE_URL without credentials." >&2
+      return 1
+    }
+  fi
   [[ "${COST_PROFILE}" == "demo" || "${COST_PROFILE}" == "lean" ||
       "${COST_PROFILE}" == "production" ]] || {
     echo "Error: COST_PROFILE must be demo, lean, or production." >&2

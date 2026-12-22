@@ -50,7 +50,10 @@ def _command(*args: str) -> str:
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-        env={key: value for key, value in os.environ.items() if key != "SMOKE_ID_TOKEN"},
+        env={
+            key: value for key, value in os.environ.items()
+            if key not in {"SMOKE_ID_TOKEN", "ASSISTANT_INVOKER_TOKEN"}
+        },
     ).stdout.strip()
 
 
@@ -124,13 +127,14 @@ def _candidate(sha: str) -> tuple[str, str, str]:
     return revision, url.removeprefix("https://"), checksum
 
 
-def _read(host: str, path: str, token: str) -> tuple[int, bytes]:
+def _read(host: str, path: str, token: str, invoker_token: str = "") -> tuple[int, bytes]:
     # HTTPSConnection makes exactly one request. Never follow a redirect with a bearer token.
+    headers = {"Authorization": "Bearer " + token, "Accept": "application/json"}
+    if invoker_token:
+        headers["X-Serverless-Authorization"] = "Bearer " + invoker_token
     conn = HTTPSConnection(host, timeout=5)
     try:
-        conn.request(
-            "GET", path, headers={"Authorization": "Bearer " + token, "Accept": "application/json"}
-        )
+        conn.request("GET", path, headers=headers)
         response = conn.getresponse()
         if response.status != 200 or response.headers.get_content_type() != "application/json":
             return response.status, b""
@@ -251,6 +255,9 @@ def probe(execute: bool = False) -> dict:
         token = os.environ["SMOKE_ID_TOKEN"]
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,8192}", token):
             raise ValueError()
+        invoker_token = os.getenv("ASSISTANT_INVOKER_TOKEN", "")
+        if invoker_token and not re.fullmatch(r"[A-Za-z0-9_.-]{1,8192}", invoker_token):
+            raise ValueError()
         limit = int(os.environ["MONITORING_P95_LATENCY_MS"])
         if not 0 < limit <= 5000:
             raise ValueError()
@@ -276,7 +283,7 @@ def probe(execute: bool = False) -> dict:
         for path in PATHS:
             failure = "transport"
             start = time.monotonic()
-            status, raw = _read(target[1], path, token)
+            status, raw = _read(target[1], path, token, invoker_token)
             elapsed = round((time.monotonic() - start) * 1000, 3)
             check = {"path": path, "status": status, "valid": False, "latency_ms": elapsed}
             result["checks"].append(check)

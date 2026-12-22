@@ -74,8 +74,17 @@ def identity_token(service_account: str, audience: str) -> str:
     return result.stdout.strip()
 
 
+def pop_invoker_token() -> str:
+    """Read and clear the optional Cloud Run invoker token for private routes."""
+    token = os.environ.pop("ASSISTANT_INVOKER_TOKEN", "").strip()
+    if token and any(c.isspace() for c in token):
+        raise ValueError("ASSISTANT_INVOKER_TOKEN must not contain whitespace")
+    return token
+
+
 def request_json(
-    url: str, *, method: str = "GET", payload: object | None = None, token: str = ""
+    url: str, *, method: str = "GET", payload: object | None = None, token: str = "",
+    invoker_token: str = "",
 ) -> Any:
     data = json.dumps(payload).encode() if payload is not None else None
     request = urllib.request.Request(
@@ -84,6 +93,8 @@ def request_json(
         method=method,
         headers={"Content-Type": "application/json"},
     )
+    if invoker_token:
+        request.add_unredirected_header("X-Serverless-Authorization", f"Bearer {invoker_token}")
     if token:
         request.add_unredirected_header("Authorization", f"Bearer {token}")
     with urllib.request.urlopen(request, timeout=300) as response:
@@ -93,29 +104,35 @@ def request_json(
     return json.loads(body) if body else None
 
 
-def verify_smoke_identity(assistant_url: str, expected: dict[str, str]) -> str:
+def verify_smoke_identity(
+    assistant_url: str, expected: dict[str, str], *, invoker_token: str = ""
+) -> str:
     """Check the public boundary and the intended principal before synthetic writes."""
     token = os.environ.pop("SMOKE_ID_TOKEN", "").strip()
     if not token or any(c.isspace() for c in token):
         raise ValueError("A fresh SMOKE_ID_TOKEN is required")
+    if invoker_token and any(c.isspace() for c in invoker_token):
+        raise ValueError("ASSISTANT_INVOKER_TOKEN must not contain whitespace")
     if not assistant_url.startswith("https://"):
         raise ValueError("Authenticated smoke requires an HTTPS candidate URL")
     endpoint = f"{assistant_url.rstrip('/')}/auth/me"
+    invoker_kwargs = {"invoker_token": invoker_token} if invoker_token else {}
     try:
-        request_json(endpoint)
+        request_json(endpoint, **invoker_kwargs)
     except urllib.error.HTTPError as error:
         if error.code != 401:
             raise
     else:
         raise RuntimeError("Candidate accepted a request without end-user authentication")
-    principal = request_json(endpoint, token=token)
+    principal = request_json(endpoint, token=token, **invoker_kwargs)
     if not isinstance(principal, dict) or any(principal.get(k) != v for k, v in expected.items()):
         raise RuntimeError("Smoke identity does not match the configured tenant and subject")
     return token
 
 
 def verify_chat_tool_completion(
-    assistant_url: str, marker: str | None, *, user_id: str, token: str
+    assistant_url: str, marker: str | None, *, user_id: str, token: str,
+    invoker_token: str = "",
 ) -> None:
     # Never give the expected synthetic title to the model in the prompt.
     prompt = (
@@ -128,7 +145,8 @@ def verify_chat_tool_completion(
         f"{assistant_url.rstrip('/')}/apps/productivity_intelligence/users/"
         f"{user_id}/sessions/{session_id}"
     )
-    request_json(session_url, method="POST", payload={}, token=token)
+    invoker_kwargs = {"invoker_token": invoker_token} if invoker_token else {}
+    request_json(session_url, method="POST", payload={}, token=token, **invoker_kwargs)
     try:
         events = request_json(
             f"{assistant_url.rstrip('/')}/run",
@@ -144,6 +162,7 @@ def verify_chat_tool_completion(
                 },
                 "streaming": False,
             },
+            **invoker_kwargs,
         )
         if not isinstance(events, list) or any(event.get("errorCode") for event in events):
             raise RuntimeError("Chat execution failed")
@@ -166,7 +185,7 @@ def verify_chat_tool_completion(
         if violations:
             raise RuntimeError(f"Chat response contract violations: {violations}")
     finally:
-        request_json(session_url, method="DELETE", token=token)
+        request_json(session_url, method="DELETE", token=token, **invoker_kwargs)
 
 
 def main() -> None:
@@ -210,14 +229,16 @@ def main() -> None:
         "tenant_id": str(uuid.UUID(args.tenant_id)),
         "subject_id": str(subject_id),
     }
+    invoker_token = pop_invoker_token()
+    invoker_kwargs = {"invoker_token": invoker_token} if invoker_token else {}
     user_token = (
-        verify_smoke_identity(args.assistant_url, bound_identity)
+        verify_smoke_identity(args.assistant_url, bound_identity, **invoker_kwargs)
         if args.auth_mode == "identity_platform"
         else ""
     )
     if args.analytics_only:
         verify_chat_tool_completion(
-            args.assistant_url, None, user_id=str(subject_id), token=user_token
+            args.assistant_url, None, user_id=str(subject_id), token=user_token, **invoker_kwargs
         )
         print("[OK] Analytics conversational smoke passed")
         return
