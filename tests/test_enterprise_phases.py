@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from setup.migration_runner import discover_migrations
 
 def test_migrations_are_ordered_unique_and_checksummed():
     migrations = discover_migrations(Path("setup"))
-    assert [item.version for item in migrations] == [
+    released = [
         "0001_baseline",
         "0002_privacy_taxonomy",
         "0003_tenant_membership_lifecycle",
@@ -52,7 +53,11 @@ def test_migrations_are_ordered_unique_and_checksummed():
         "0037_calendar_review",
         "0038_session_summaries",
     ]
-    assert all(len(item.checksum) == 64 for item in migrations)
+    assert [item.version for item in migrations[:len(released)]] == released
+    for number, item in enumerate(migrations, start=1):
+        prefix, separator, name = item.version.partition("_")
+        assert prefix == f"{number:04d}" and separator and name
+        assert item.checksum == hashlib.sha256(item.sql.encode()).hexdigest()
 
 
 def test_phase3_migration_contains_privacy_and_taxonomy_contracts():

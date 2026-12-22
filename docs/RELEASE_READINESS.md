@@ -1,6 +1,18 @@
 # Release readiness
 
-## Current working tree through 0038
+[Phase 0 release baseline](PHASE_0_BASELINE.md) records the merged inputs, warning triage, migration history and offline acceptance decision.
+
+## Phase 0 local acceptance rerun · 22 December 2026
+
+**HOLD pending independent review and sign-off.** On `codex/phase-0-release-baseline` at `cc3e2491b65fe9e8205cee67ab1ae3ab5c65e6c0` (unchanged source, pins and migrations 0001–0038), a complete Linux x86_64 Python 3.11.18 wheel cache (159 wheels) resolved the earlier blocked offline installation. All Phase 0 checks passed—including `pip check`, `setup.verify_environment`, Ruff, mypy (80 files), disposable PostgreSQL 16.16 with ownership verification, sandboxed Chrome, the full suite (**1,586 passed, 0 failed, 0 errors, 0 skips, 15 warnings, 93% coverage**), evaluation contracts (22 cases), offline Phase 3 evidence, plan-mode runtime probe (`passed=false`, `cloud_accessed=false`), ShellCheck, Bash/Node syntax, YAML (8 files), Markdown links (23 files), Gitleaks (history and working tree), `pip-audit` on runtime and migration requirements (0 known vulnerabilities) and all four local Docker image builds and offline inspections. See the [full rerun record, caveats and cleanup verification](PHASE_0_BASELINE.md#offline-acceptance-rerun--22-december-2026). No GCP calls, credentials or remote workflows ran; live suspension remains unverified and Phase 1 has not started.
+
+## Merged baseline through 0038 · 22 December 2026
+
+**Production on hold.** [Merge e50cfcd](https://github.com/PiyushJayant/productivity-intelligence-platform/commit/e50cfcd11f12d02b4c8c56b829f94b7194a58dc9) includes the nine offline hardening packages. [CI for that commit](https://github.com/PiyushJayant/productivity-intelligence-platform/actions/runs/51052534156/job/157627992291) passed on Python 3.11 with PostgreSQL 16 and headless Chrome: 1,579 tests passed, 15 warnings, 93% statement coverage of `main` and `productivity_intelligence`. The run also built four local images. This evidence applies only to that commit. It does not establish live behavior, the current cloud state or cost.
+
+Follow the [feature freeze and completion plan](IMPLEMENTATION_PHASES.md). Phase 5 is the authorization mechanism. Only Phase 11 may contain live or billable activity, with separate approval for each operation. No new phase is signed off by this entry.
+
+## Historical pre-merge working tree through 0038
 
 **Production remains on hold.** The [nine offline packages](OFFLINE_HARDENING.md) start from merged master [15eb059](https://github.com/PiyushJayant/productivity-intelligence-platform/commit/15eb0595c832623f0154b4f7bc778bb443db7637). Migrations 0001–0034 are unchanged. The ordered template digest through 0038 is `8dab73cb2d8d1f7b1718bc0a86fc2f3f3feafbca68ce60dfbbff69f9e791b428`. The previous merge's CI applies only to that revision. Review the current local evidence separately. Use the [stage procedure](ROLLOUT.md) and [operator checklist](OPERATOR_CHECKLIST.md) for any future authorized window.
 

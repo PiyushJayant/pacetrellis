@@ -28,10 +28,18 @@ def test_database_identifier_is_strictly_validated():
             quote_identifier(invalid)
 
 
-@pytest.mark.parametrize("dimensions", [768, 512, None], ids=["ok", "bad-vector", "unsafe-role"])
-def test_only_emit_verified_evidence_after_postchecks(monkeypatch, tmp_path, capsys, dimensions):
-    evidence = tmp_path / "evidence.json"
-    monkeypatch.setenv("MIGRATION_EVIDENCE_PATH", str(evidence))
+def test_invalid_templates_stop_before_database_bootstrap(monkeypatch):
+    discovery = MagicMock(side_effect=ValueError("damaged templates"))
+    connector = MagicMock()
+    monkeypatch.setattr(migrate, "discover_migrations", discovery)
+    monkeypatch.setattr(migrate, "Connector", connector)
+    with pytest.raises(ValueError, match="damaged templates"):
+        migrate.main()
+    connector.assert_not_called()
+
+
+@pytest.fixture
+def migration_settings(monkeypatch):
     values = {
         "ALLOYDB_DATABASE": "postgres",
         "ALLOYDB_USER": "app",
@@ -45,6 +53,30 @@ def test_only_emit_verified_evidence_after_postchecks(monkeypatch, tmp_path, cap
         "DEFAULT_TENANT_ID": "11111111-1111-4111-8111-111111111111",
     }
     monkeypatch.setattr(migrate, "required", lambda name: values.get(name, "fixture"))
+
+
+def test_invalid_history_stops_before_role_bootstrap(monkeypatch, migration_settings):
+    connector = MagicMock()
+    connection = connector.connect.return_value
+    cursor = connection.cursor.return_value
+    cursor.fetchone.return_value = None
+    cursor.fetchall.return_value = [("9999_unexpected", "0" * 64)]
+    monkeypatch.setattr(migrate, "Connector", lambda: connector)
+    with pytest.raises(RuntimeError, match="newer than this image"):
+        migrate.main()
+    statements = [call.args[0] for call in cursor.execute.call_args_list]
+    assert "pg_advisory_lock" in statements[0]
+    assert not any("CREATE ROLE" in sql or "ALTER ROLE" in sql for sql in statements)
+    connection.close.assert_called_once()
+    connector.close.assert_called_once()
+
+
+@pytest.mark.parametrize("dimensions", [768, 512, None], ids=["ok", "bad-vector", "unsafe-role"])
+def test_only_emit_verified_evidence_after_postchecks(
+    monkeypatch, tmp_path, capsys, dimensions, migration_settings
+):
+    evidence = tmp_path / "evidence.json"
+    monkeypatch.setenv("MIGRATION_EVIDENCE_PATH", str(evidence))
     connector = MagicMock()
     connection = connector.connect.return_value
     cursor = connection.cursor.return_value

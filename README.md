@@ -2,7 +2,9 @@
 
 Use the assistant to organize personal tasks, notes and calendar events. The authenticated console turns owned tasks into a goal, checks progress and proposes study slots for approval. Reports summarize personal activity within the retained history.
 
-**Start with [the architecture](docs/ARCHITECTURE.md), [the implementation plan from Phase 0](docs/IMPLEMENTATION_PHASES.md) and [the verification record](docs/RELEASE_READINESS.md).** The offline hardening builds on merged master `15eb059` and adds migrations 0035–0038. The [handoff](docs/OFFLINE_HARDENING.md) covers compatibility and local testing. Live rollout remains approval-gated. Use synthetic data for testing.
+**Feature freeze · Cloud execution on hold.** Follow the [release completion plan](docs/IMPLEMENTATION_PHASES.md) from Phase 0. Phases 0–10 are local only. Phase 11 is the sole window for cloud access and any billable activity, with explicit approval required for each action. Phase 5 is the authorization control, not permission to deploy. Keep billing and services suspended. The cloud commands below are reference material only.
+
+The [architecture](docs/ARCHITECTURE.md) and [verification record](docs/RELEASE_READINESS.md) describe the application through migration 0038. The [offline hardening work](docs/OFFLINE_HARDENING.md) was merged in `e50cfcd`. Use synthetic data for testing.
 
 ## Architecture
 
@@ -85,7 +87,7 @@ python -m setup.phase3_validate
 pip-audit -r requirements.txt
 ```
 
-Use the [disposable database instructions](docs/IMPLEMENTATION_PHASES.md#local-acceptance-sequence) for the PostgreSQL tests. Set `TEST_CHROMIUM` to a headless Chrome executable to include the two browser scenarios. Unit tests disable dotenv loading. Provider transports and embedding functions are simulated locally.
+During the freeze use the [offline acceptance sequence](docs/IMPLEMENTATION_PHASES.md#local-acceptance-sequence) with cached dependencies and a disposable PostgreSQL database. Set `TEST_CHROMIUM` to a headless Chrome executable to include the browser suite. Unit tests disable dotenv loading. Provider transports and embedding functions are simulated locally.
 
 Container validation
 

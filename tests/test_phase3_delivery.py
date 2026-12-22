@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from migration_fixtures import FakeCursor
 
 from setup.dr_contract import DrPlan, result_evidence
 from setup.load_test import LoadTestContract, evaluate
@@ -12,30 +13,6 @@ from setup.observability_contract import (
     POLICIES,
     ObservabilityContract,
 )
-
-
-class FakeCursor:
-    def __init__(self, history: dict[str, str] | None = None, fail_sql: str = ""):
-        self.history = history or {}
-        self.rows: list[tuple[str, str]] = []
-        self.operations: list[str] = []
-        self.fail_sql = fail_sql
-
-    def execute(self, operation: str, args=...) -> None:
-        normalized = operation.strip()
-        self.operations.append(normalized)
-        if normalized.startswith("SELECT version, checksum"):
-            self.rows = sorted(self.history.items())
-        elif normalized.startswith("INSERT INTO schema_migrations"):
-            self.history[args[0]] = args[1]
-        elif normalized == self.fail_sql:
-            raise RuntimeError("simulated migration failure")
-
-    def fetchone(self):
-        return self.rows[0] if self.rows else None
-
-    def fetchall(self):
-        return self.rows
 
 
 def migration(version: str, sql: str = "SELECT 1") -> Migration:

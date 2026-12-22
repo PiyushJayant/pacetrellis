@@ -41,6 +41,9 @@ def quote_identifier(value: str, setting: str = "ALLOYDB_DATABASE") -> str:
 
 def main() -> None:
     instance_uri = approved_instance_uri("migrate")
+    # Check the exact templates we will render before credentials or bootstrap DDL.
+    setup_dir = Path(__file__).parent
+    templates = discover_migrations(setup_dir)
     database = required("ALLOYDB_DATABASE")
     admin_user = required("ADMIN_DB_USER")
     app_user = required("ALLOYDB_USER")
@@ -128,6 +131,8 @@ def main() -> None:
         # Hold the runner's reentrant session lock through role bootstrap, the
         # before/after plans and all postchecks. Closing the connection releases it.
         cursor.execute("SELECT pg_advisory_lock(hashtext('productivity_schema_migrations'))")
+        # History uses template checksums, independent of role and tenant substitution.
+        initial_plan = plan_migrations(cursor, templates)
         role_identifiers = {
             app_user: quote_identifier(app_user, "ALLOYDB_USER"),
             analytics_user: quote_identifier(analytics_user, "ANALYTICS_DB_USER"),
@@ -170,8 +175,7 @@ def main() -> None:
             "productivity_cdc": role_identifiers[cdc_user],
         }
         migrations = []
-        setup_dir = Path(__file__).parent
-        for migration in discover_migrations(setup_dir):
+        for migration in templates:
             sql = migration.sql
             for placeholder, value in replacements.items():
                 sql = sql.replace(placeholder, value)
@@ -183,7 +187,6 @@ def main() -> None:
                     migration.checksum,
                 )
             )
-        initial_plan = plan_migrations(cursor, migrations)
         completed = apply_migrations(cursor, migrations)
         final_plan = plan_migrations(cursor, migrations)
         if final_plan.pending:

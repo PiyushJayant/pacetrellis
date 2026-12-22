@@ -1,21 +1,57 @@
+import shutil
 from pathlib import Path
 
 import pytest
+from migration_fixtures import MERGED_BASELINES, FakeCursor
 
 from setup import verify_environment
-from setup.migration_runner import discover_migrations, migration_manifest_sha256, plan_migrations
+from setup.migration_runner import (
+    apply_migrations,
+    discover_migrations,
+    migration_manifest_sha256,
+    plan_migrations,
+)
 
 
 def test_merged_runtime_history_is_immutable():
     migrations = discover_migrations(Path("setup"))
-    # Merged master at 15eb059, including the original runtime and grants.
-    assert migration_manifest_sha256(migrations[:34]) == (
-        "a0611e7737ff03082ba6004868e6e268b8b2f163a8a0799196830057cf991517"
-    )
-    # Digest of the 22 raw, unrendered migrations at a6ac79e (merged PR #1).
-    assert migration_manifest_sha256(migrations[:22]) == (
-        "a37f6777ab0e555ae2a632292ec7dd14b8eaece121c71239eb076d96f1b48709"
-    )
+    for count, digest in MERGED_BASELINES:
+        assert migration_manifest_sha256(migrations[:count]) == digest
+
+
+@pytest.fixture
+def released_setup(tmp_path):
+    # Keep synthetic suffix tests independent of any later real migrations.
+    (tmp_path / "migrations").mkdir()
+    for item in discover_migrations(Path("setup"))[:38]:
+        shutil.copyfile(item.path, tmp_path / item.path.relative_to("setup"))
+    return tmp_path
+
+
+@pytest.mark.parametrize("change", ["edit", "remove"])
+def test_fresh_install_rejects_damaged_release_templates(released_setup, change):
+    last = released_setup / "migrations/0038_session_summaries.sql"
+    if change == "edit":
+        last.write_text("SELECT 1;", encoding="utf-8")
+    else:
+        last.unlink()
+    with pytest.raises(ValueError, match="history through 0038"):
+        discover_migrations(released_setup)
+
+
+def test_only_a_consecutive_suffix_can_follow_the_release(released_setup):
+    folder = released_setup / "migrations"
+    (folder / "0040_second.sql").write_text("SELECT 2;", encoding="utf-8")
+    with pytest.raises(ValueError, match="expected migration 0039"):
+        discover_migrations(released_setup)
+    (folder / "0039_first.sql").write_text("SELECT 1;", encoding="utf-8")
+    migrations = discover_migrations(released_setup)
+    cursor = FakeCursor({item.version: item.checksum for item in migrations[:38]})
+    plan = plan_migrations(cursor, migrations)
+    assert plan.pending == ("0039_first", "0040_second")
+    assert plan.manifest_sha256 == migration_manifest_sha256(migrations)
+    assert apply_migrations(cursor, migrations) == list(plan.pending)
+    assert apply_migrations(cursor, migrations) == []
 
 
 @pytest.mark.parametrize("name", ["0002_duplicate.sql", "0004_gap.sql", "bad.sql", "0003_.sql"])
@@ -29,18 +65,20 @@ def test_migration_inventory_refuses_unordered_or_unrecognized_sql(tmp_path, nam
         discover_migrations(tmp_path)
 
 
-def test_migration_runner_rejects_missing_history_even_when_checksums_match():
-    migrations = discover_migrations(Path("setup"))[:3]
-
-    class Cursor:
-        def execute(self, *args):
-            pass
-
-        def fetchall(self):
-            return [(item.version, item.checksum) for item in migrations[::2]]
-
-    with pytest.raises(RuntimeError, match="gap"):
-        plan_migrations(Cursor(), migrations)
+@pytest.mark.parametrize("error", ["gap", "changed after application", "newer than this image"])
+def test_invalid_database_history_stops_before_applying_sql(error):
+    migrations = discover_migrations(Path("setup"))
+    history = {item.version: item.checksum for item in migrations[:38]}
+    if error == "gap":
+        del history["0037_calendar_review"]
+    elif error == "changed after application":
+        history["0038_session_summaries"] = "0" * 64
+    else:
+        history["9999_unexpected"] = "0" * 64
+    cursor = FakeCursor(history)
+    with pytest.raises(RuntimeError, match=error):
+        apply_migrations(cursor, migrations)
+    assert "BEGIN" not in cursor.operations
 
 
 def test_offline_pin_check_includes_nested_requirements_and_missing_extras(tmp_path, monkeypatch):

@@ -1,4 +1,6 @@
-# Phase 5 and 11 operator checklist
+# Phase 11 operator checklist
+
+Under the [feature freeze](IMPLEMENTATION_PHASES.md), Phase 5 is the authorization mechanism tested offline. This checklist belongs exclusively to Phase 11. The window must include authority and time to clean up and return to suspension, including on failure. No live action is currently authorized.
 
 **Production remains on hold.** Keep billing disabled, AlloyDB suspended, service minima at zero and all dispatch, schedules and CDC off. Preserve `ENABLE_BILLABLE_PHASE=false`, `BILLING_ACK=NOT_ACKNOWLEDGED` and `ALLOYDB_ACTIVATION_POLICY=NEVER`. No command in this checklist authorizes spending, sending an invitation, modifying IAM, running a drill or moving traffic. Obtain separate approval for the specific project, action, budget, operator and time window before each live operation.
 
