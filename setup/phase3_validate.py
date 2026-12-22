@@ -59,6 +59,7 @@ def build_evidence(root: Path) -> dict[str, object]:
         "load_test.py", "dr_drill.sh", "monitoring.sh", "observability_inventory.py",
         "bigquery_setup.py", "native_bigquery_setup.py", "identity_setup.py",
         "smoke_test.py", "cdc_reconcile.py", "runtime_probe.py", "monitoring_apply.py",
+        "stage_gate.py",
     )]
     for script in guarded_scripts:
         entry = {"identity_setup": "configure", "runtime_probe": "probe"}.get(script.stem, "main")

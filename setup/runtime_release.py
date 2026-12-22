@@ -21,24 +21,50 @@ def _require(condition: bool) -> None:
         raise ValueError("Evidence rejected")
 
 
+def _exact_fields(data: object, expected: set[str]) -> None:
+    """Only the documented fields for this evidence version may enter the gate."""
+    _require(isinstance(data, dict) and set(data) == expected)
+
+
 def _unique(pairs: list[tuple[str, object]]) -> dict:
     result = dict(pairs)
     _require(len(result) == len(pairs))
     return result
 
 
-def _load(path: Path, kind: str, now: datetime, age: timedelta, version: int = 1) -> dict:
-    _require(path.is_file() and path.stat().st_size <= 65536)
-    data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique)
-    _require(isinstance(data, dict) and data["evidence_type"] == kind)
+def _finite(text: str) -> float:
+    value = float(text)
+    _require(math.isfinite(value))
+    return value
+
+
+def _load(
+    source: Path | bytes, kind: str, now: datetime, age: timedelta, version: int, fields: set[str],
+) -> dict:
+    # Staged deployments supply the exact bytes whose digest was independently verified.
+    if isinstance(source, Path):
+        _require(source.is_file() and not source.is_symlink())
+        with source.open("rb") as stream:
+            source = stream.read(65537)
+    _require(len(source) <= 65536)
+    data = json.loads(
+        source.decode("utf-8"), object_pairs_hook=_unique,
+        parse_float=_finite, parse_constant=_finite,
+    )
+    _exact_fields(data, {"schema_version", "evidence_type", "generated_at"} | fields)
+    _require(data["evidence_type"] == kind)
     _require(type(data["schema_version"]) is int and data["schema_version"] == version)
     generated = datetime.fromisoformat(data["generated_at"])
     _require(generated.tzinfo is not None and now - age <= generated <= now)
     return data
 
 
-def _probe(path: Path, revision: str, commit: str, now: datetime) -> None:
-    data = _load(path, "runtime_probe", now, timedelta(hours=1), version=PROBE_VERSION)
+def _probe(path: Path | bytes, revision: str, commit: str, now: datetime) -> None:
+    data = _load(path, "runtime_probe", now, timedelta(hours=1), PROBE_VERSION, {
+        "mode", "cloud_accessed", "cloud_change_performed", "release_sha",
+        "release_manifest_sha256", "migration_manifest_sha256", "candidate_revision",
+        "latency_limit_ms", "paths", "checks", "passed", "failure",
+    })
     _require(RESOURCE_ID.fullmatch(revision) is not None and revision != "offline-candidate")
     _require(revision.startswith(os.environ["ASSISTANT_SERVICE_NAME"] + "-"))
     _require(re.fullmatch("[a-f0-9]{40}", commit) is not None and commit != "0" * 40)
@@ -55,14 +81,21 @@ def _probe(path: Path, revision: str, commit: str, now: datetime) -> None:
     _require(type(limit) is int and 0 < limit <= ceiling)
     _require(data["paths"] == list(PATHS) and isinstance(data["checks"], list))
     for expected, check in zip(PATHS, data["checks"], strict=True):
-        _require(isinstance(check, dict) and check["path"] == expected and check["valid"] is True)
+        _exact_fields(check, {"path", "valid", "status", "latency_ms"})
+        _require(check["path"] == expected and check["valid"] is True)
         _require(type(check["status"]) is int and check["status"] == 200)
         elapsed = check["latency_ms"]
         _require(type(elapsed) in (int, float) and math.isfinite(elapsed) and 0 <= elapsed <= limit)
 
 
-def _restore(path: Path, commit: str, now: datetime) -> None:
-    data = _load(path, "disaster_recovery_result", now, timedelta(days=30), version=2)
+def _restore(path: Path | bytes, commit: str, now: datetime) -> None:
+    data = _load(path, "disaster_recovery_result", now, timedelta(days=30), 2, {
+        "release_sha", "project", "region", "source_cluster", "source_instance",
+        "restore_cluster", "restore_instance", "operation", "operation_id",
+        "measured_rto_seconds", "measured_rpo_seconds", "recovery_verified",
+        "status", "violations", "targets",
+    })
+    _exact_fields(data["targets"], {"rto_seconds", "rpo_seconds"})
     _require(data["release_sha"] == commit)
     for field, setting in (
         ("project", "GOOGLE_CLOUD_PROJECT"),

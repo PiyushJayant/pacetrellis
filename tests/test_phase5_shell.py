@@ -195,3 +195,24 @@ def test_configuration_cannot_issue_or_change_approval(tmp_path, assignment):
     result, calls = invoke(tmp_path, "setup/phase5.sh", "plan", "unset PHASE5_ACTIVE\n" + fixture)
     assert result.returncode == 1 and "execution markers" in result.stderr
     assert not calls
+
+
+@pytest.mark.parametrize("bad", ["", "missing", "unapproved", "percent", "run", "legacy"])
+def test_promotion_wrapper_checks_full_stage_shape_before_contact(tmp_path, bad):
+    for kind in ("change", "baseline", "load", "restore", "probe"):
+        if bad != "missing" or kind != "load":
+            (tmp_path / f"{kind}.json").write_text("{}")
+    hashes = f"ROLLOUT_BASELINE_SHA256={'a' * 64} ROLLOUT_CHANGE_SHA256={'b' * 64}"
+    values = {
+        "run": ". -1 25", "percent": ". 22 10", "legacy": "probe.json restore.json",
+    }.get(bad, ". 22 25")
+    result, calls = invoke(
+        tmp_path, "setup/phase5.sh", "runtime-promote " + values,
+        hashes if bad != "unapproved" else "unset ROLLOUT_CHANGE_SHA256",
+    )
+    if bad:
+        assert result.returncode and calls == []
+    else:
+        assert result.returncode == 0, result.stderr
+        assert calls[-1] == "child fixture/deploy.sh runtime-promote . 22 25 true " \
+            "test-project runtime-promote"

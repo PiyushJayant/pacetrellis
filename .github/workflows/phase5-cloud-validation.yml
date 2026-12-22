@@ -1,4 +1,5 @@
 name: Phase 5 - Billing-gated cloud validation
+run-name: Phase 5 ${{ inputs.action }} at ${{ github.sha }}
 
 on:
   workflow_dispatch:
@@ -7,11 +8,17 @@ on:
         description: Approved Phase 5 action
         required: true
         type: choice
-        options: [identity, provision, build, migrate, deploy, verify, promote, rollback, native, load, monitoring-plan, monitoring-validate, dr-plan, dr-ha, dr-pitr, dr-cleanup, full]
+        options: [identity, provision, build, migrate, deploy, verify, promote, runtime-probe, runtime-promote, rollback, native, load, monitoring-plan, monitoring-validate, dr-plan, dr-ha, dr-pitr, dr-cleanup, full]
       build_run_id:
-        description: Approved build run ID for migrate, deploy, verify or promote at this commit
+        description: Successful build or full run at this commit for migration, deployment, verification, probe or promotion
         required: false
         type: string
+      percent:
+        description: Approved candidate traffic percentage for runtime-promote only
+        type: choice
+        default: none
+        required: true
+        options: [none, '5', '25', '100']
       revision:
         description: Explicit prior assistant revision for rollback
         required: false
@@ -32,6 +39,36 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
+      - name: Validate approved action and stage
+        shell: bash
+        env:
+          APPROVED_ACTION: ${{ inputs.action }}
+          PERCENT: ${{ inputs.percent }}
+          PRIVATE_REPOSITORY: ${{ github.event.repository.private }}
+          REVISION: ${{ inputs.revision }}
+        run: |
+          set -euo pipefail
+          case "$APPROVED_ACTION" in
+            identity|provision|build|migrate|deploy|verify|promote|runtime-probe|runtime-promote|rollback|native|load|monitoring-plan|monitoring-validate|dr-plan|dr-ha|dr-pitr|dr-cleanup|full) ;;
+            *) echo "Unexpected workflow action." >&2; exit 2 ;;
+          esac
+          if [[ "$APPROVED_ACTION" == runtime-promote ]]; then
+            [[ "$PERCENT" =~ ^(5|25|100)$ ]] || {
+              echo "Select exactly one approved traffic stage." >&2
+              exit 2
+            }
+          else
+            [[ "$PERCENT" == none ]]
+          fi
+          if [[ "$APPROVED_ACTION" == runtime-probe && "$PRIVATE_REPOSITORY" != true ]]; then
+            echo "Probe evidence requires a private repository or a separately approved local probe." >&2
+            exit 2
+          fi
+          if [[ "$APPROVED_ACTION" == rollback ]]; then
+            [[ "$REVISION" =~ ^[a-z][a-z0-9-]{0,61}[a-z0-9]$ ]]
+          else
+            [[ -z "$REVISION" ]]
+          fi
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -42,19 +79,25 @@ jobs:
       - name: Install deployment dependencies
         run: python -m pip install -r requirements-setup.txt
       - name: Require the approved build ID
-        if: contains(fromJSON('["migrate","deploy","verify","promote"]'), inputs.action)
+        if: contains(fromJSON('["migrate","deploy","verify","promote","runtime-probe","runtime-promote"]'), inputs.action)
+        shell: bash
         env:
           BUILD_RUN_ID: ${{ inputs.build_run_id }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           [[ "$BUILD_RUN_ID" =~ ^[1-9][0-9]*$ ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID" |
-            jq -e --arg sha "$GITHUB_SHA" '
+            jq -e --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" --arg id "$BUILD_RUN_ID" '
+              (.id | tostring) == $id and .repository.full_name == $repo and
+              .head_repository.full_name == $repo and .status == "completed" and
               .head_sha == $sha and .event == "workflow_dispatch" and
               .path == ".github/workflows/phase5-cloud-validation.yml" and
-              .conclusion == "success"'
+              (.display_title == ("Phase 5 build at " + $sha) or
+               .display_title == ("Phase 5 full at " + $sha)) and
+              .conclusion == "success"' >/dev/null
       - name: Download the commit-specific release manifest
-        if: contains(fromJSON('["migrate","deploy","verify","promote"]'), inputs.action)
+        if: contains(fromJSON('["migrate","deploy","verify","promote","runtime-probe","runtime-promote"]'), inputs.action)
         uses: actions/download-artifact@v6
         with:
           name: release-${{ github.sha }}
@@ -62,8 +105,43 @@ jobs:
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/approved-release
       - name: Install only the manifest
-        if: contains(fromJSON('["migrate","deploy","verify","promote"]'), inputs.action)
-        run: install -m 600 "$RUNNER_TEMP/approved-release/release-manifest.txt" release-manifest.txt
+        if: contains(fromJSON('["migrate","deploy","verify","promote","runtime-probe","runtime-promote"]'), inputs.action)
+        shell: bash
+        run: |
+          manifest="$RUNNER_TEMP/approved-release/release-manifest.txt"
+          [[ -f "$manifest" && ! -L "$manifest" ]]
+          install -m 600 "$manifest" release-manifest.txt
+      - name: Materialize protected rollout evidence
+        if: inputs.action == 'runtime-promote'
+        shell: bash
+        env:
+          ROLLOUT_BASELINE_JSON: ${{ secrets.ROLLOUT_BASELINE_JSON }}
+          ROLLOUT_CHANGE_JSON: ${{ secrets.ROLLOUT_CHANGE_JSON }}
+          ROLLOUT_PROBE_JSON: ${{ secrets.ROLLOUT_PROBE_JSON }}
+          ROLLOUT_RESTORE_JSON: ${{ secrets.ROLLOUT_RESTORE_JSON }}
+          ROLLOUT_LOAD_JSON: ${{ secrets.ROLLOUT_LOAD_JSON }}
+          ROLLOUT_BASELINE_SHA256: ${{ secrets.ROLLOUT_BASELINE_SHA256 }}
+          ROLLOUT_CHANGE_SHA256: ${{ secrets.ROLLOUT_CHANGE_SHA256 }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          export -n ROLLOUT_BASELINE_JSON ROLLOUT_CHANGE_JSON ROLLOUT_PROBE_JSON
+          export -n ROLLOUT_RESTORE_JSON ROLLOUT_LOAD_JSON ROLLOUT_BASELINE_SHA256 ROLLOUT_CHANGE_SHA256
+          [[ -n "$ROLLOUT_BASELINE_JSON" && -n "$ROLLOUT_CHANGE_JSON" && -n "$ROLLOUT_PROBE_JSON" ]]
+          [[ -n "$ROLLOUT_RESTORE_JSON" && -n "$ROLLOUT_LOAD_JSON" ]]
+          [[ "$ROLLOUT_BASELINE_SHA256" =~ ^[0-9a-f]{64}$ && "$ROLLOUT_CHANGE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          bundle="$RUNNER_TEMP/approved-rollout"
+          mkdir -m 700 "$bundle"
+          printf '%s' "$ROLLOUT_BASELINE_JSON" > "$bundle/baseline.json"
+          printf '%s' "$ROLLOUT_CHANGE_JSON" > "$bundle/change.json"
+          printf '%s' "$ROLLOUT_PROBE_JSON" > "$bundle/probe.json"
+          printf '%s' "$ROLLOUT_RESTORE_JSON" > "$bundle/restore.json"
+          printf '%s' "$ROLLOUT_LOAD_JSON" > "$bundle/load.json"
+          unset ROLLOUT_BASELINE_JSON ROLLOUT_CHANGE_JSON ROLLOUT_PROBE_JSON ROLLOUT_RESTORE_JSON ROLLOUT_LOAD_JSON
+          cd "$bundle"
+          printf '%s  baseline.json\n%s  change.json\n' "$ROLLOUT_BASELINE_SHA256" "$ROLLOUT_CHANGE_SHA256" |
+            sha256sum --check --status
       - uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
@@ -77,27 +155,38 @@ jobs:
           umask 077
           printf '%s' "${PHASE5_ENV_FILE}" > .env
       - name: Execute approved billing-gated action
+        if: inputs.action != 'runtime-promote' && inputs.action != 'runtime-probe'
         shell: bash
         env:
           APPROVED_ACTION: ${{ inputs.action }}
           REVISION: ${{ inputs.revision }}
           SMOKE_ID_TOKEN: ${{ contains(fromJSON('["verify","promote","full"]'), inputs.action) && secrets.SMOKE_ID_TOKEN || '' }}
-          RUNTIME_RESTORE_JSON: ${{ inputs.action == 'promote' && secrets.RUNTIME_RESTORE_JSON || '' }}
         run: |
-          if [[ "$APPROVED_ACTION" == "promote" ]]; then
-            umask 077
-            [[ -n "$RUNTIME_RESTORE_JSON" ]] || {
-              echo "Missing approved RUNTIME_RESTORE_JSON evidence" >&2
-              exit 1
-            }
-            printf '%s' "$RUNTIME_RESTORE_JSON" > "$RUNNER_TEMP/runtime-restore.json"
-            unset RUNTIME_RESTORE_JSON
-            bash setup/phase5.sh runtime-probe "$RUNNER_TEMP/runtime-probe.json"
-            bash setup/phase5.sh runtime-promote "$RUNNER_TEMP/runtime-probe.json" \
-              "$RUNNER_TEMP/runtime-restore.json"
+          if [[ "$APPROVED_ACTION" == rollback ]]; then
+            bash setup/phase5.sh rollback "$REVISION"
           else
-            bash setup/phase5.sh "$APPROVED_ACTION" "$REVISION"
+            bash setup/phase5.sh "$APPROVED_ACTION"
           fi
+      - name: Probe the approved candidate
+        if: inputs.action == 'runtime-probe' && github.event.repository.private
+        shell: bash
+        env:
+          SMOKE_ID_TOKEN: ${{ secrets.SMOKE_ID_TOKEN }}
+        run: |
+          umask 077
+          bash setup/phase5.sh runtime-probe "$RUNNER_TEMP/probe.json" >/dev/null
+      - name: Apply one independently approved stage
+        if: inputs.action == 'runtime-promote'
+        shell: bash
+        env:
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+          PERCENT: ${{ inputs.percent }}
+          ROLLOUT_BASELINE_SHA256: ${{ secrets.ROLLOUT_BASELINE_SHA256 }}
+          ROLLOUT_CHANGE_SHA256: ${{ secrets.ROLLOUT_CHANGE_SHA256 }}
+          SMOKE_ID_TOKEN: ${{ secrets.SMOKE_ID_TOKEN }}
+        run: |
+          bundle="$RUNNER_TEMP/approved-rollout"
+          bash setup/phase5.sh runtime-promote "$bundle" "$BUILD_RUN_ID" "$PERCENT"
       - name: Publish release manifest
         if: inputs.action == 'build' || inputs.action == 'full'
         uses: actions/upload-artifact@v6
@@ -106,3 +195,16 @@ jobs:
           path: release-manifest.txt
           if-no-files-found: error
           retention-days: 30
+      - name: Transfer private probe evidence for review
+        if: inputs.action == 'runtime-probe' && github.event.repository.private
+        uses: actions/upload-artifact@v6
+        with:
+          name: runtime-probe-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/probe.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: Remove temporary approval evidence
+        if: always() && (inputs.action == 'runtime-promote' || inputs.action == 'runtime-probe')
+        shell: bash
+        run: |
+          rm -f -- "$RUNNER_TEMP/probe.json" "$RUNNER_TEMP/approved-rollout/"{baseline,change,probe,restore,load}.json

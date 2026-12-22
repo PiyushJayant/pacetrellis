@@ -47,7 +47,19 @@ case "${ACTION}" in
   cdc-reconcile) [[ $# == 4 && -n "$2" && -n "$3" && -n "$4" ]] || {
     echo "Expected a start date, end date and output path." >&2; exit 2;
   } ;;
-  runtime-promote) [[ $# == 3 && -f "$2" && -f "$3" ]] || exit 2 ;;
+  runtime-promote)
+    [[ $# == 4 && -d "$2" && "$3" =~ ^[1-9][0-9]*$ && "$4" =~ ^(5|25|100)$ &&
+       "${ROLLOUT_BASELINE_SHA256:-}" =~ ^[0-9a-f]{64}$ &&
+       "${ROLLOUT_CHANGE_SHA256:-}" =~ ^[0-9a-f]{64}$ ]] || {
+      echo "Expected reviewed bundle, build ID, approved percent and two independent hashes." >&2
+      exit 2
+    }
+    for evidence in baseline change probe restore load; do
+      [[ -f "$2/$evidence.json" && ! -L "$2/$evidence.json" ]] || {
+        echo "Missing or unsafe rollout evidence file." >&2; exit 2;
+      }
+    done
+    ;;
   runtime-probe) [[ $# -le 2 ]] || { echo "Expected at most one output path." >&2; exit 2; } ;;
   *) [[ $# -le 1 ]] || { echo "Unexpected Phase 5 arguments." >&2; exit 2; } ;;
 esac
@@ -67,7 +79,7 @@ Usage: setup/phase5.sh ACTION
   toolbox, assistant, lifecycle, analytics  run the named deployment step
   verify     run authenticated cloud smoke tests
   runtime-probe [OUTPUT_PATH]  check the approved candidate's authenticated runtime reads
-  runtime-promote PROBE_JSON RESTORE_JSON  validate evidence, smoke test and promote
+  runtime-promote BUNDLE BUILD_RUN_ID PERCENT  validate and execute one approved stage
   promote    smoke and promote a non-production candidate only
   rollback   send traffic to the explicit prior revision (production requires the rollback tag)
   security   provision enabled CMEK and VPC-SC controls
@@ -123,7 +135,7 @@ EOF
     require_command gcloud
     require_phase5_acknowledgement
     validate_config
-    SMOKE_ID_TOKEN="${SMOKE_ID_TOKEN:-}" bash "${SCRIPT_DIR}/deploy.sh" runtime-promote "$2" "$3"
+    SMOKE_ID_TOKEN="${SMOKE_ID_TOKEN:-}" bash "${SCRIPT_DIR}/deploy.sh" runtime-promote "$2" "$3" "$4"
     ;;
   runtime-probe)
     export -n SMOKE_ID_TOKEN

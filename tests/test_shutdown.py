@@ -1,0 +1,344 @@
+"""Exercise the real shutdown functions against a stateful CLI double only."""
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from setup import shutdown
+
+ROOT = Path(__file__).resolve().parents[1]
+NOW = datetime(2030, 1, 7, 8, tzinfo=UTC)
+ENV = {
+    "SCRIPT_DIR": (ROOT / "setup").as_posix(),
+    "PYTHON_BIN": Path(sys.executable).as_posix(),
+    "PROJECT_ID": "test-project", "GOOGLE_CLOUD_PROJECT": "test-project",
+    "REGION": "us-central1", "ALLOYDB_REGION": "us-central1",
+    "ALLOYDB_CLUSTER": "cluster", "ALLOYDB_INSTANCE": "primary", "ALLOYDB_READ_POOL": "pool",
+    "ALLOYDB_STATE_TIMEOUT_SECONDS": "10", "ENABLE_ALLOYDB_READ_POOL": "false",
+    "ASSISTANT_SERVICE_NAME": "assistant", "TOOLBOX_SERVICE_NAME": "toolbox",
+    "LIFECYCLE_JOB_NAME": "cycle", "PRIVACY_JOB_NAME": "privacy", "MIGRATION_JOB_NAME": "migrate",
+    "WORKER_SERVICE_NAME": "worker", "DISPATCH_QUEUE": "work", "DISPATCH_SCHEDULER_NAME": "scan",
+    "ENABLE_WORKFLOW_DISPATCH": "false", "ENVIRONMENT": "demo", "COST_PROFILE": "demo",
+    "ENABLE_BILLABLE_PHASE": "false", "BILLING_ACK": "NOT_ACKNOWLEDGED",
+    "ALLOYDB_ACTIVATION_POLICY": "NEVER", "FAIL": "none",
+}
+EVIDENCE = {
+    "observed_at": NOW.isoformat().replace("+00:00", "Z"), "schema_version": 1,
+    "project": "test-project", "region": "us-central1", "scheduler": "scan", "queue": "work",
+    "worker": "worker", "worker_revisions": ["worker-001"], "dispatch_toolbox": "toolbox-dispatch",
+    "scheduler_paused": True, "queue_paused": True, "dispatch_disabled": True, "in_flight": 0,
+    "active_writes": 0, "leases_reconciled": True,
+}
+
+
+def evidence(tmp_path, **changes):
+    path = tmp_path / "drain.json"
+    data = json.dumps({**EVIDENCE, **changes}).encode()
+    path.write_bytes(data)
+    return dict(ENV, SHUTDOWN_DRAIN_PATH=path.as_posix(),
+                SHUTDOWN_DRAIN_SHA256=hashlib.sha256(data).hexdigest())
+
+
+DOUBLE = r"""
+set -euo pipefail
+gcloud() {
+  echo "$*" >>calls
+  [[ "$*" == *"--project=test-project"* ]] || return 91
+  if [[ "$*" == *"$FAIL"* ]]; then echo '[]'; return 92; fi
+  local state role first name prefix=projects/test-project/locations/us-central1
+  case "$1 $2 $3" in
+    "run services list")
+      echo '[{"metadata":{"name":"assistant"}},{"metadata":{"name":"toolbox"}}'
+      if [[ -n "$WORKER_SERVICE_NAME" ]]; then
+        echo ',{"metadata":{"name":"worker"}},{"metadata":{"name":"toolbox-dispatch"}}'
+      fi
+      echo ']' ;;
+    "scheduler jobs list")
+      first=true
+      echo '['
+      for name in scan cycle-resume cycle-suspend privacy-retention unrelated; do
+        state=ENABLED
+        if [[ -e paused-$name ]]; then state=PAUSED; fi
+        if [[ "$first" != true ]]; then echo ,; fi
+        printf '{"name":"%s/jobs/%s","state":"%s"}' "$prefix" "$name" "$state"
+        first=false
+      done
+      echo ']' ;;
+    "scheduler jobs pause") : >"paused-$4" ;;
+    "scheduler jobs describe") [[ "$4" == cycle-resume ]] ;;
+    "scheduler jobs resume") : >"resumed-$4" ;;
+    "tasks queues list")
+      state=RUNNING
+      if [[ -e paused-work ]]; then state=PAUSED; fi
+      printf '[{"name":"%s/queues/work","state":"%s"}]' "$prefix" "$state" ;;
+    "tasks queues pause") : >"paused-$4" ;;
+    "run services get-iam-policy")
+      if [[ -e "$4-allUsers" && -e "$4-allAuthenticatedUsers" ]]; then
+        echo '{"etag":"opaque"}'
+      else
+        echo '{"bindings":[{"role":"roles/run.invoker",
+          "members":["allUsers","allAuthenticatedUsers"]}]}'
+      fi ;;
+    "run services remove-iam-policy-binding")
+      for role in allUsers allAuthenticatedUsers; do
+        if [[ "$*" == *"--member=$role "* ]]; then : >"$4-$role"; fi
+      done ;;
+    "run services describe")
+      echo '{"metadata":{"name":"'"$4"'","annotations":'
+      if [[ -e "updated-$4" ]]; then echo '{}'
+      else echo '{"run.googleapis.com/minScale":"1",
+        "run.googleapis.com/invoker-iam-disabled":"true"}'
+      fi
+      echo '},"status":{"traffic":[{"revisionName":"'"$4"'-001","percent":100}]}}' ;;
+    "run services update")
+      [[ "$*" == *"--invoker-iam-check --min=0"* ]] || return 93
+      : >"updated-$4" ;;
+    "run revisions describe")
+      name="$(echo "$4" | sed 's/-001$//')"
+      printf '{"metadata":{"name":"%s","labels":{"serving.knative.dev/service":"%s"}}' "$4" "$name"
+      echo ',"spec":{"containers":[{"env":[{"name":"ENABLE_WORKFLOW_DISPATCH",
+        "value":"false"}]}]}}' ;;
+    "run jobs executions") echo '[]' ;;
+    "monitoring uptime list-configs")
+      if [[ -e removed ]]; then echo '[]'; else
+        echo '[{"name":"projects/test-project/uptimeCheckConfigs/ping",
+          "displayName":"Productivity Intelligence hosted liveness"}]'
+      fi ;;
+    "monitoring uptime delete") [[ "$4" == ping ]] || return 94; : >removed ;;
+    "alloydb instances list")
+      echo '['
+      for name in primary pool; do
+        printf '{"name":"%s/clusters/cluster/instances/%s",' "$prefix" "$name"
+        if [[ -e "stopped-$name" ]]; then echo '"activationPolicy":"NEVER","state":"STOPPED"}'
+        elif [[ "$name" == primary ]]; then echo '"activationPolicy":"ALWAYS","state":"STOPPED"}'
+        else echo '"activationPolicy":"NEVER","state":"STOPPING"}'; fi
+        if [[ "$name" == primary ]]; then echo ,; fi
+      done
+      echo ']' ;;
+    "alloydb instances update") [[ "$*" == *"--activation-policy=NEVER"* ]] || return 95 ;;
+    "alloydb instances describe") : >"stopped-$4"; echo STOPPED ;;
+    *) return 96 ;;
+  esac
+}
+"""
+
+
+def run(tmp_path, action="suspend_application", **changes):
+    bash = shutil.which("bash")
+    if os.name == "nt":
+        bash = shutil.which(str(Path(os.environ["ProgramFiles"]) / "Git/bin/bash.exe"))
+    if not bash:
+        pytest.skip("Bash required")
+    source = (ROOT / "setup/deploy.sh").read_text(encoding="utf-8")
+    common = (ROOT / "setup/common.sh").read_text(encoding="utf-8")
+    guard = common[common.index("require_phase5() {"):common.index("require_boolean() {")]
+    start = source.index("production_release() {")
+    functions = source[start:source.index("\n}", start) + 2]
+    functions += "\n" + source[source.index("wait_for_alloydb_state() {"):
+                               source.index("resume_application() {")]
+    assert "source " not in functions
+    keys = ("PATH", "SYSTEMROOT", "TEMP", "TMP")
+    env = {name: os.environ[name] for name in keys if name in os.environ}
+    script = DOUBLE + guard + functions + "\n" + action + ' <<<"wrong-project"\n'
+    log = tmp_path / "calls"
+    log.write_text("")
+    # The subprocess checks real UTC. Collection can precede execution by over ten minutes.
+    observed = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    result = subprocess.run(
+        [bash, "--noprofile", "--norc", "-s"],
+        env={**env, **evidence(tmp_path, observed_at=observed), **changes}, input=script,
+        cwd=tmp_path, text=True, capture_output=True, timeout=120,
+    )
+    return result, log.read_text()
+
+
+def test_shutdown_requires_drain_after_pausing_and_converges_without_repeating_writes(tmp_path):
+    paused, calls = run(tmp_path)
+    assert paused.returncode and "Drain work" in paused.stderr, paused.stderr
+    assert calls.index("scheduler jobs pause scan") < calls.index("tasks queues pause work")
+    assert "pause unrelated" not in calls and "alloydb " not in calls
+    for name in ("cycle-resume", "cycle-suspend", "privacy-retention"):
+        assert "scheduler jobs pause " + name in calls
+    for name in ("assistant", "toolbox", "worker", "toolbox-dispatch"):
+        assert "run services update " + name in calls
+        assert calls.count("remove-iam-policy-binding " + name + " ") == 2
+        assert "run revisions describe " + name + "-001" in calls
+    assert "uptime delete ping" in calls
+    result, calls = run(tmp_path)
+    assert result.returncode == 0 and "STOPPED/NEVER" in result.stdout, result.stderr
+    assert calls.index("tasks queues list") < calls.index("alloydb instances update primary")
+    assert "alloydb instances describe pool" in calls and "instances update pool" not in calls
+    assert calls.count("alloydb instances list") == 2
+    assert "billing" not in calls and "ALWAYS" not in calls and "resume " not in calls
+    repeat, calls = run(tmp_path)
+    assert repeat.returncode == 0, repeat.stderr
+    for write in (" update ", " delete ", " pause ", "remove-iam-policy-binding", "billing"):
+        assert write not in calls
+
+
+@pytest.mark.parametrize("failure", [
+    "scheduler jobs list", "tasks queues pause", "remove-iam-policy-binding assistant",
+    "monitoring uptime list-configs", "run services update assistant",
+])
+def test_failed_call_never_becomes_absence_or_success(tmp_path, failure):
+    result, calls = run(tmp_path, FAIL=failure)
+    assert result.returncode and failure in calls, result.stderr
+    assert "alloydb " not in calls and "[OK]" not in result.stdout
+
+
+def test_scheduler_pause_needs_new_drain_even_when_queue_was_already_paused(tmp_path):
+    (tmp_path / "paused-work").touch()
+    result, calls = run(tmp_path)
+    assert result.returncode and "Drain work" in result.stderr, result.stderr
+    assert "scheduler jobs pause scan" in calls and "tasks queues pause" not in calls
+    assert "alloydb " not in calls
+
+
+def test_no_dispatch_does_not_require_queue_or_drain(tmp_path):
+    result, calls = run(
+        tmp_path, WORKER_SERVICE_NAME="", DISPATCH_QUEUE="", DISPATCH_SCHEDULER_NAME="",
+        SHUTDOWN_DRAIN_PATH="", SHUTDOWN_DRAIN_SHA256="",
+    )
+    assert result.returncode == 0, result.stderr
+    assert "tasks queues" not in calls and "scheduler jobs pause scan" not in calls
+    assert "alloydb instances update primary" in calls and "billing" not in calls
+
+
+def test_resume_still_targets_only_configured_existing_jobs(tmp_path):
+    result, calls = run(tmp_path, "set_schedulers_state resume cycle-resume cycle-suspend")
+    assert result.returncode == 0, result.stderr
+    assert "scheduler jobs resume cycle-resume" in calls
+    assert "scheduler jobs resume cycle-suspend" not in calls
+    assert "tasks queues" not in calls and "alloydb " not in calls
+
+
+@pytest.mark.parametrize("field", ["ENVIRONMENT", "COST_PROFILE"])
+def test_production_confirmation_precedes_every_change(tmp_path, field):
+    result, calls = run(tmp_path, **{field: "production"})
+    assert result.returncode and not calls
+
+
+def test_unattended_production_requires_approved_full_deployment_and_explicit_option(tmp_path):
+    scope = dict(
+        ENVIRONMENT="production", ACTION="full", AUTO_SUSPEND_AFTER_DEPLOY="true",
+        PHASE5_ACTIVE="true", ENABLE_BILLABLE_PHASE="true", BILLING_ACK="I_ACKNOWLEDGE_GCP_CHARGES",
+        PHASE5_APPROVED_PROJECT="test-project", PHASE5_APPROVED_ACTION="full",
+        FAIL="run services list",
+    )
+    for change in (
+        {"PHASE5_APPROVED_PROJECT": "another-project"}, {"PHASE5_APPROVED_ACTION": "deploy"},
+        {"AUTO_SUSPEND_AFTER_DEPLOY": "false"}, {"ACTION": "suspend"},
+    ):
+        result, calls = run(tmp_path, **{**scope, **change})
+        assert result.returncode and not calls
+    result, calls = run(tmp_path, **scope)
+    assert "run services list" in calls
+
+
+@pytest.mark.parametrize("field,value", [
+    ("project", "wrong"), ("region", "other"), ("worker", "other"),
+    ("worker_revisions", ["worker-002"]), ("scheduler", "other"), ("queue", "wrong"),
+    ("scheduler_paused", False), ("queue_paused", False), ("dispatch_disabled", False),
+    ("leases_reconciled", False), ("active_writes", 1), ("in_flight", 1), ("in_flight", False),
+    ("schema_version", True), ("unexpected", True),
+    ("observed_at", (NOW - timedelta(minutes=11)).isoformat().replace("+00:00", "Z")),
+    ("observed_at", (NOW + timedelta(minutes=1)).isoformat().replace("+00:00", "Z")),
+])
+def test_mismatched_stale_or_incomplete_drain_is_rejected(tmp_path, field, value):
+    with pytest.raises(shutdown.ShutdownError):
+        shutdown.drain(evidence(tmp_path, **{field: value}), ["worker-001"], NOW)
+
+
+def test_drain_accepts_exactly_ten_minutes_and_expires_immediately_after(tmp_path):
+    env = evidence(tmp_path)
+    expiry = NOW + timedelta(minutes=10)
+    shutdown.drain(env, ["worker-001"], expiry)
+    with pytest.raises(shutdown.ShutdownError, match="fresh"):
+        shutdown.drain(env, ["worker-001"], expiry + timedelta(microseconds=1))
+
+
+def test_independent_digest_and_strict_json(tmp_path):
+    env = evidence(tmp_path)
+    shutdown.drain(env, ["worker-001"], NOW)
+    Path(env["SHUTDOWN_DRAIN_PATH"]).write_bytes(b"{}")
+    with pytest.raises(shutdown.ShutdownError, match="digest"):
+        shutdown.drain(env, ["worker-001"], NOW)
+    for data in (b'{"n":0,"n":1}', b'{"n":NaN}'):
+        with pytest.raises(shutdown.ShutdownError):
+            shutdown.decode(data)
+
+
+def test_orphan_dispatch_partial_targets_and_unknown_trigger_states_block_shutdown():
+    services = [{"metadata": {"name": name}} for name in
+                ("assistant", "toolbox", "worker", "toolbox-dispatch")]
+    shutdown.inventory(services, ENV)
+    for changed in (
+        {"DISPATCH_QUEUE": ""}, {"WORKER_SERVICE_NAME": "assistant"},
+        {"WORKER_SERVICE_NAME": "", "DISPATCH_QUEUE": "", "DISPATCH_SCHEDULER_NAME": ""},
+        {"ALLOYDB_REGION": "another-region"},
+    ):
+        with pytest.raises(shutdown.ShutdownError):
+            shutdown.inventory(services, {**ENV, **changed})
+    for inventory in (
+        [], [{"name": "projects/other/locations/us-central1/queues/work", "state": "PAUSED"}],
+        [{"name": "projects/test-project/locations/us-central1/queues/work", "state": "UNKNOWN"}],
+    ):
+        with pytest.raises(shutdown.ShutdownError):
+            shutdown.triggers(inventory, "queue", ["work"], ENV)
+
+
+def test_tagged_revisions_and_paused_dispatch_must_be_safe():
+    service = {"metadata": {"name": "worker"}, "status": {"traffic": [
+        {"revisionName": "worker-002", "percent": 100},
+        {"revisionName": "worker-001", "tag": "rollback"},
+    ]}}
+    assert shutdown.revisions(service, "worker") == ["worker-001", "worker-002"]
+    for annotation in (
+        {"run.googleapis.com/invoker-iam-disabled": "true"},
+        {"run.googleapis.com/minScale": "1"}, {"run.googleapis.com/scalingMode": "manual"},
+    ):
+        service["metadata"]["annotations"] = annotation
+        with pytest.raises(shutdown.ShutdownError):
+            shutdown.revisions(service, "worker")
+    metadata = {"name": "worker-001", "labels": {"serving.knative.dev/service": "worker"}}
+    data = {"metadata": metadata, "spec": {"containers": [{"env": [
+        {"name": "ENABLE_WORKFLOW_DISPATCH", "value": "true"},
+    ]}]}}
+    with pytest.raises(shutdown.ShutdownError, match="Disable dispatch"):
+        shutdown.revision(data, "worker", "worker-001", "worker")
+    metadata["annotations"] = {"autoscaling.knative.dev/minScale": "1"}
+    with pytest.raises(shutdown.ShutdownError, match="Revision minimum"):
+        shutdown.revision(data, "worker", "worker-001", "worker")
+
+
+def test_unresolved_public_grants_and_active_writes_block_database_shutdown():
+    with pytest.raises(shutdown.ShutdownError):
+        shutdown.public_members({"bindings": [{"role": "roles/editor", "members": ["allUsers"]}]})
+    with pytest.raises(shutdown.ShutdownError):
+        shutdown.public_members({})
+    with pytest.raises(shutdown.ShutdownError, match="still active"):
+        shutdown.check_executions([{
+            "metadata": {"labels": {"run.googleapis.com/job": "privacy"}},
+            "status": {"runningCount": 1},
+        }], ENV)
+
+
+def test_stopped_state_and_never_policy_are_both_required_for_every_instance():
+    prefix = "projects/test-project/locations/us-central1/clusters/cluster/instances/"
+    primary = {"name": prefix + "primary", "state": "STOPPED", "activationPolicy": "NEVER"}
+    for pool in (
+        dict(primary, name=prefix + "pool", state="READY"),
+        dict(primary, name=prefix + "pool", activationPolicy="ALWAYS"),
+        dict(primary, name=prefix + "unknown"),
+    ):
+        with pytest.raises(shutdown.ShutdownError):
+            shutdown.instances([primary, pool], ENV, verify=True)
+    with pytest.raises(shutdown.ShutdownError):
+        shutdown.instances([primary], {**ENV, "ENABLE_ALLOYDB_READ_POOL": "true"}, verify=True)

@@ -61,15 +61,23 @@ def test_approved_cloud_workflow_installs_dependencies_and_transfers_manifest():
     assert steps[download]["with"]["name"] == steps[upload]["with"]["name"]
     assert "github.sha" in steps[upload]["with"]["name"]
     assert "inputs.build_run_id" in steps[download]["with"]["run-id"]
-    for action in ("verify", "promote"):
+    for action in ("verify", "promote", "runtime-probe", "runtime-promote"):
         assert f'"{action}"' in steps[download]["if"]
+    assert steps[download - 1]["if"] == steps[download]["if"] == steps[download + 1]["if"]
     assert "secrets.SMOKE_ID_TOKEN" in steps[execute]["env"]["SMOKE_ID_TOKEN"]
     assert "SMOKE_ID_TOKEN" not in commands[execute]
-    assert "secrets.RUNTIME_RESTORE_JSON" in steps[execute]["env"]["RUNTIME_RESTORE_JSON"]
-    approved = commands[execute]
-    assert approved.index("runtime-probe") < approved.index("runtime-promote")
-    assert "runtime-restore.json" in approved
-    assert ".head_sha == $sha" in commands[download - 1]
+    assert "inputs.action != 'runtime-promote'" in steps[execute]["if"]
+    assert "inputs.action != 'runtime-probe'" in steps[execute]["if"]
+    provenance = commands[download - 1]
+    for check in (
+        ".head_sha == $sha", ".head_repository.full_name == $repo", ".id | tostring",
+        '.conclusion == "success"', '.event == "workflow_dispatch"', '.status == "completed"',
+        '.path == ".github/workflows/phase5-cloud-validation.yml"',
+        "Phase 5 build at ", "Phase 5 full at ",
+    ):
+        assert check in provenance
+    assert workflow["run-name"] == "Phase 5 ${{ inputs.action }} at ${{ github.sha }}"
+    assert "inputs.action == 'build' || inputs.action == 'full'" == steps[upload]["if"]
 
 
 def run_functions(tmp_path, script):
@@ -249,7 +257,7 @@ require_assistant_baseline
 @pytest.mark.parametrize(
     "operation,allowed",
     [
-        ("promote assistant-002", True),
+        ("promote assistant-002", False),
         ("promote assistant-003", False),
         ("rollback assistant-001", True),
         ("rollback assistant-002", False),
@@ -273,9 +281,6 @@ gcloud() {
     result = run_functions(tmp_path, script)
     assert (result.returncode == 0) == allowed, result.stderr
     assert ("update-traffic" in result.stdout) == allowed
-    if allowed and operation.startswith("promote"):
-        assert "--update-tags=rollback=assistant-001" in result.stdout
-        assert "--to-revisions=assistant-002=100" in result.stdout
 
 
 def test_digest_handoff_rejects_retagged_images_and_missing_manifests(tmp_path):
@@ -454,49 +459,63 @@ promote
         assert "update-traffic" not in result.stdout
 
 
-@pytest.mark.parametrize(
-    ("scenario", "expected"),
-    [
-        ("ok", ["gate", "smoke", "traffic"]),
-        ("invalid", ["gate"]),
-        ("drift", ["gate", "smoke"]),
-        ("smoke_failure", ["gate", "smoke"]),
-        ("no_restore", []),
-        ("demo", []),
-        ("lean", []),
-    ],
-)
-def test_runtime_promotion_checks_evidence_before_smoke_and_traffic(tmp_path, scenario, expected):
-    (tmp_path / "probe.json").touch()
-    if scenario != "no_restore":
-        (tmp_path / "restore.json").touch()
+@pytest.mark.parametrize("scenario", [
+    "ok", "invalid", "drift", "smoke_failure", "changed", "failed_update",
+    "failed_postcheck", "demo", "lean", "legacy",
+])
+@pytest.mark.parametrize("percent", [5, 25, 100])
+def test_runtime_promotion_checks_evidence_before_smoke_and_traffic(tmp_path, scenario, percent):
+    command = "runtime_promote . 22 " + str(percent)
+    if scenario == "legacy":
+        command = "runtime_promote probe.json restore.json"
     script = f"scenario={scenario}\n" + """
-AUTH_MODE=identity_platform
+AUTH_MODE=identity_platform APP_MODE=full SMOKE_ID_TOKEN=fixture
+ENVIRONMENT=production COST_PROFILE=production
 if [[ "$scenario" == demo ]]; then AUTH_MODE=disabled; fi
-ENVIRONMENT=production
-COST_PROFILE=production
 if [[ "$scenario" == lean ]]; then COST_PROFILE=lean; fi
-APP_MODE=full
-SMOKE_ID_TOKEN=fixture
-BUILD_TAG=approved
-REPO_ROOT="$PWD"
-PYTHON_BIN=offline_gate
+BUILD_TAG=approved REPO_ROOT="$PWD" PYTHON_BIN=offline_gate
+ASSISTANT_SERVICE_NAME=app PROJECT_ID=test-project REGION=us-central1
 candidate_target() { echo "app-001 https://candidate---app.run.app"; }
 offline_gate() {
-  expected="-P -m setup.runtime_release --probe probe.json --restore restore.json"
-  [[ "$*" == "$expected --commit approved --revision app-001" ]] || return 2
-  echo gate
-  [[ "$scenario" != invalid ]]
+  [[ "$*" == "-P -m setup.stage_gate --bundle . --run-id 22 --percent "* ]]
+  [[ "$*" == *"--commit approved --revision app-001"* ]]
+  if [[ "${!#}" == --post ]]; then
+    echo post >> steps
+    [[ "$scenario" != failed_postcheck ]] || return 1
+  else
+    echo gate >> steps
+    [[ "$scenario" != invalid ]] || return 1
+    if [[ "$scenario" == changed && -f smoke ]]; then return 1; fi
+  fi
+  echo app-000
 }
 verify_candidate() {
-  echo smoke
+  echo smoke >> steps
+  touch smoke
   VERIFIED_REVISION=app-001
   if [[ "$scenario" == drift ]]; then VERIFIED_REVISION=app-002; fi
   [[ "$scenario" != smoke_failure ]]
 }
-promote() { echo traffic; }
-runtime_promote probe.json restore.json
-"""
+gcloud() {
+  [[ "$*" == "run services update-traffic app "* ]] || return 1
+  echo traffic >> steps
+  echo "$*"
+  [[ "$scenario" != failed_update ]]
+}
+""" + command + "\n"
     result = run_functions(tmp_path, script)
     assert (result.returncode == 0) == (scenario == "ok"), result.stderr
-    assert result.stdout.splitlines() == expected
+    expected = {
+        "invalid": ["gate"], "drift": ["gate", "smoke"],
+        "smoke_failure": ["gate", "smoke"], "changed": ["gate", "smoke", "gate"],
+        "demo": [], "lean": [], "legacy": [],
+        "failed_update": ["gate", "smoke", "gate", "traffic"],
+    }.get(scenario, ["gate", "smoke", "gate", "traffic", "post"])
+    log = tmp_path / "steps"
+    assert (log.read_text().splitlines() if log.exists() else []) == expected
+    if "traffic" in expected:
+        split = f"app-001={percent}"
+        if percent < 100:
+            split += f",app-000={100 - percent}"
+        assert "--update-tags=rollback=app-000" in result.stdout
+        assert "--to-revisions=" + split == result.stdout.splitlines()[0].split()[-1]

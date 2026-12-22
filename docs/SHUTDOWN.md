@@ -1,0 +1,61 @@
+# Verified suspension
+
+Keep billing disabled and the deployment suspended. The procedure below is for the cloud owner during a separately authorized shutdown window. A checked-in script or sample record grants no permission to run it. The offline regression suite uses synthetic responses only.
+
+## Before the window
+
+Identify the approved project, region and resources. Review inherited IAM, external traffic sources, scheduled writers, active maintenance and replication slots. Stop unrelated writers and reconcile any active CDC stream separately. A paused stream can still retain WAL. Record the responsible operator and escalation path.
+
+Keep `ENABLE_BILLABLE_PHASE=false`, `BILLING_ACK=NOT_ACKNOWLEDGED` and `ALLOYDB_ACTIVATION_POLICY=NEVER` for a manual shutdown. No billing activation or deployment approval is necessary for this path. Use the matching active project and existing operator configuration. Billing and API restrictions can block inspection. Escalate such failures without enabling billing.
+
+For a deployed worker, configure all three values even when dispatch is already disabled.
+
+| Setting | Resource |
+|---|---|
+| `WORKER_SERVICE_NAME` | Dedicated worker service |
+| `DISPATCH_SCHEDULER_NAME` | Scheduler job that invokes the scanner |
+| `DISPATCH_QUEUE` | Cloud Tasks queue in the configured region |
+
+The dispatch Toolbox service is `TOOLBOX_SERVICE_NAME` with the suffix `-dispatch`. Leave all three settings empty only where dispatch has never been deployed or has been fully removed.
+
+## During the authorized window
+
+1. Run `bash setup/deploy.sh suspend`. If either profile is production, type the exact project ID before any changes. Within a separately approved `full` deployment only, explicit `AUTO_SUSPEND_AFTER_DEPLOY=true` allows that deployment to suspend its own project without another prompt.
+2. The script pauses configured lifecycle and retention schedules and the dispatch scanner, then pauses queue delivery. It removes service-level public invoker grants for both `allUsers` and `allAuthenticatedUsers`, restores invoker IAM checks, removes the hosted uptime probe and sets service minima to zero. It checks all routed revisions, including tags. It preserves traffic routes, maximum limits and private IAM bindings.
+3. If this run paused a dispatch trigger, the database remains available for draining. Keep the triggers paused. Wait for active requests and writes to finish, reconcile job IDs and leases, and verify dispatch is disabled on **every routed worker revision**. Any needed change to an immutable revision requires a separate approved release. Positive revision minima, manual scaling, unexpected public grants or an unverified worker block final suspension.
+4. With dispatch deployed, obtain fresh independent drain evidence as described below and repeat the same command. In an installation without dispatch the script skips that gate. It checks the service and trigger state again, rejects unfinished migration, lifecycle and privacy executions, and checks for the configured primary and read pool. A previously deployed pool remains in scope even if its feature flag is now off.
+5. The script stops the read pool before the primary. It waits for `STOPPED` and checks that the activation policy is `NEVER` on each instance. A failed read, failed change, timeout, missing configured resource or unresolved state returns a nonzero exit status. Pause the rollout, keep successful restrictions in place, correct the cause and repeat. Already verified resources need no further writes.
+
+## Drain record
+
+The operator who independently checked the worker and dispatch state supplies the exact evidence file and an approved SHA-256 digest over its original bytes through separate trusted channels. Set `SHUTDOWN_DRAIN_PATH` to the local file and separately export `SHUTDOWN_DRAIN_SHA256` with the approved lowercase digest in the operator process. Deployment configuration cannot issue or change the approval. Keep both outside version control. Never accept a digest asserted by the evidence itself.
+
+The record must be at most 16 KiB, use a UTC observation time ending in `Z` within the preceding ten minutes, and list the sorted unique worker revisions currently receiving traffic or referenced by tags. Extra or duplicate fields, mismatched resource names, positive counts, future timestamps and stale observations fail verification. This illustrative record is deliberately stale.
+
+```json
+{
+  "schema_version": 1,
+  "observed_at": "2020-01-01T00:00:00Z",
+  "project": "test-project",
+  "region": "us-central1",
+  "worker": "worker",
+  "worker_revisions": ["worker-001"],
+  "dispatch_toolbox": "toolbox-dispatch",
+  "scheduler": "scan",
+  "queue": "work",
+  "scheduler_paused": true,
+  "queue_paused": true,
+  "dispatch_disabled": true,
+  "in_flight": 0,
+  "active_writes": 0,
+  "leases_reconciled": true
+}
+```
+
+## Close the window
+
+Record service-level and inherited access, actual instance counts, stopped database state, remaining replication and storage, and independent confirmation that billing is disabled. Zero minima permit scale-down but do not prove every container has exited. The script leaves retained databases, backups, images, logs and secrets in place and does not change billing. `bash setup/deploy.sh cost-status` reports configured estimates and the primary instance state. It cannot establish the final invoice or prove shutdown. Use the [operator checklist](OPERATOR_CHECKLIST.md) for sign-off. Resuming services, queue delivery, scanning or public access requires separate approval.
+
+## Offline checks
+
+Run `python -m pytest tests/test_shutdown.py` with the verified interpreter and a fresh unique `--basetemp`. The suite injects a stateful CLI double and uses only the relevant function definitions, without sourcing deployment configuration. It covers failed inspections, trigger ordering, second-pass drain evidence, both instance states, tagged revisions, manual production confirmation and repeated execution.

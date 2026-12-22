@@ -2,7 +2,11 @@
 
 Use [setup.rollout](../setup/rollout.py) to review one assistant traffic step or one component rollback. It reads local files and nonsecret environment settings. There is no apply mode. Every result includes `execution_authorized=false`, `cloud_accessed=false` and `requires_phase5_approval=true`. Keep the billing gate closed.
 
-**Do not use the existing `runtime-promote` action for a partial step.** It moves 100% of assistant traffic and cannot continue a split rollout. A separately approved change procedure and live verification are still required for each step. The offline plan does not modify that shell action.
+**Live promotion remains on hold.** The production entry point now accepts exactly one independently approved stage at a time. After separate authorization, the form is `bash setup/phase5.sh runtime-promote BUNDLE BUILD_RUN_ID PERCENT`. The two-file command no longer works. The stage must be 5, 25 or 100, starting from 0, 5 or 25 respectively. The [stage gate](../setup/stage_gate.py) calls the same planner, checks the serving generation, readiness, candidate tag, both digests and exact traffic split before and after smoke, and checks the new split after the update. The rollback tag stays on the approved baseline. A failed postcheck means traffic may have moved. Stop, inspect and reconcile before any further operation. There is no cross-command transactional lock, so allow only one traffic writer.
+
+The protected workflow separates probe collection from promotion. Approval must cover the exact bytes of the two records plus probe, restore and load results and the selected stage. Obtain evidence before approving a change. Require a fresh approval and observation window for every next stage. Never derive the trusted hashes from workflow inputs.
+
+The protected `runtime-probe` workflow action stores a short-lived restricted artifact for private repositories. Use the approved local collection path when a private artifact cannot be guaranteed. For the separate `runtime-promote` workflow action, the protected values `ROLLOUT_BASELINE_JSON`, `ROLLOUT_CHANGE_JSON`, `ROLLOUT_PROBE_JSON`, `ROLLOUT_RESTORE_JSON` and `ROLLOUT_LOAD_JSON` must be byte-identical to the five reviewed files. Supply both independent approval hashes and the selected build run. The old `promote` command remains limited to nonproduction.
 
 ## Prepare a trusted review
 

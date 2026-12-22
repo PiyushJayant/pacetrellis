@@ -17,12 +17,25 @@ from setup import runtime_release
 from setup.dr_contract import RESOURCE_ID
 from setup.load_test import LoadTestContract
 from setup.runtime_probe import release_manifest
-from setup.runtime_release import _require, _unique
+from setup.runtime_release import _exact_fields, _require
 
 COMPONENTS = ("assistant", "worker", "toolbox", "dispatch-toolbox", "reporting")
 STAGES = (0, 5, 25, 100)
 HOUR = timedelta(hours=1)
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,1023}")
+_BUILD_FIELDS = {
+    "repository", "workflow", "event", "build_action", "conclusion", "run_id", "release_sha",
+}
+_STAGE_FIELDS = {
+    "percent", "traffic", "windows", "release_manifest_sha256", "probe_sha256",
+    "restore_sha256", "load_sha256",
+}
+_LOAD_FIELDS = {
+    "status", "samples_attempted", "samples_succeeded", "samples_failed", "error_rate_percent",
+    "mean_seconds", "p95_seconds", "p99_seconds", "violations", "contract", "project", "region",
+    "reporting_timezone", "start_date", "end_date", "release_sha", "dataset", "procedure",
+    "fixture_size_verified", "fixture_events_observed", "elapsed_seconds", "peak_concurrency",
+}
 
 
 def _integer(value: int, minimum: int = 0) -> bool:
@@ -45,27 +58,24 @@ def _verified_bytes(path: Path, expected: str) -> bytes:
     return raw
 
 
-def _finite(text: str) -> float:
-    value = float(text)
-    _require(math.isfinite(value))
-    return value
-
-
 def _timestamp(value: str) -> datetime:
     stamp = datetime.fromisoformat(value)
     _require(stamp.tzinfo is not None)
     return stamp
 
 
-def _document(path: Path, digest: str, kind: str, now: datetime, age: timedelta) -> dict:
-    data = json.loads(
-        _verified_bytes(path, digest).decode("utf-8"), object_pairs_hook=_unique,
-        parse_float=_finite, parse_constant=_finite,
-    )
-    _require(isinstance(data, dict) and data["evidence_type"] == kind)
-    _require(_integer(data["schema_version"]) and data["schema_version"] == 1)
-    _require(now - age <= _timestamp(data["generated_at"]) <= now)
-    return data
+def _record_fields(component: str, kind: str) -> set[str]:
+    fields = {"component", "target", "project", "region"}
+    fields.update({"ddl_sha256"} if component == "reporting" else {"revision", "image"})
+    if kind == "rollout_baseline":
+        return fields | _BUILD_FIELDS
+    fields.update({"compatible", "baseline_sha256"})
+    if kind == "stage":
+        return fields | _BUILD_FIELDS | _STAGE_FIELDS
+    _require(kind == "rollback")
+    if component in ("worker", "dispatch-toolbox"):
+        fields.update({"queue_paused", "scheduler_paused", "in_flight"})
+    return fields
 
 
 def _scope(component: str) -> dict:
@@ -124,6 +134,10 @@ def _load_result(data: dict, scope: dict, sha: str) -> None:
     _require(data["procedure"] == os.environ["BIGQUERY_ANALYTICS_PROCEDURE"])
     _require(data["reporting_timezone"] == os.environ["DEFAULT_TIMEZONE"])
     contract = data["contract"]
+    _exact_fields(contract, {
+        "concurrency", "samples", "range_days", "query_timeout_seconds", "p95_limit_seconds",
+        "p99_limit_seconds", "max_error_rate_percent", "fixture_events", "maximum_bytes_billed",
+    })
     for field in ("query_timeout_seconds", "range_days", "maximum_bytes_billed"):
         _require(_integer(contract[field], 1))
     LoadTestContract(**contract).validate()
@@ -166,18 +180,14 @@ def _stage(bundle: Path, data: dict, scope: dict, old: dict, percent: int, now: 
     sha, revision = data["release_sha"], data["revision"]
     checksum, images = release_manifest(sha)
     _require(data["release_manifest_sha256"] == checksum and data["image"] == images[0])
-    # Reuse the same target, migration, age, latency and restore checks as runtime-promote.
-    for name in ("probe", "restore"):
-        path = bundle / (name + ".json")
-        raw = _verified_bytes(path, data[name + "_sha256"])
-        json.loads(raw.decode(), object_pairs_hook=_unique, parse_float=_finite,
-                   parse_constant=_finite)
-        if name == "probe":
-            runtime_release._probe(path, revision, sha, now)
-        else:
-            runtime_release._restore(path, sha, now)
-        _require(_verified_bytes(path, data[name + "_sha256"]) == raw)
-    load = _document(bundle / "load.json", data["load_sha256"], "analytics_load_test", now, HOUR)
+    probe = _verified_bytes(bundle / "probe.json", data["probe_sha256"])
+    runtime_release._probe(probe, revision, sha, now)
+    restore = _verified_bytes(bundle / "restore.json", data["restore_sha256"])
+    runtime_release._restore(restore, sha, now)
+    load = runtime_release._load(
+        _verified_bytes(bundle / "load.json", data["load_sha256"]),
+        "analytics_load_test", now, HOUR, 1, _LOAD_FIELDS,
+    )
     _load_result(load, scope, sha)
 
     history = STAGES[:STAGES.index(percent)]
@@ -189,6 +199,10 @@ def _stage(bundle: Path, data: dict, scope: dict, old: dict, percent: int, now: 
     previous = now - HOUR
     _require(isinstance(data["windows"], list))
     for expected, window in zip(history[1:], data["windows"], strict=True):
+        _exact_fields(window, {
+            "percent", "started_at", "ended_at", "requests", "errors", "critical_incidents",
+            "p95_ms", "p99_ms",
+        })
         _require(_integer(window["percent"]) and window["percent"] == expected)
         start, end = _timestamp(window["started_at"]), _timestamp(window["ended_at"])
         _require(previous <= start and start + timedelta(minutes=5) <= end <= generated)
@@ -201,6 +215,7 @@ def _stage(bundle: Path, data: dict, scope: dict, old: dict, percent: int, now: 
     return dict(
         traffic={old["revision"]: 100 - percent, revision: percent},
         release_manifest_sha256=checksum, baseline_revision=old["revision"],
+        baseline_image=old["image"], current_traffic=traffic,
     )
 
 
@@ -225,10 +240,15 @@ def plan(args: argparse.Namespace, now: datetime) -> dict:
     scope = _scope(args.component)
     base_hash = os.environ["ROLLOUT_BASELINE_SHA256"]
     change_hash = os.environ["ROLLOUT_CHANGE_SHA256"]
-    baseline = _document(
-        args.bundle / "baseline.json", base_hash, "rollout_baseline", now, timedelta(days=30)
+    baseline = runtime_release._load(
+        _verified_bytes(args.bundle / "baseline.json", base_hash),
+        "rollout_baseline", now, timedelta(days=30), 1,
+        _record_fields(args.component, "rollout_baseline"),
     )
-    change = _document(args.bundle / "change.json", change_hash, args.action, now, HOUR)
+    change = runtime_release._load(
+        _verified_bytes(args.bundle / "change.json", change_hash),
+        args.action, now, HOUR, 1, _record_fields(args.component, args.action),
+    )
     _require(change["baseline_sha256"] == base_hash and change["compatible"] is True)
     _require(_timestamp(baseline["generated_at"]) <= _timestamp(change["generated_at"]))
     _build(baseline)
