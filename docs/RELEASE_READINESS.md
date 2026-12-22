@@ -1,5 +1,7 @@
 # Release readiness
 
+[Phase 0 release baseline](PHASE_0_BASELINE.md) records the merged inputs, warning triage, migration history and offline acceptance decision.
+
 ## Current working tree through 0038
 
 **Production remains on hold.** The [nine offline packages](OFFLINE_HARDENING.md) start from merged master [15eb059](https://github.com/PiyushJayant/productivity-intelligence-platform/commit/15eb0595c832623f0154b4f7bc778bb443db7637). Migrations 0001–0034 are unchanged. The ordered template digest through 0038 is `8dab73cb2d8d1f7b1718bc0a86fc2f3f3feafbca68ce60dfbbff69f9e791b428`. The previous merge's CI applies only to that revision. Review the current local evidence separately. Use the [stage procedure](ROLLOUT.md) and [operator checklist](OPERATOR_CHECKLIST.md) for any future authorized window.
