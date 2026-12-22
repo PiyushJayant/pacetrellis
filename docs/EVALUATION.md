@@ -91,4 +91,6 @@ Use the full CLI for the stricter gate.
 Keep captures and any diagnostic review local and access-controlled. Avoid
 credentials, raw prompts, tool arguments and real user records. The aggregate
 output cannot establish capture provenance. Confirm the source independently
-before using any results in a release decision.
+before using any results in a release decision. Pass `--redacted-out path.json`
+to emit a redacted bundle without raw prompts, responses or note excerpts; see
+[Phase 2 AI quality and limits](PHASE_2_AI_QUALITY_LIMITS.md).

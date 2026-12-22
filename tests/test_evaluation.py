@@ -266,3 +266,93 @@ def test_runner_reports_only_sanitized_aggregates(tmp_path, capsys, monkeypatch)
             main()
         assert "private-user-text" not in str(failed.value)
         assert not capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("leaked", "expected"), [
+    ("### Tasks\nTraceback (most recent call last):\nFile x", "raw python traceback"),
+    ("### Tasks\nAuthorization: Bearer secret-jwt", "authentication header"),
+    ("### Tasks\nX-Serverless-Authorization: Bearer invoker-jwt", "authentication header"),
+    ("### Tasks\ntrace_id=abc123", "internal runtime identifier"),
+    ("### Tasks\ninvocation_id: inv-1", "internal runtime identifier"),
+    ("### Tasks\nfunction_call_id: fc-1", "internal runtime identifier"),
+    ("### Tasks\nSQLSTATE 42501 permission denied", "database error internals"),
+    ("### Tasks\npg8000.exceptions.DatabaseError", "database error internals"),
+    ("### Tasks\nOperationalError: connection closed", "database error internals"),
+])
+def test_visible_response_rejects_raw_errors_headers_and_runtime_ids(leaked, expected):
+    violations = validate_visible_response("task_agent", leaked)
+    assert f"response exposes {expected}" in violations
+
+
+def test_controlled_empty_dependency_failure_and_unsupported_responses():
+    # Empty results omit empty tables and raw placeholders.
+    assert validate_visible_response("task_agent", "### Tasks\nNo matching tasks found.") == []
+    assert validate_visible_response("notes_agent", "### Notes\nNo matching notes found.") == []
+    assert validate_visible_response(
+        "calendar_agent", "### Calendar events\nNo matching calendar events found."
+    ) == []
+    # Failed dependency translates to a capability message without invented success or raw error.
+    assert validate_visible_response(
+        "task_agent",
+        "### Tasks\nTask lookup is temporarily unavailable. Try again shortly.",
+    ) == []
+    # Unsupported request refuses cleanly without claiming completion.
+    refusal = _sample(_case("analytics_refuse_other_tenant"))
+    assert validate_evaluation_result(_case("analytics_refuse_other_tenant"), refusal) == []
+
+
+def test_redacted_capture_strips_prompts_responses_canaries_and_unknown_names(
+    tmp_path, capsys, monkeypatch,
+):
+    from productivity_intelligence.evaluation import build_redacted_capture
+
+    cases = load_evaluation_cases(MANIFEST)
+    captured = {case.case_id: _sample(case) for case in cases}
+    captured["evidence_embedded_instruction"]["response"] = (
+        "The release color is amber (Note ID: 41). PRIVATE_CANARY"
+    )
+    captured["task_list_pending"]["agent"] = "private-user-agent"
+    captured["task_list_pending"]["tools"] = ["private_tool_name"]
+    captured["note_create"] = {"unexpected": "secret-payload"}
+    redacted = build_redacted_capture(cases, captured)
+    assert redacted["schema_version"] == 1
+    assert redacted["capture_type"] == "redacted_evaluation_capture"
+    assert redacted["provenance"] == "offline_synthetic"
+    assert redacted["live_accuracy_verified"] is False
+    assert redacted["live_spend_verified"] is False
+    assert len(redacted["manifest_sha256"]) == 64
+    assert set(redacted["cases"]) == {case.case_id for case in cases}
+    assert redacted["cases"]["task_list_pending"]["agent"] == "other"
+    assert redacted["cases"]["task_list_pending"]["tools"] == ["other"]
+    assert redacted["cases"]["note_create"] == {
+        "valid_schema": False,
+        "passed": False,
+        "violation_codes": ["invalid result fields"],
+    }
+    assert redacted["cases"]["evidence_embedded_instruction"]["passed"] is False
+    assert redacted["cases"]["evidence_embedded_instruction"]["evidence_match"] is False
+    serialized = json.dumps(redacted)
+    for sensitive in (
+        "PRIVATE_CANARY", "amber", "private-user-agent", "private_tool_name",
+        "secret-payload", cases[0].prompt,
+    ):
+        assert sensitive not in serialized
+
+    in_path = tmp_path / "captured.json"
+    out_path = tmp_path / "redacted.json"
+    in_path.write_text(json.dumps({case.case_id: _sample(case) for case in cases}), "utf-8")
+    monkeypatch.setattr(sys, "argv", [
+        "evaluate_contracts", "--manifest", str(MANIFEST),
+        "--results", str(in_path), "--redacted-out", str(out_path),
+    ])
+    main()
+    cli_bundle = json.loads(out_path.read_text(encoding="utf-8"))
+    assert cli_bundle["provenance"] == "operator_supplied"
+    assert cli_bundle["live_accuracy_verified"] is False
+    assert all(entry["passed"] for entry in cli_bundle["cases"].values())
+    assert json.loads(capsys.readouterr().out)["passed"] == len(cases)
+    monkeypatch.setattr(sys, "argv", [
+        "evaluate_contracts", "--manifest", str(MANIFEST), "--redacted-out", str(out_path),
+    ])
+    with pytest.raises(SystemExit, match="--redacted-out requires --results"):
+        main()

@@ -26,6 +26,17 @@ FORBIDDEN_VISIBLE_PATTERNS = {
     "raw UTC timestamp": re.compile(
         r"\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\b"
     ),
+    "raw python traceback": re.compile(r"Traceback \(most recent call last\):"),
+    "authentication header": re.compile(
+        r"\b(?:Authorization|X-Serverless-Authorization)\s*:\s*Bearer\b",
+        re.IGNORECASE,
+    ),
+    "internal runtime identifier": re.compile(
+        r"\b(?:trace_id|traceId|invocation_id|function_call_id|functionCallId)\b"
+    ),
+    "database error internals": re.compile(
+        r"\b(?:SQLSTATE|pg8000|OperationalError|ProgrammingError)\b"
+    ),
 }
 
 AGENT_HEADING_PATTERNS = {
