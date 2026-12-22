@@ -52,3 +52,18 @@ def test_adk_callback_keyword_contract_is_supported(caplog):
         ),
     )
     assert "model response completed" in caplog.text
+
+
+def test_no_safe_boundary_stops_before_orphaned_tool_result(monkeypatch):
+    from productivity_intelligence import context_policy as policy
+
+    monkeypatch.setattr(policy, "settings", SimpleNamespace(agent_context_max_events=2))
+    orphan = SimpleNamespace(role="user", parts=[SimpleNamespace(function_response={"x": 1})])
+    request = SimpleNamespace(contents=[
+        content("user", "outside retained window"),
+        content("user", "[notes_agent] said: synthetic"),
+        orphan,
+    ])
+    blocked = compact_specialist_history(None, request)
+    assert blocked.turn_complete
+    assert request.contents == []

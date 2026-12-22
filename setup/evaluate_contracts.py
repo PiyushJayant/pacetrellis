@@ -13,7 +13,8 @@ if str(REPO_ROOT) not in sys.path:
 
 from productivity_intelligence.evaluation import (  # noqa: E402
     load_evaluation_cases,
-    validate_evaluation_result,
+    read_evaluation_json,
+    score_evaluation_results,
 )
 
 
@@ -31,25 +32,21 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    cases = load_evaluation_cases(args.manifest)
+    try:
+        cases = load_evaluation_cases(args.manifest)
+    except (OSError, ValueError):
+        raise SystemExit("Invalid evaluation manifest.") from None
     if args.results is None:
         print(f"[OK] Validated {len(cases)} deterministic evaluation cases")
         return
 
-    captured = json.loads(args.results.read_text(encoding="utf-8"))
-    failures: list[str] = []
-    for case in cases:
-        result = captured.get(case.case_id)
-        if not isinstance(result, dict):
-            failures.append(f"{case.case_id}: captured result is missing")
-            continue
-        failures.extend(
-            f"{case.case_id}: {violation}"
-            for violation in validate_evaluation_result(case, result)
-        )
-    if failures:
-        raise SystemExit("\n".join(failures))
-    print(f"[OK] {len(cases)} captured agent results satisfy the release contract")
+    try:
+        score = score_evaluation_results(cases, read_evaluation_json(args.results))
+    except (OSError, ValueError):
+        raise SystemExit("Invalid capture or case IDs differ from the manifest.") from None
+    print(json.dumps(score, sort_keys=True))
+    if score["passed"] != score["cases"]:
+        raise SystemExit("Captured evaluation failed.")
 
 
 if __name__ == "__main__":

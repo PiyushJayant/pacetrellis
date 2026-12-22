@@ -2,6 +2,10 @@
 
 The root agent and four specialists use [request-local checks](../productivity_intelligence/context_policy.py) before [shared admission](../productivity_intelligence/tenant_quota.py). This keeps the existing limits on elapsed time, model calls, estimated cost, tokens, 24 tools and two identical reads per request. Authenticated runs require a successful private Toolbox reservation. A development run with authentication disabled uses only the request limits.
 
+After shared admission, the callback checks elapsed time, token and cost totals and any concurrent stop again. It does not count the call twice. An intercepted tool consumes its attempt. A model intercepted before dispatch consumes its attempt and settles the unused token hold at zero. Uncertain outcomes retain the full hold. The SDK gets a single HTTP attempt with a timeout capped by the remaining turn allowance. This limits transport waits and avoids hidden retries. It is not proof of a provider-side cancellation or a wall-clock limit for a continuously active stream.
+
+The specialist context window must contain a real user message when compacted. Without one, the callback stops and asks the user to restate the request before another model call.
+
 ## Accounting rules
 
 [Migration 0031](../setup/migrations/0031_tenant_quotas.sql) creates one policy per tenant on first use. Its initial limits are **1,000 combined model and tool attempts and 1,000,000 model tokens per UTC day**. These provisional defaults need operator review before rollout. A database owner can configure the tenant row in `tenant_quotas`. The application role can execute `quota_command` and has no direct table privileges. Apply SQL before updating the private Toolbox manifest and then the assistant.

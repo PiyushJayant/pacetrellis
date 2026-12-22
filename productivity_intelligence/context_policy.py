@@ -67,7 +67,16 @@ class ModelBudget:
             return "tool_calls"
         if not for_tool and self.calls >= settings.agent_max_model_calls:
             return "calls"
-        if time.monotonic() - self.started >= settings.agent_max_elapsed_seconds:
+        return self.stop_after_admission()
+
+    def remaining_seconds(self) -> float:
+        return settings.agent_max_elapsed_seconds - (time.monotonic() - self.started)
+
+    def stop_after_admission(self) -> str | None:
+        """Recheck mutable limits without charging another call or rejecting the last unit."""
+        if self.tool_stop:
+            return self.tool_stop
+        if self.remaining_seconds() < 0.001:
             return "elapsed"
         if self.tokens >= settings.agent_max_total_tokens:
             return "tokens"
@@ -219,8 +228,16 @@ def compact_specialist_history(callback_context: Any, llm_request: Any) -> LlmRe
         return None
 
     start = len(contents) - maximum
-    while start < len(contents) - 1 and not _is_safe_user_boundary(contents[start]):
+    while start < len(contents) and not _is_safe_user_boundary(contents[start]):
         start += 1
+    if start == len(contents):
+        llm_request.contents = []
+        return LlmResponse(
+            content=types.Content(role="model", parts=[
+                types.Part(text="Context limit reached. Please restate the current request.")
+            ]),
+            turn_complete=True,
+        )
     retained = contents[start:]
     llm_request.contents = retained
     LOGGER.info(

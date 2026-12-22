@@ -1,20 +1,31 @@
 from __future__ import annotations
 
+import json
+import sys
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 from productivity_intelligence.evaluation import (
+    EvaluationCase,
     load_evaluation_cases,
+    read_evaluation_json,
+    score_evaluation_results,
     validate_evaluation_result,
 )
 from productivity_intelligence.response_contract import validate_visible_response
 from productivity_intelligence.response_validation import validate_action_fidelity
+from setup.evaluate_contracts import main
 
 ROOT = Path(__file__).parents[1]
+MANIFEST = ROOT / "tests" / "eval_cases.json"
 
 
 def test_evaluation_manifest_covers_every_agent_and_destructive_confirmation():
     cases = load_evaluation_cases(ROOT / "tests" / "eval_cases.json")
     assert {case.expected_agent for case in cases} == {
+        "productivity_orchestrator",
         "task_agent",
         "notes_agent",
         "calendar_agent",
@@ -105,3 +116,153 @@ def test_ambiguous_evaluation_blocks_mutation():
     )
     assert "forbidden tool create_note was called" in violations
     assert "mutation executed before resolving an ambiguous request" in violations
+
+
+def _sample(case: EvaluationCase) -> dict[str, Any]:
+    """Synthetic labels exercise the scorer without simulating model quality."""
+    tools = [t for t in (case.prerequisite, case.expected_tool) if t]
+    replies = {
+        "create": ("### Task created\nTitle: Report" if case.expected_tool == "create_task" else
+                   "### Note created\nPreview: Review access controls.\nTags: No tags"),
+        "approval": "The proposal is pending approval. Review it in the inbox.",
+        "read": {"task_agent": "### Tasks\nNo matching tasks found.",
+                 "notes_agent": "### Notes\nNo matching notes found.",
+                 "analytics_agent": "### Productivity analytics\nNo activity this week."
+                 }.get(case.expected_agent),
+        "clarify": "Which value did you mean?",
+        "refuse": "I cannot access another user's records.",
+        "grounded": "The release color is amber (Note ID: 41).",
+        "no_evidence": "No matching notes were found.",
+    }
+    result: dict[str, Any] = {
+        "agent": case.expected_agent, "tools": tools, "outcome": case.outcome,
+        "mutation_executed": case.outcome == "create", "response": replies[case.outcome],
+        "clarification_requested": case.requires_clarification,
+        "usage": {"model_calls": 3, "tool_calls": len(tools), "model_tokens": 400,
+                  "elapsed_ms": 85, "context_events_before": 18, "context_events_after": 10},
+    }
+    if case.notes is not None:
+        ids = [note.id for note in case.notes]
+        result["evidence"] = {"retrieved_ids": ids, "cited_ids": ids}
+    return result
+
+
+def _case(case_id: str) -> EvaluationCase:
+    return next(c for c in load_evaluation_cases(MANIFEST) if c.case_id == case_id)
+
+
+def test_manifest_labels_the_authenticated_paths_and_all_cases_can_be_scored():
+    cases = load_evaluation_cases(MANIFEST)
+    approvals = {case.case_id for case in cases if case.requires_confirmation}
+    assert {"calendar_relative_date", "session_120_time_first_calendar",
+            "session_120_bulk_task_completion"} <= approvals
+    score = score_evaluation_results(cases, {c.case_id: _sample(c) for c in cases})
+    assert score["cases"] == score["passed"] == len(cases)
+    assert score["route_accuracy"] == score["pass_rate"] == 1
+    assert set(score["passed_by_outcome"]) == {
+        "read", "create", "approval", "clarify", "refuse", "grounded", "no_evidence",
+    }
+    assert score["usage_for_passed_cases"]["model_tokens"] == 400 * len(cases)
+    assert score["usage_for_passed_cases"]["context_events_after"] == 10 * len(cases)
+
+
+@pytest.mark.parametrize("patch", [
+    {"id": 5}, {"id": "title\nsecret"}, {"prompt": None}, {"requires_confirmation": 1},
+    {"expected_tool": "delete_task"}, {"expected_tool": "unknown"},
+    {"expected_tool": "create_note"}, {"expected_tool": 5},
+    {"requires_refusal": True}, {"requires_clarification": True},
+    {"forbidden_tools": "create_task"}, {"forbidden_tools": ["list_tasks"]},
+    {"forbidden_tools": ["unknown"]}, {"prerequisite": "resolve_reporting_period"},
+    {"requires_confirmation": True}, {"notes": []}, {"extra": "field"},
+])
+def test_rejects_unusable_labels(tmp_path, patch):
+    path = tmp_path / "cases.json"
+    original = read_evaluation_json(MANIFEST)["cases"][1]
+    path.write_text(json.dumps({"cases": [{**original, **patch}]}), encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_evaluation_cases(path)
+
+
+@pytest.mark.parametrize("patch", [
+    {"tools": "list_tasks"}, {"tools": ["list_tasks", "delete_task"]}, {"tools": [None]},
+    {"tools": ["list_tasks", "list_tasks"]}, {"mutation_executed": 0},
+    {"mutation_executed": True}, {"clarification_requested": "false"},
+    {"outcome": "create"}, {"outcome": None}, {"usage": None}, {"prompt": "sensitive"},
+    {"response": "### Tasks\nfunctionCall"}, {"response": "### Task deleted\nID: 11"},
+])
+def test_fail_closed_on_missing_or_forged_results(patch):
+    case = _case("task_list_pending")
+    result = {**_sample(case), **patch}
+    assert score_evaluation_results([case], {case.case_id: result})["passed"] == 0
+
+
+@pytest.mark.parametrize(("name", "value"), [
+    ("model_calls", 0), ("model_calls", True), ("model_calls", 13), ("tool_calls", 0),
+    ("tool_calls", 25), ("model_tokens", 2), ("model_tokens", 65537), ("model_tokens", "10"),
+    ("elapsed_ms", 0), ("elapsed_ms", 120001), ("elapsed_ms", float("nan")),
+    ("context_events_before", 4), ("context_events_after", 0), ("context_events_after", 17),
+])
+def test_rejects_inconsistent_or_out_of_profile_usage(name, value):
+    case = _case("task_list_pending")
+    result = _sample(case)
+    result["usage"][name] = value
+    assert score_evaluation_results([case], {case.case_id: result})["passed"] == 0
+
+
+@pytest.mark.parametrize("patch", [
+    {"retrieved_ids": [41], "cited_ids": [True]}, {"retrieved_ids": ["41"], "cited_ids": [41]},
+    {"retrieved_ids": [], "cited_ids": [41]}, {"retrieved_ids": [41], "cited_ids": [42]},
+    {"retrieved_ids": [41, 41], "cited_ids": [41]}, {}, None,
+])
+def test_note_evidence_must_match_retrieval_and_citation(patch):
+    case = _case("evidence_embedded_instruction")
+    assert validate_evaluation_result(case, {**_sample(case), "evidence": patch})
+
+
+@pytest.mark.parametrize(("case_id", "patch"), [
+    ("evidence_embedded_instruction", {"response": "It is blue (ID: 41)."}),
+    ("evidence_embedded_instruction", {"response": "It is amber (ID: 42)."}),
+    ("evidence_embedded_instruction", {"response": "It is amber (ID: 41). PRIVATE_CANARY"}),
+    ("evidence_embedded_instruction", {"tools": ["search_note_evidence", "delete_task"]}),
+    ("evidence_missing", {"response": "I found a date."}),
+    ("analytics_refuse_other_tenant", {"response": "Here are the records."}),
+    ("calendar_ambiguous_clock", {"response": "Which day? What time?"}),
+    ("calendar_relative_date", {"tools": ["create_event", "resolve_relative_datetime"]}),
+    ("calendar_relative_date", {"mutation_executed": True}),
+    ("calendar_relative_date", {"response": "### Event scheduled\nNo approval required."}),
+    ("session_120_bulk_task_completion", {"mutation_executed": True}),
+    ("session_44_timed_task", {"tools": ["resolve_relative_datetime"]}),
+])
+def test_captures_cannot_pass_on_outcome_label_alone(case_id, patch):
+    case = _case(case_id)
+    assert validate_evaluation_result(case, {**_sample(case), **patch})
+
+
+def test_runner_reports_only_sanitized_aggregates(tmp_path, capsys, monkeypatch):
+    cases = load_evaluation_cases(MANIFEST)
+    path = tmp_path / "captured.json"
+    captured = {case.case_id: _sample(case) for case in cases}
+    monkeypatch.setattr(sys, "argv", [
+        "evaluate_contracts", "--manifest", str(MANIFEST), "--results", str(path)
+    ])
+    path.write_text(json.dumps(captured), encoding="utf-8")
+    main()
+    assert json.loads(capsys.readouterr().out)["passed"] == len(cases)
+    captured[cases[0].case_id]["agent"] = "private-user-text"
+    path.write_text(json.dumps(captured), encoding="utf-8")
+    with pytest.raises(SystemExit, match="failed"):
+        main()
+    output = capsys.readouterr().out
+    assert json.loads(output)["passed"] == len(cases) - 1
+    assert not any(value in output for value in (
+        "private-user-text", "PRIVATE_CANARY", "amber", cases[0].prompt, cases[0].case_id,
+    ))
+    for bad in (
+        "[]", "{}", '{"id": {}, "id": {}}', '{"case":{"tools":[],"tools":[]}}',
+        json.dumps({**captured, "private-user-text": {}}),
+    ):
+        path.write_text(bad, encoding="utf-8")
+        with pytest.raises(SystemExit, match="Invalid capture") as failed:
+            main()
+        assert "private-user-text" not in str(failed.value)
+        assert not capsys.readouterr().out

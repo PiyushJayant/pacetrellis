@@ -178,3 +178,16 @@ def test_expired_and_purged_usage_reports_cannot_reopen_a_reservation():
         assert settle(db, data, 1) == {"error": "not_found"}
         assert query(db, "SELECT count(*) FROM quota_days") == 1
         assert query(db, "SELECT tokens FROM quota_days") == 200
+
+
+def test_intercepted_hold_releases_tokens_but_not_admission_or_late_corrections():
+    with operational_database() as db:
+        hold = model(80)
+        assert command(db, hold) == {"admitted": True}
+        for _ in range(2):
+            assert settle(db, hold, 0) == {"settled": True, "tokens": 0}
+        assert query(db, "SELECT calls FROM quota_days") == 1
+        assert query(db, "SELECT tokens FROM quota_days") == 0
+        assert settle(db, hold, 3) == {"settled": True, "tokens": 3}
+        assert settle(db, hold, 0) == {"settled": True, "tokens": 3}
+        assert query(db, "SELECT tokens FROM quota_days") == 3
