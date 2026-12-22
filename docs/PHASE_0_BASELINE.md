@@ -111,3 +111,64 @@ compares fresh grants with upgrades from 0022 and 0034, checks an empty
 second application and exercises existing connections, approvals, sessions
 and queued work. A future suffix automatically includes populated 0038 in
 the grant and state checks.
+
+## Offline evidence · 22 December 2026
+
+Release engineering recorded 0.1 in `453d01bb030fa8eeb772af7d3961e283daaa463c`
+and implemented 0.2 in `79ae780ac8718f08dfa37db43d61a23e12f7de38`.
+The working plan used for this run has Git blob
+`c7024565a989b4217d62c7303e8939fcae8a76e9`. Independent Codex reviewer
+`migration_review` checked the inventory, prefix digests, upgrade selection
+and bootstrap order. Review found that discovery originally ran after
+bootstrap. The reviewer confirmed the correction in `79ae780`. This review
+covers source only. Release sign-off remains outstanding.
+
+The test tree in `79ae780` is `79e69f188fe44b34ad9809a8951bbbb0604ea426`.
+It adds seven cases to the merged reference. Two cover damaged templates,
+one covers a suffix, two expand history rejection and two cover bootstrap
+ordering. Expect **1,586 tests** with the current 38 migrations. This is a
+count from the diff, pending full collection.
+
+### Focused verification
+
+| Check | Observed result |
+|---|---|
+| Source | All 16 distinct direct pins and five reference Git object IDs in the inventory matched. Ruff passed on the eight changed Python files. Local documentation links and `git diff --check` passed. |
+| Disposable SQL copies and cursor double | A changed or missing 0038, skipped 0039 and corrupt, incomplete or unknown applied rows were rejected. Plans from empty, 0022, 0034 and 0038 reached the current and synthetic targets in order. Reapplication was empty. No SQL server was used. |
+| Focused Python 3.11.18 fixture | **24 passed** in 38.65 seconds with pytest 8.4.1 and AlloyDB connector 1.13.1. Ran `tests/test_release_baseline.py`, `tests/test_migrate_config.py` and `tests/test_enterprise_phases.py::test_migrations_are_ordered_unique_and_checksummed`. The fixture used a cached migration image, current source files and local pytest wheels with networking disabled. It measures neither full coverage nor PostgreSQL behavior. |
+
+### Acceptance decision
+
+**HOLD at checkpoint 1.** Run `p0-accept-7c96248966954559921831fdd0f3402f`
+used a fresh Linux Python 3.11.18 virtual environment in local image
+`sha256:2d6b8d23be848ad479ece139f79a6c2c18d1d19b003f548fe29acd0610ae8352`.
+The container ran as an unprivileged user with networking disabled, a
+read-only root, temporary storage, an explicit environment allowlist and
+no host mounts. The wheel directory contained 259 cached universal Python 3
+wheels. The SHA-256 of the sorted inventory (filename, space, lowercase
+file SHA-256, LF) was
+`28f6ad96f05faf28c7d9e50715e4fdf44656bea3b6021b114fb32690e3541e0f`.
+
+Expected `pip install --no-index --find-links <wheel-directory> -r requirements-dev.txt`
+to exit zero. It exited **1** at `ruff==0.12.4`. Both local caches lacked
+compatible Linux wheels for that pin, `PyYAML==6.0.2` and `mypy==1.17.0`.
+Transitive compatibility is also unresolved. No pins were changed, no
+packages were downloaded and no alternate interpreter qualified the run.
+
+The sequence stopped at installation. Outstanding checks include `pip check`,
+`setup.verify_environment`, repository-wide Ruff and mypy, disposable
+PostgreSQL ownership, clean installation, populated 0022 and 0034 upgrades,
+replay, grants, browser and full-suite coverage, evaluation contracts,
+Phase 3 evidence, the offline runtime probe, offline advisory and history
+scans, ShellCheck, YAML and all four image builds and inspections. A complete
+local Python 3.11 wheel set and offline scanner inputs are required to
+repeat the [sequence](IMPLEMENTATION_PHASES.md#local-acceptance-sequence).
+An install failure cannot be waived by focused tests or historical CI.
+
+**Cleanup verified.** The SQL copies, test directories, virtual environment
+and temporary wheels were removed. Local container inventory confirmed
+absence of the acceptance container, unit fixture
+`p0-unit-91305d498acc4e7bbaf25913ad9f2e22` and both wheel inventory
+containers. No database, persistent volume or image was created.
+No GCP requests, remote workflows or billing actions ran. Live suspension
+remains unverified. Phase 1 has not started.
