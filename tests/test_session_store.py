@@ -210,3 +210,55 @@ def test_concurrent_callbacks_use_successive_revisions(store):
     execute.side_effect = append
     asyncio.run(run())
     assert versions == [4, 5, 6] and len(session.events) == 3
+
+
+def test_default_history_is_bounded_and_large_explicit_window_rejected(store):
+    service, execute = store
+
+    def page(op, payload):
+        assert op == "session_page"
+        high = payload.get("before_version", 4097)
+        low = high - payload["num_recent_events"]
+        if low < 1:
+            pytest.fail("Read past the available history")
+        return dict(ROW, version=4096, before_version=low if low > 1 else None, events=[
+            {"author": "user", "id": str(i), "timestamp": 2.5} for i in range(low, high)
+        ])
+
+    execute.side_effect = page
+    for config, size in [
+        (None, 64), (GetSessionConfig(after_timestamp=1), 64),
+        (GetSessionConfig(num_recent_events=256), 256),
+    ]:
+        execute.reset_mock()
+        session = asyncio.run(service.get_session(**ARGS, config=config))
+        assert [int(event.id) for event in session.events] == list(range(4097 - size, 4097))
+        assert execute.await_count == size // 16
+    execute.reset_mock()
+    with pytest.raises(ValueError, match="256"):
+        asyncio.run(service.get_session(**ARGS, config=GetSessionConfig(num_recent_events=257)))
+    execute.assert_not_awaited()
+
+
+@pytest.mark.parametrize("interruption", [
+    asyncio.CancelledError(), PermissionError(), TimeoutError(),
+])
+def test_interrupted_history_discards_partial_state_and_retry_restarts(store, interruption):
+    service, execute = store
+    page = dict(ROW, version=42, before_version=27, events=[
+        {"author": "user", "id": str(i)} for i in range(27, 43)
+    ])
+    execute.side_effect = [page, interruption, dict(ROW, version=43, state={"fresh": True})]
+    with pytest.raises(type(interruption)):
+        asyncio.run(service.get_session(**ARGS))
+    retry = asyncio.run(service.get_session(**ARGS))
+    assert retry.state == {"fresh": True} and retry.events == []
+    assert execute.await_args_list[0].args == execute.await_args_list[2].args
+
+
+def test_session_summary_page_rejects_overflow_and_duplicate_identifiers(store):
+    service, execute = store
+    for bad in ([ROW, ROW], [dict(ROW, session_id=str(i)) for i in range(101)], ["bad"]):
+        execute.return_value = {"sessions": bad}
+        with pytest.raises(RuntimeError, match="Invalid session"):
+            asyncio.run(service.list_sessions(**SCOPE))
