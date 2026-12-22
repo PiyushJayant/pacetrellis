@@ -81,7 +81,13 @@ const signIn = async () => {
 """
 
 
-def run_console(tmp_path, scenario):
+def run_console(tmp_path, scenario, *, two_tabs=False):
+    # This scenario opens a tab without a user gesture. Keep both renderers
+    # active while the opener drives the two windows under virtual time.
+    extra_args = [
+        "--disable-popup-blocking", "--disable-background-timer-throttling",
+        "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
+    ] if two_tabs else []
     page = (ASSETS / "index.html").read_text(encoding="utf-8").replace(
         "</head>", '<script defer src="/test.js"></script></head>'
     )
@@ -118,6 +124,7 @@ def run_console(tmp_path, scenario):
                 [
                     os.environ["TEST_CHROMIUM"], "--headless", "--disable-background-networking",
                     "--no-first-run", "--disable-sync", "--dump-dom", "--virtual-time-budget=3000",
+                    *extra_args,
                     f"--user-data-dir={tmp_path / 'profile'}",
                     f"http://127.0.0.1:{server.server_port}/console",
                 ],
@@ -276,6 +283,7 @@ def test_two_tabs_cannot_approve_one_booking_twice(tmp_path):
     }));
     check(window.open('/other-tab', '_blank'), 'cannot open second tab');
     const other = await ready;
+    window.focus();
     const doc = other.document;
     other.fetch = window.fetch;
     routes['/api/bookings'] = {bookings: [booking]};
@@ -301,7 +309,7 @@ def test_two_tabs_cannot_approve_one_booking_twice(tmp_path):
     check(!doc.getElementById('decision').open && !doc.querySelector('#inbox button') &&
       doc.getElementById('notice').textContent.includes('Refresh'), 'stale decision still active');
     other.close();
-    """)
+    """, two_tabs=True)
 
 
 def test_approval_decision_matches_displayed_targets_and_status(tmp_path):
