@@ -317,3 +317,70 @@ def test_page_boundary_rejects_invalid_cursors_and_scope_and_hides_expired_data(
             (TENANT, OWNER, json.dumps(payload)),
         )
         assert cursor.fetchone()[0] == {"error": "invalid"}
+
+
+def test_bounded_history_and_summary_projection_at_volume(runtime, monkeypatch):
+    import tracemalloc
+    from time import perf_counter
+
+    admin, database = runtime
+    with identity.identity_scope(ALICE):
+        args = scope(ALICE)
+        service = TenantSessionService()
+        asyncio.run(service.create_session(**args))
+        cursor = admin.cursor()
+        cursor.execute(
+            "INSERT INTO chat_events SELECT tenant_id,owner_id,session_id,version+2*i,"
+            "jsonb_build_object('id',i::text,'author','user','timestamp',1,"
+            "'content',jsonb_build_object('role','user','parts',jsonb_build_array("
+            "jsonb_build_object('text',repeat('a',2048))))) "
+            "FROM chat_sessions CROSS JOIN generate_series(1,4096) i"
+        )
+        cursor.execute("UPDATE chat_sessions SET version=version+2*4096")
+        cursor.execute("SELECT setval('runtime_revision',max(version)) FROM chat_sessions")
+        admin.commit()
+        sizes = []
+
+        async def measured(op, payload):
+            result = await execute(database, op, payload)
+            if op == "session_page":
+                sizes.append(len(result["events"]))
+            if op == "session_summaries":
+                for row in result["sessions"]:
+                    assert set(row) == {"session_id", "version", "updated_at"}
+            return result
+
+        monkeypatch.setattr(session_store, "execute", measured)
+        timings = []
+        tracemalloc.start()
+        try:
+            for _ in range(3):
+                sizes.clear()
+                start = perf_counter()
+                window = asyncio.run(service.get_session(**args))
+                timings.append(round((perf_counter() - start) * 1000, 2))
+                assert [event.id for event in window.events] == [str(i) for i in range(4033, 4097)]
+                assert sizes == [16] * 4
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        print(json.dumps({
+            "history_rows": 4096, "text_bytes": 2048, "pages": len(sizes),
+            "events": sum(sizes), "elapsed_ms": timings, "python_peak_bytes": peak,
+        }))
+        asyncio.run(service.append_event(window, turn("latest")))
+        cursor.execute("SELECT count(*) FROM chat_events")
+        assert cursor.fetchone()[0] == 4097
+        cursor.execute(
+            "INSERT INTO chat_sessions(tenant_id,owner_id,session_id,updated_at,state) "
+            "SELECT %s,%s,'item-'||i,now()-i*interval '1 second','{\"private\":1}' "
+            "FROM generate_series(1,125) i", (TENANT, OWNER),
+        )
+        admin.commit()
+        summaries = asyncio.run(service.list_sessions(app_name=APP)).sessions
+        expected = ["lesson-1", *[f"item-{i}" for i in range(1, 100)]]
+        assert [item.id for item in summaries] == expected
+        assert all(not item.state and not item.events for item in summaries)
+        # Older sessions remain addressable by ID.
+        args["session_id"] = "item-125"
+        assert asyncio.run(service.get_session(**args)).state == {"private": 1}

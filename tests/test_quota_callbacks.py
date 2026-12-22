@@ -187,3 +187,83 @@ def test_failed_settlements_stop_later_attempts_and_log_only_a_reason(monkeypatc
     assert store.await_count == 3
     assert local.check_model_budget(ctx, None).turn_complete
     assert "sensitive" not in caplog.text and "quota_unavailable" == caplog.records[-1].budget_limit
+
+
+@pytest.mark.parametrize("kind", ["tool", "model"])
+@pytest.mark.parametrize("reason", ["elapsed", "tokens", "cost", "parallel_stop"])
+def test_admission_rechecks_limits_after_storage_await(monkeypatch, kind, reason):
+    from decimal import Decimal
+
+    monkeypatch.setattr(local, "settings", replace(
+        local.settings, agent_max_cost_usd=Decimal("1"),
+    ))
+    ctx = SimpleNamespace(agent_name="root", invocation_id="turn", function_call_id="call")
+    assert local.check_model_budget(ctx, None) is None
+    budget = local.request_budget.get()
+    operations = []
+
+    async def delayed(op, payload):
+        operations.append((op, payload))
+        await asyncio.sleep(0)
+        if op == "quota_settle":
+            return {"settled": True, "tokens": 0}
+        if reason == "elapsed":
+            budget.started -= local.settings.agent_max_elapsed_seconds + 1
+        elif reason == "tokens":
+            budget.tokens = local.settings.agent_max_total_tokens
+        elif reason == "cost":
+            budget.cost = Decimal("1")
+        else:
+            budget.tool_stop = reason
+        return {"admitted": True}
+
+    monkeypatch.setattr(quota, "execute", delayed)
+    if kind == "model":
+        assert asyncio.run(quota.reserve_model(ctx, None)).turn_complete
+        assert operations[1:] == [
+            ("quota_settle", {"key": operations[0][1]["key"], "tokens": 0, "final": True})
+        ]
+    else:
+        assert asyncio.run(quota.reserve_tool(None, {}, ctx))["status"] == "blocked"
+        assert len(operations) == 1
+    assert budget.tool_stop == reason
+
+
+def test_admitted_final_units_remain_usable(monkeypatch):
+    ctx = SimpleNamespace(agent_name="root", invocation_id="turn")
+    monkeypatch.setattr(quota, "execute", AsyncMock(return_value={"admitted": True}))
+    assert local.check_model_budget(ctx, None) is None
+    budget = local.request_budget.get()
+    budget.calls = local.settings.agent_max_model_calls
+    assert asyncio.run(quota.reserve_model(ctx, None)) is None
+    budget.tool_calls = local.MAX_TOOL_CALLS
+    assert asyncio.run(quota.reserve_tool(None, {}, ctx)) is None
+
+
+def test_provider_timeout_uses_remaining_time_after_reservation(monkeypatch):
+    now = [50.0]
+    monkeypatch.setattr(local, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    ctx = SimpleNamespace(agent_name="root", invocation_id="turn")
+    request = SimpleNamespace(config=types.GenerateContentConfig())
+
+    async def delayed(op, payload):
+        now[0] += local.settings.agent_max_elapsed_seconds - 1.25
+        return {"admitted": True}
+
+    monkeypatch.setattr(quota, "execute", delayed)
+    assert local.check_model_budget(ctx, request) is None
+    assert asyncio.run(quota.reserve_model(ctx, request)) is None
+    assert request.config.http_options.timeout == 1250
+    assert request.config.http_options.retry_options.attempts == 1
+
+
+def test_invalid_transport_config_is_intercepted_and_unused_hold_settled(monkeypatch):
+    ctx = SimpleNamespace(agent_name="root", invocation_id="turn")
+    request = SimpleNamespace(config={"timeout_not_supported": 1})
+    store = AsyncMock(side_effect=[{"admitted": True}, {"tokens": 0, "settled": True}])
+    monkeypatch.setattr(quota, "execute", store)
+    assert local.check_model_budget(ctx, request) is None
+    assert asyncio.run(quota.reserve_model(ctx, request)).turn_complete
+    assert local.request_budget.get().tool_stop == "invalid_model_config"
+    assert store.await_args.args[0] == "quota_settle"
+    assert store.await_args.args[1]["tokens"] == 0

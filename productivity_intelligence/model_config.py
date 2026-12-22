@@ -1,8 +1,35 @@
 """Shared Gemini request configuration for every ADK agent."""
 
+import math
+from typing import Any
+
 from google.genai import types
 
 from productivity_intelligence.config import settings
+
+
+def apply_request_timeout(llm_request: Any, remaining_seconds: float) -> None:
+    """Limit one admitted request without changing the agent's shared configuration."""
+    config = getattr(llm_request, "config", None)
+    if config is None:
+        return  # Synthetic callbacks can omit the ADK request.
+
+    # GenAI treats a zero timeout as unlimited. Round down and refuse a request
+    # when the remaining turn budget cannot cover one whole millisecond.
+    milliseconds = remaining_seconds * 1000
+    if not math.isfinite(milliseconds) or milliseconds < 1:
+        raise ValueError("Insufficient model request time remaining")
+
+    private = types.GenerateContentConfig.model_validate(config).model_copy(deep=True)
+    options = private.http_options or types.HttpOptions()
+    timeout = int(milliseconds)
+    if options.timeout is not None and options.timeout > 0:
+        timeout = min(timeout, options.timeout)
+    options.timeout = timeout
+    # GenAI counts the initial attempt. A retry requires a new quota admission.
+    options.retry_options = types.HttpRetryOptions(attempts=1)
+    private.http_options = options
+    llm_request.config = private
 
 
 def gemini_generate_content_config(agent_kind: str = "specialist") -> types.GenerateContentConfig:
@@ -33,14 +60,5 @@ def gemini_generate_content_config(agent_kind: str = "specialist") -> types.Gene
             include_thoughts=False,
             thinking_budget=thinking_budget,
         ),
-        http_options=types.HttpOptions(
-            retry_options=types.HttpRetryOptions(
-                attempts=5,
-                initial_delay=1.0,
-                max_delay=16.0,
-                exp_base=2.0,
-                jitter=1.0,
-                http_status_codes=[429, 500, 502, 503, 504],
-            )
-        )
+        http_options=types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=1)),
     )

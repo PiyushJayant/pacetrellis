@@ -4,7 +4,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=setup/common.sh
 source "${SCRIPT_DIR}/common.sh"
-require_phase5
+[[ $# == 0 ]] || { echo "Unexpected security arguments." >&2; exit 2; }
+require_phase5 security provision full
 
 if [[ "${ENABLE_CMEK}" == "true" ]]; then
   PROJECT_NUMBER="$(gcloud projects describe "${PROJECT_ID}" \

@@ -6,12 +6,21 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 # shellcheck source=setup/common.sh
 source "${SCRIPT_DIR}/common.sh"
 
-ACTION="${1:-full}"
+ACTION="${1:-}"
+# Reject mistakes before any lookup or release side effect.
+case "${ACTION}" in
+  rollback|privacy-erase) [[ $# == 2 && -n "$2" ]] || exit 2 ;;
+  runtime-promote) [[ $# == 4 && -d "$2" && "$3" =~ ^[1-9][0-9]*$ && "$4" =~ ^(5|25|100)$ ]] || exit 2 ;;
+  preflight|provision|build|resume|suspend|cost-status|toolbox|migrate|analytics|assistant|lifecycle|privacy|deploy|verify|promote|full)
+    [[ $# == 1 ]] || { echo "Unexpected deployment arguments." >&2; exit 2; }
+    ;;
+  *) echo "Specify a supported deployment action." >&2; exit 2 ;;
+esac
 # The end-user credential is only needed by the smoke subprocess. Do not
 # propagate it to build helpers, registry clients, or deployment commands.
 export -n SMOKE_ID_TOKEN
 if [[ "${ACTION}" != "suspend" && "${ACTION}" != "cost-status" ]]; then
-  require_phase5
+  require_phase5 "${ACTION}"
 fi
 
 # A partial production configuration must never fall through to the demo path.
@@ -20,7 +29,7 @@ production_release() {
 }
 
 if [[ "${ACTION}" == "promote" ]] && production_release; then
-  echo "Error: use runtime-promote with candidate and restore evidence in production." >&2
+  echo "Error: use runtime-promote with an approved stage bundle in production." >&2
   exit 1
 fi
 if [[ "${ACTION}" =~ ^(full|verify|promote|runtime-promote)$ && "${AUTH_MODE}" == "identity_platform" &&
@@ -174,7 +183,7 @@ run_migration() {
     --cpu="${MIGRATION_CPU}" --memory="${MIGRATION_MEMORY}" \
     --labels="${RESOURCE_LABELS}" \
     --command=python --args=-m,setup.migrate \
-    --set-env-vars="ALLOYDB_INSTANCE_URI=${instance_uri},ALLOYDB_DATABASE=${ALLOYDB_DATABASE},ADMIN_DB_USER=${ADMIN_DB_USER},ALLOYDB_USER=${ALLOYDB_USER},ANALYTICS_DB_USER=${ANALYTICS_DB_USER},PRIVACY_DB_USER=${PRIVACY_DB_USER},CDC_DB_USER=${CDC_DB_USER},EMBEDDING_MODEL=${EMBEDDING_MODEL},EMBEDDING_DIMENSIONS=${EMBEDDING_DIMENSIONS},SEED_DEMO=${SEED_DEMO},TAXONOMY_VERSION=${TAXONOMY_VERSION},AUTH_MODE=${AUTH_MODE},IDENTITY_PLATFORM_PROJECT_ID=${IDENTITY_PLATFORM_PROJECT_ID},DEFAULT_TENANT_ID=${DEFAULT_TENANT_ID},DEMO_SUBJECT_ID=${DEMO_SUBJECT_ID},BOOTSTRAP_IDP_SUBJECT=${BOOTSTRAP_IDP_SUBJECT},ANALYTICS_QUERY_TIMEOUT_SECONDS=${ANALYTICS_QUERY_TIMEOUT_SECONDS},DATASTREAM_PUBLICATION=${DATASTREAM_PUBLICATION},DATASTREAM_REPLICATION_SLOT=${DATASTREAM_REPLICATION_SLOT},DATASTREAM_SOURCE_SCHEMA=${DATASTREAM_SOURCE_SCHEMA},DATASTREAM_SOURCE_TABLE=${DATASTREAM_SOURCE_TABLE}" \
+    --set-env-vars="GOOGLE_CLOUD_PROJECT=${PROJECT_ID},APPROVED_JOB_SCOPE=${PROJECT_ID}/${MIGRATION_JOB_NAME}/migrate,ALLOYDB_INSTANCE_URI=${instance_uri},ALLOYDB_DATABASE=${ALLOYDB_DATABASE},ADMIN_DB_USER=${ADMIN_DB_USER},ALLOYDB_USER=${ALLOYDB_USER},ANALYTICS_DB_USER=${ANALYTICS_DB_USER},PRIVACY_DB_USER=${PRIVACY_DB_USER},CDC_DB_USER=${CDC_DB_USER},EMBEDDING_MODEL=${EMBEDDING_MODEL},EMBEDDING_DIMENSIONS=${EMBEDDING_DIMENSIONS},SEED_DEMO=${SEED_DEMO},TAXONOMY_VERSION=${TAXONOMY_VERSION},AUTH_MODE=${AUTH_MODE},IDENTITY_PLATFORM_PROJECT_ID=${IDENTITY_PLATFORM_PROJECT_ID},DEFAULT_TENANT_ID=${DEFAULT_TENANT_ID},DEMO_SUBJECT_ID=${DEMO_SUBJECT_ID},BOOTSTRAP_IDP_SUBJECT=${BOOTSTRAP_IDP_SUBJECT},ANALYTICS_QUERY_TIMEOUT_SECONDS=${ANALYTICS_QUERY_TIMEOUT_SECONDS},DATASTREAM_PUBLICATION=${DATASTREAM_PUBLICATION},DATASTREAM_REPLICATION_SLOT=${DATASTREAM_REPLICATION_SLOT},DATASTREAM_SOURCE_SCHEMA=${DATASTREAM_SOURCE_SCHEMA},DATASTREAM_SOURCE_TABLE=${DATASTREAM_SOURCE_TABLE}" \
     --set-secrets="ADMIN_DB_PASSWORD=${ADMIN_DB_SECRET}:${admin_version},APP_DB_PASSWORD=${APP_DB_SECRET}:${app_version},ANALYTICS_DB_PASSWORD=${ANALYTICS_DB_SECRET}:${analytics_version},PRIVACY_DB_PASSWORD=${PRIVACY_DB_SECRET}:${privacy_version},CDC_DB_PASSWORD=${CDC_DB_SECRET}:${cdc_version}" \
     --max-retries=0 --task-timeout="${MIGRATION_TIMEOUT}s"
   gcloud run jobs execute "${MIGRATION_JOB_NAME}" --region="${REGION}" \
@@ -233,7 +242,7 @@ deploy_lifecycle_automation() {
       --args="-m,setup.lifecycle,--action=${action}" \
       --cpu=1 --memory=512Mi --max-retries=1 --task-timeout=300s \
       --labels="${RESOURCE_LABELS}" \
-      --set-env-vars="GOOGLE_CLOUD_PROJECT=${PROJECT_ID},ALLOYDB_REGION=${ALLOYDB_REGION},ALLOYDB_CLUSTER=${ALLOYDB_CLUSTER},ALLOYDB_INSTANCE=${ALLOYDB_INSTANCE},ALLOYDB_ADDITIONAL_INSTANCES=${additional_instances}"
+      --set-env-vars="GOOGLE_CLOUD_PROJECT=${PROJECT_ID},APPROVED_JOB_SCOPE=${PROJECT_ID}/${job_name}/${action},ALLOYDB_REGION=${ALLOYDB_REGION},ALLOYDB_CLUSTER=${ALLOYDB_CLUSTER},ALLOYDB_INSTANCE=${ALLOYDB_INSTANCE},ALLOYDB_ADDITIONAL_INSTANCES=${additional_instances}"
     gcloud run jobs add-iam-policy-binding "${job_name}" --region="${REGION}" \
       --project="${PROJECT_ID}" --member="serviceAccount:${SCHEDULER_SA}" \
       --role=roles/run.invoker --quiet >/dev/null
@@ -262,7 +271,7 @@ deploy_privacy_job() {
     --command=python --args="-m,setup.privacy_job,retention" \
     --cpu=1 --memory=512Mi --max-retries=1 --task-timeout=900s \
     --labels="${RESOURCE_LABELS}" \
-    --set-env-vars="ALLOYDB_INSTANCE_URI=${instance_uri},ALLOYDB_DATABASE=${ALLOYDB_DATABASE},PRIVACY_DB_USER=${PRIVACY_DB_USER},PRIVACY_RETENTION_DAYS=${PRIVACY_RETENTION_DAYS},PRIVACY_BATCH_SIZE=${PRIVACY_BATCH_SIZE},PRIVACY_MAX_BATCHES=${PRIVACY_MAX_BATCHES}" \
+    --set-env-vars="GOOGLE_CLOUD_PROJECT=${PROJECT_ID},APPROVED_JOB_SCOPE=${PROJECT_ID}/${PRIVACY_JOB_NAME}/retention,ALLOYDB_INSTANCE_URI=${instance_uri},ALLOYDB_DATABASE=${ALLOYDB_DATABASE},PRIVACY_DB_USER=${PRIVACY_DB_USER},PRIVACY_RETENTION_DAYS=${PRIVACY_RETENTION_DAYS},PRIVACY_BATCH_SIZE=${PRIVACY_BATCH_SIZE},PRIVACY_MAX_BATCHES=${PRIVACY_MAX_BATCHES}" \
     --set-secrets="PRIVACY_DB_PASSWORD=${PRIVACY_DB_SECRET}:${privacy_version},PSEUDONYMIZATION_KEY=${PSEUDONYMIZATION_SECRET}:${pseudonymization_version}"
   gcloud run jobs add-iam-policy-binding "${PRIVACY_JOB_NAME}" \
     --region="${REGION}" --project="${PROJECT_ID}" \
@@ -291,6 +300,7 @@ execute_privacy_erasure() {
   }
   gcloud run jobs execute "${PRIVACY_JOB_NAME}" --region="${REGION}" \
     --project="${PROJECT_ID}" \
+    --update-env-vars="APPROVED_JOB_SCOPE=${PROJECT_ID}/${PRIVACY_JOB_NAME}/erase/${request_id}" \
     --args="-m,setup.privacy_job,erase,--request-id=${request_id}" --wait
 }
 
@@ -487,7 +497,7 @@ wait_for_alloydb_state() {
   while (( elapsed < ALLOYDB_STATE_TIMEOUT_SECONDS )); do
     state="$(gcloud alloydb instances describe "${instance}" \
       --cluster="${ALLOYDB_CLUSTER}" --region="${REGION}" --project="${PROJECT_ID}" \
-      --format='value(state)' 2>/dev/null || true)"
+      --format='value(state)')"
     [[ "${state}" == "${expected}" ]] && return
     sleep 10
     elapsed=$((elapsed + 10))
@@ -514,34 +524,29 @@ resume_alloydb() {
   done
 }
 
+shutdown_filter() {
+  "${PYTHON_BIN}" -I -S "${SCRIPT_DIR}/shutdown.py" "$@"
+}
+
+shutdown_instances() {
+  gcloud alloydb instances list --cluster="${ALLOYDB_CLUSTER}" --region="${REGION}" \
+    --project="${PROJECT_ID}" --format=json | shutdown_filter instances "$@"
+}
+
 suspend_alloydb() {
-  local instance state activation _machine _availability confirmation
-  local -a instances=("${ALLOYDB_INSTANCE}")
-  if [[ "${COST_PROFILE}" == "production" ]]; then
-    read -r -p "Type ${PROJECT_ID} to suspend the production database: " confirmation
-    [[ "${confirmation}" == "${PROJECT_ID}" ]] || {
-      echo "Suspension cancelled."
-      exit 1
-    }
-  fi
-  if [[ "${ALLOYDB_READ_POOL}" != "${ALLOYDB_INSTANCE}" ]] &&
-      gcloud alloydb instances describe "${ALLOYDB_READ_POOL}" \
+  local actions instance operation
+  actions="$(shutdown_instances)"
+  while read -r instance operation; do
+    if [[ "${operation}" == update ]]; then
+      gcloud alloydb instances update "${instance}" \
         --cluster="${ALLOYDB_CLUSTER}" --region="${REGION}" \
-        --project="${PROJECT_ID}" >/dev/null 2>&1; then
-    instances+=("${ALLOYDB_READ_POOL}")
-  fi
-  for instance in "${instances[@]}"; do
-    read -r state activation _machine _availability < <(alloydb_details "${instance}")
-    if [[ "${state}" == "STOPPED" || "${activation}" == "NEVER" ]]; then
-      echo "[OK] AlloyDB ${instance} is already suspended."
-      continue
+        --project="${PROJECT_ID}" --activation-policy=NEVER --quiet
     fi
-    gcloud alloydb instances update "${instance}" \
-      --cluster="${ALLOYDB_CLUSTER}" --region="${REGION}" \
-      --project="${PROJECT_ID}" --activation-policy=NEVER --quiet
-    wait_for_alloydb_state "${instance}" STOPPED
-    echo "[OK] AlloyDB ${instance} suspended; instance compute billing is stopped."
-  done
+    if [[ "${operation}" != ok ]]; then
+      wait_for_alloydb_state "${instance}" STOPPED
+    fi
+  done <<<"${actions}"
+  shutdown_instances verify
 }
 
 set_service_min_instances() {
@@ -554,10 +559,60 @@ set_service_min_instances() {
     --project="${PROJECT_ID}" --min="${desired}" --max="${maximum}" --quiet
 }
 
+shutdown_public_members() {
+  gcloud run services get-iam-policy "$1" --region="${REGION}" \
+    --project="${PROJECT_ID}" --format=json | shutdown_filter iam
+}
+
 remove_assistant_public_access() {
-  gcloud run services remove-iam-policy-binding "${ASSISTANT_SERVICE_NAME}" \
-    --region="${REGION}" --project="${PROJECT_ID}" --member=allUsers \
-    --role=roles/run.invoker --quiet >/dev/null 2>&1 || true
+  local service member members
+  for service in "${ASSISTANT_SERVICE_NAME}" "$@"; do
+    members="$(shutdown_public_members "${service}")"
+    while read -r member; do
+      [[ -n "${member}" ]] || continue
+      gcloud run services remove-iam-policy-binding "${service}" \
+        --region="${REGION}" --project="${PROJECT_ID}" --member="${member}" \
+        --role=roles/run.invoker --quiet >/dev/null
+    done <<<"${members}"
+  done
+}
+
+shutdown_service() {
+  local service="$1" desired="$2" flags
+  local -a updates=()
+  [[ "${desired}" == 0 ]] || return 1
+  flags="$(gcloud run services describe "${service}" --region="${REGION}" \
+    --project="${PROJECT_ID}" --format=json | shutdown_filter service "${service}")"
+  if [[ -n "${flags}" ]]; then
+    mapfile -t updates <<<"${flags}"
+    gcloud run services update "${service}" --region="${REGION}" \
+      --project="${PROJECT_ID}" "${updates[@]}" --quiet >/dev/null
+  fi
+}
+
+verify_shutdown_services() {
+  local service members revisions revision
+  local -a worker_revisions=()
+  for service in "$@"; do
+    members="$(shutdown_public_members "${service}")"
+    [[ -z "${members}" ]] || { echo "Public invocation remains on ${service}." >&2; exit 1; }
+    revisions="$(gcloud run services describe "${service}" --region="${REGION}" \
+      --project="${PROJECT_ID}" --format=json | shutdown_filter revisions "${service}")"
+    while read -r revision; do
+      gcloud run revisions describe "${revision}" --region="${REGION}" \
+        --project="${PROJECT_ID}" --format=json | shutdown_filter revision "${service}" "${revision}"
+      if [[ "${service}" == "${WORKER_SERVICE_NAME:-}" ]]; then
+        worker_revisions+=("${revision}")
+      fi
+    done <<<"${revisions}"
+  done
+  if [[ -n "${WORKER_SERVICE_NAME:-}" ]]; then
+    if [[ "${dispatch_paused_now}" == true ]]; then
+      echo "Dispatch just paused. Drain work and supply fresh evidence before retrying." >&2
+      exit 1
+    fi
+    shutdown_filter drain "${worker_revisions[@]}"
+  fi
 }
 
 restore_assistant_public_access() {
@@ -566,9 +621,26 @@ restore_assistant_public_access() {
     --role=roles/run.invoker --quiet >/dev/null
 }
 
+active_schedulers() {
+  gcloud scheduler jobs list --location="${REGION}" --project="${PROJECT_ID}" \
+    --format=json | shutdown_filter scheduler "$@"
+}
+
 set_schedulers_state() {
-  local action="$1" scheduler_job
+  local action="$1" scheduler_job active
   shift
+  if [[ "${action}" == pause ]]; then
+    active="$(active_schedulers "$@")"
+    while read -r scheduler_job; do
+      [[ -n "${scheduler_job}" ]] || continue
+      gcloud scheduler jobs pause "${scheduler_job}" --location="${REGION}" \
+        --project="${PROJECT_ID}" --quiet >/dev/null
+      if [[ "${scheduler_job}" == "${DISPATCH_SCHEDULER_NAME:-}" ]]; then
+        dispatch_paused_now=true
+      fi
+    done <<<"${active}"
+    return 0
+  fi
   for scheduler_job in "$@"; do
     if gcloud scheduler jobs describe "${scheduler_job}" --location="${REGION}" \
         --project="${PROJECT_ID}" >/dev/null 2>&1; then
@@ -578,27 +650,73 @@ set_schedulers_state() {
   done
 }
 
+active_dispatch_queue() {
+  gcloud tasks queues list --location="${REGION}" --project="${PROJECT_ID}" \
+    --format=json | shutdown_filter queue "${DISPATCH_QUEUE}"
+}
+
+hosted_uptime_checks() {
+  gcloud monitoring uptime list-configs --project="${PROJECT_ID}" \
+    --format=json | shutdown_filter uptime
+}
+
 remove_hosted_uptime_check() {
-  local uptime
+  local uptime checks
+  checks="$(hosted_uptime_checks)"
   while IFS= read -r uptime; do
     [[ -z "${uptime}" ]] || gcloud monitoring uptime delete "${uptime}" \
       --project="${PROJECT_ID}" --quiet >/dev/null
-  done < <(gcloud monitoring uptime list-configs --project="${PROJECT_ID}" \
-    --format=json | "${PYTHON_BIN}" -c \
-    "import json,sys; [print(x['name']) for x in json.load(sys.stdin) if x.get('displayName') == 'Productivity Intelligence hosted liveness']")
+  done <<<"${checks}"
 }
 
 suspend_application() {
-  remove_assistant_public_access
-  set_schedulers_state pause "${LIFECYCLE_JOB_NAME}-resume" \
-    "${LIFECYCLE_JOB_NAME}-suspend" "${PRIVACY_JOB_NAME}-retention"
+  local confirmation active dispatch_paused_now=false
+  local -a schedulers=("${LIFECYCLE_JOB_NAME}-resume" "${LIFECYCLE_JOB_NAME}-suspend"
+    "${PRIVACY_JOB_NAME}-retention")
+  local -a dispatch_services=()
+  if production_release && [[ "${ACTION:-}" == full && "${AUTO_SUSPEND_AFTER_DEPLOY:-}" == true ]]; then
+    require_phase5 full
+  elif production_release; then
+    read -r -p "Type ${PROJECT_ID} to suspend the production application: " confirmation
+    [[ "${confirmation}" == "${PROJECT_ID}" ]] || { echo "Suspension cancelled." >&2; exit 1; }
+  fi
+  gcloud run services list --region="${REGION}" --project="${PROJECT_ID}" \
+    --format=json | shutdown_filter inventory
+  if [[ -n "${WORKER_SERVICE_NAME:-}" ]]; then
+    schedulers+=("${DISPATCH_SCHEDULER_NAME}")
+    dispatch_services=("${WORKER_SERVICE_NAME}" "${TOOLBOX_SERVICE_NAME}-dispatch")
+  fi
+  set_schedulers_state pause "${schedulers[@]}"
+  if [[ -n "${WORKER_SERVICE_NAME:-}" ]]; then
+    active="$(active_dispatch_queue)"
+    if [[ -n "${active}" ]]; then
+      gcloud tasks queues pause "${DISPATCH_QUEUE}" --location="${REGION}" \
+        --project="${PROJECT_ID}" --quiet >/dev/null
+      dispatch_paused_now=true
+    fi
+  fi
+  remove_assistant_public_access "${TOOLBOX_SERVICE_NAME}" "${dispatch_services[@]}"
   remove_hosted_uptime_check
-  set_service_min_instances \
-    "${ASSISTANT_SERVICE_NAME}" 0 "${ASSISTANT_MAX_INSTANCES}"
-  set_service_min_instances \
-    "${TOOLBOX_SERVICE_NAME}" 0 "${TOOLBOX_MAX_INSTANCES}"
+  shutdown_service "${ASSISTANT_SERVICE_NAME}" 0
+  shutdown_service "${TOOLBOX_SERVICE_NAME}" 0
+  if [[ -n "${WORKER_SERVICE_NAME:-}" ]]; then
+    shutdown_service "${WORKER_SERVICE_NAME}" 0
+    shutdown_service "${TOOLBOX_SERVICE_NAME}-dispatch" 0
+  fi
+  # Read every postcondition back. A successful update is not proof of quiescence.
+  verify_shutdown_services "${ASSISTANT_SERVICE_NAME}" "${TOOLBOX_SERVICE_NAME}" "${dispatch_services[@]}"
+  active="$(hosted_uptime_checks)"
+  [[ -z "${active}" ]] || { echo "Hosted uptime check remains." >&2; exit 1; }
+  gcloud run jobs executions list --region="${REGION}" --project="${PROJECT_ID}" \
+    --format=json | shutdown_filter executions
+  active="$(active_schedulers "${schedulers[@]}")"
+  [[ -z "${active}" ]] || { echo "Scheduler pause not verified." >&2; exit 1; }
+  if [[ -n "${WORKER_SERVICE_NAME:-}" ]]; then
+    active="$(active_dispatch_queue)"
+    [[ -z "${active}" ]] || { echo "Queue pause not verified." >&2; exit 1; }
+  fi
   suspend_alloydb
-  echo "[OK] Application quiesced: public invocation disabled and compute scaled to zero."
+  echo "[OK] Checked service IAM, zero minima, paused triggers and STOPPED/NEVER database instances."
   echo "[INFO] Retained databases, backups, images, logs, and secrets may still incur storage charges."
 }
 
@@ -619,7 +737,7 @@ resume_application() {
     set_schedulers_state resume "${PRIVACY_JOB_NAME}-retention"
   fi
   if [[ "${ENABLE_MONITORING}" == "true" ]]; then
-    bash "${SCRIPT_DIR}/monitoring.sh"
+    bash "${SCRIPT_DIR}/monitoring.sh" apply
   fi
   echo "[OK] Application resumed. Production ingress requires separate IAM review."
 }
@@ -740,51 +858,58 @@ PY
 }
 
 promote() {
-  local target baseline
-  local -a rollback_args=()
-  if production_release && [[ -z "${1:-}" || "$1" != "${VERIFIED_REVISION}" ]]; then
-    echo "Error: production requires evidence for the verified revision." >&2
+  local target
+  if production_release; then
+    echo "Error: production requires evidence for a separately approved stage." >&2
     return 1
   fi
-  target="$(candidate_target)"
+  target="$(candidate_target)" || return 1
   [[ -n "${VERIFIED_REVISION}" && "${target%% *}" == "${VERIFIED_REVISION}" ]] || {
     echo "Error: candidate does not match the verified revision." >&2
-    exit 1
+    return 1
   }
-  if production_release; then
-    baseline="$(assistant_revision baseline)"
-    [[ "${baseline}" != "${VERIFIED_REVISION}" ]] || {
-      echo "Error: candidate is already serving production traffic." >&2
-      return 1
-    }
-    rollback_args+=("--update-tags=rollback=${baseline}")
-  fi
   gcloud run services update-traffic "${ASSISTANT_SERVICE_NAME}" \
-    --region="${REGION}" --project="${PROJECT_ID}" "${rollback_args[@]}" \
-    --to-revisions="${VERIFIED_REVISION}=100"
+    --region="${REGION}" --project="${PROJECT_ID}" --to-revisions="${VERIFIED_REVISION}=100"
   gcloud run services describe "${ASSISTANT_SERVICE_NAME}" --region="${REGION}" \
     --project="${PROJECT_ID}" --format='value(status.url)'
 }
 
+stage_baseline() {
+  PYTHONPATH="${REPO_ROOT}" "${PYTHON_BIN}" -P -m setup.stage_gate "$@"
+}
+
 runtime_promote() {
-  local target
+  local target revision baseline checked traffic
   [[ "${AUTH_MODE}" == "identity_platform" && "${APP_MODE}" == "full" &&
      "${ENVIRONMENT}" == "production" && "${COST_PROFILE}" == "production" &&
-     -n "${SMOKE_ID_TOKEN:-}" &&
-     $# == 2 && -f "$1" && -f "$2" ]] || {
-    echo "Error: runtime promotion requires authenticated full production mode and both evidence files." >&2
+     -n "${SMOKE_ID_TOKEN:-}" && $# == 3 && -d "$1" &&
+     "$2" =~ ^[1-9][0-9]*$ && "$3" =~ ^(5|25|100)$ ]] || {
+    echo "Error: authenticated production stage, evidence bundle and build run required." >&2
     return 1
   }
-  target="$(candidate_target)"
-  # Keep evidence paths relative to the caller and import the checked-out validator.
-  PYTHONPATH="${REPO_ROOT}" "${PYTHON_BIN}" -P -m setup.runtime_release \
-    --probe "$1" --restore "$2" --commit "${BUILD_TAG}" --revision "${target%% *}"
+  target="$(candidate_target)" || return 1
+  revision="${target%% *}"
+  local -a gate=(--bundle "$1" --run-id "$2" --percent "$3"
+    --commit "${BUILD_TAG}" --revision "${revision}")
+  baseline="$(stage_baseline "${gate[@]}")" || return 1
+  [[ "${baseline}" == "${ASSISTANT_SERVICE_NAME}-"* &&
+     "${baseline}" =~ ^[a-z][a-z0-9-]{0,61}[a-z0-9]$ &&
+     "${baseline}" != "${revision}" ]] || return 1
   verify_candidate
-  [[ "${VERIFIED_REVISION}" == "${target%% *}" ]] || {
-    echo "Error: smoke test revision differs from the runtime evidence." >&2
+  [[ "${VERIFIED_REVISION}" == "${revision}" ]] || return 1
+  checked="$(stage_baseline "${gate[@]}")" || return 1
+  [[ "${checked}" == "${baseline}" ]] || return 1
+  traffic="${revision}=$3"
+  if [[ "$3" != 100 ]]; then traffic+=",${baseline}=$((100 - $3))"; fi
+  gcloud run services update-traffic "${ASSISTANT_SERVICE_NAME}" \
+    --region="${REGION}" --project="${PROJECT_ID}" --update-tags="rollback=${baseline}" \
+    --to-revisions="${traffic}" || return 1
+  checked="$(stage_baseline "${gate[@]}" --post)" || {
+    echo "Stage outcome uncertain. Inspect traffic before any retry or rollback." >&2
     return 1
   }
-  promote "${target%% *}"
+  [[ "${checked}" == "${baseline}" ]] || return 1
+  echo "[OK] Verified assistant stage $3%."
 }
 
 rollback() {
@@ -858,7 +983,7 @@ case "${ACTION}" in
     deploy_privacy_job
     verify_candidate
     if [[ "${ENABLE_MONITORING}" == "true" ]]; then
-      bash "${SCRIPT_DIR}/monitoring.sh"
+      bash "${SCRIPT_DIR}/monitoring.sh" apply
     fi
     if production_release; then
       echo "[PENDING] Use runtime-probe and runtime-promote to release this candidate."

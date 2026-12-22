@@ -5,10 +5,17 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import sys
+from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from google.api_core.exceptions import NotFound
 from google.cloud import bigquery
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from setup.cloud_guard import require_phase5  # noqa: E402
 
 
 def required_env(name: str) -> str:
@@ -50,6 +57,7 @@ def create_analytics_contracts(
         raise ValueError("ANALYTICS_MAX_RANGE_DAYS must be greater than zero")
     retention_days = positive_int_env("PRIVACY_RETENTION_DAYS")
 
+    require_phase5(project_id, "analytics", "deploy", "full")
     client = bigquery.Client(project=project_id)
     dataset_ref = bigquery.Dataset(f"{project_id}.{dataset_id}")
     dataset_ref.location = region
@@ -166,6 +174,7 @@ def create_analytics_contracts(
                 AND m.subject_id = e.subject_id
                 AND t.status = 'active'
                 AND m.status = 'active'
+                AND public.reporting_actor_active(m.tenant_id, m.subject_id)
             )
             AND NOT e.is_synthetic
         ),
@@ -277,6 +286,7 @@ def create_analytics_contracts(
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.parse_args()
+    require_phase5(os.getenv("GOOGLE_CLOUD_PROJECT", ""), "analytics", "deploy", "full")
     create_analytics_contracts(
         required_env("GOOGLE_CLOUD_PROJECT"),
         required_env("REGION"),

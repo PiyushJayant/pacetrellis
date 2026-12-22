@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -16,6 +18,23 @@ from setup.observability_contract import ObservabilityContract
 
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def verify_operator_guard(path: Path, entry: str) -> None:
+    """Check guard calls in the command body. Behavioral tests exercise denial paths."""
+    source = path.read_text(encoding="utf-8")
+    if path.suffix == ".py":
+        guarded = any(
+            isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Name) and node.value.func.id == "require_phase5"
+            for function in ast.parse(source).body
+            if isinstance(function, ast.FunctionDef) and function.name == entry
+            for node in ast.walk(function)
+        )
+    else:
+        guarded = bool(re.search(r"(?m)^\s*require_phase5(?:\s|$)", source))
+    if not guarded:
+        raise RuntimeError(f"billable execution gate missing from {path.name}")
 
 
 def build_evidence(root: Path) -> dict[str, object]:
@@ -36,16 +55,18 @@ def build_evidence(root: Path) -> dict[str, object]:
     dr.validate()
     observability = ObservabilityContract(300, 0, 2000, 80, 70, False, True, False)
     observability.validate()
-    guarded_scripts = [
-        root / "setup" / "load_test.py",
-        root / "setup" / "dr_drill.sh",
-        root / "setup" / "monitoring.sh",
-        root / "setup" / "observability_inventory.py",
-    ]
+    guarded_scripts = [root / "setup" / name for name in (
+        "load_test.py", "dr_drill.sh", "monitoring.sh", "observability_inventory.py",
+        "bigquery_setup.py", "native_bigquery_setup.py", "identity_setup.py",
+        "smoke_test.py", "cdc_reconcile.py", "runtime_probe.py", "monitoring_apply.py",
+        "stage_gate.py",
+    )]
     for script in guarded_scripts:
-        source = script.read_text(encoding="utf-8")
-        if "PHASE5_ACTIVE" not in source and "require_phase5" not in source:
-            raise RuntimeError(f"billable execution gate missing from {script.name}")
+        entry = {"identity_setup": "configure", "runtime_probe": "probe"}.get(script.stem, "main")
+        verify_operator_guard(script, entry)
+    guarded_scripts.extend(root / "setup" / name for name in (
+        "cloud_guard.py", "job_guard.py", "phase5.sh", "common.sh", "monitoring_spec.py",
+    ))
     return {
         "schema_version": 1,
         "evidence_type": "phase3_offline_release_contract",

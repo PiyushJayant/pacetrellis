@@ -223,6 +223,8 @@ def test_refuse_approved_sql_for_another_reporting_target(bundle, capsys, tmp_pa
 @pytest.mark.parametrize("field,value", [
     ("range_days", 89), ("range_days", 90.0), ("query_timeout_seconds", 301),
     ("maximum_bytes_billed", 10_737_418_241), ("query_timeout_seconds", True),
+    ("concurrency", 5.0), ("samples", 101.0), ("max_error_rate_percent", True),
+    ("p99_limit_seconds", "10"),
 ])
 def test_stage_checks_measured_range_and_limits(
     bundle, capsys, tmp_path, monkeypatch, field, value
@@ -253,6 +255,11 @@ def test_trusted_policy_cannot_be_relaxed_by_relabeling_load_results(
     "source,field,value",
     [
         ("change", "percent", 25), ("change", "release_sha", BASE),
+        ("change", "schema_version", True), ("change", "compatible", 1),
+        ("change", "percent", 100.0), ("window", "critical_incidents", False),
+        ("window", "p99_ms", "5000"), ("window", "requests", 100.0),
+        ("load", "peak_concurrency", 5.0), ("probe", "unknown", "private-extra"),
+        ("restore", "unknown", "private-extra"),
         ("change", "run_id", True), ("change", "repository", "attacker/fork"),
         ("change", "event", "push"), ("change", "conclusion", "failure"),
         ("change", "build_action", "deploy"),
@@ -292,6 +299,40 @@ def test_stage_revalidates_approved_values(
         data = json.loads(path.read_text())
         data[field] = value
         change[source + "_sha256"] = record(path, data)
+    monkeypatch.setenv("ROLLOUT_CHANGE_SHA256", record(tmp_path / "change.json", change))
+    run(capsys, valid=False)
+
+
+@pytest.mark.parametrize("source", ["baseline", "change", "window", "load", "contract"])
+@pytest.mark.parametrize("edit", ["remove", "add"])
+def test_strict_stage_records_even_after_reapproval(
+    bundle, capsys, tmp_path, monkeypatch, source, edit
+):
+    change = bundle(percent=25)
+    baseline = json.loads((tmp_path / "baseline.json").read_text())
+    load = json.loads((tmp_path / "load.json").read_text())
+    record_to_edit, required = {
+        "baseline": (baseline, "workflow"),
+        "change": (change, "compatible"),
+        "window": (change["windows"][0], "errors"),
+        "load": (load, "fixture_size_verified"),
+        "contract": (load["contract"], "query_timeout_seconds"),
+    }[source]
+    if edit == "remove":
+        del record_to_edit[required]
+    else:
+        record_to_edit["unsupported_approval"] = "private-extra"
+    change["load_sha256"] = record(tmp_path / "load.json", load)
+    change["baseline_sha256"] = record(tmp_path / "baseline.json", baseline)
+    monkeypatch.setenv("ROLLOUT_BASELINE_SHA256", change["baseline_sha256"])
+    monkeypatch.setenv("ROLLOUT_CHANGE_SHA256", record(tmp_path / "change.json", change))
+    run(capsys, valid=False)
+
+
+@pytest.mark.parametrize("component", TARGETS)
+def test_rollback_refuses_stage_only_fields(bundle, capsys, tmp_path, monkeypatch, component):
+    change = bundle(component)
+    change["percent"] = 100
     monkeypatch.setenv("ROLLOUT_CHANGE_SHA256", record(tmp_path / "change.json", change))
     run(capsys, valid=False)
 

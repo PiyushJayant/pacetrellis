@@ -45,6 +45,7 @@ requirements-dev.txt
 requirements-setup.txt
 setup/*
 !setup/migrate.py
+!setup/job_guard.py
 !setup/__init__.py
 !setup/migration_runner.py
 !setup/privacy_job.py

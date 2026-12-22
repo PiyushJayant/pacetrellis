@@ -5,9 +5,13 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 POLICIES = frozenset(
     {
@@ -55,14 +59,18 @@ class ObservabilityContract:
             raise ValueError("AlloyDB CPU threshold must be 1..100 percent")
 
     def manifest(self) -> dict[str, object]:
+        from setup.monitoring_spec import LOG_POLICY_NAMES
+
         return {
-            "schema_version": 1,
+            "schema_version": 2,
             "evidence_type": "observability_contract",
             "generated_at": datetime.now(UTC).isoformat(),
             "validated": True,
             "health_endpoint": "/health",
             "readiness_endpoint": "/readyz",
-            "required_alert_policies": sorted(POLICIES),
+            "required_alert_policies": sorted(
+                POLICIES if self.log_metrics_enabled else POLICIES - LOG_POLICY_NAMES
+            ),
             "required_log_metrics": sorted(LOG_METRICS) if self.log_metrics_enabled else [],
             "thresholds": asdict(self),
         }
@@ -96,34 +104,15 @@ def from_environment() -> ObservabilityContract:
     return contract
 
 
-def _string_set(value: object) -> set[str]:
-    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
-        raise ValueError("inventory fields must be arrays of strings")
-    return set(value)
+def validate_inventory(inventory: dict, contract: ObservabilityContract) -> list[str]:
+    from setup.monitoring_spec import desired_resources
+    from setup.observability_inventory import check_resources
 
-
-def validate_inventory(inventory: dict[str, object], contract: ObservabilityContract) -> list[str]:
-    policies = _string_set(inventory.get("alert_policies", []))
-    metrics = _string_set(inventory.get("log_metrics", []))
-    missing = [f"alert_policy:{name}" for name in sorted(POLICIES - policies)]
-    if contract.log_metrics_enabled:
-        missing.extend(f"log_metric:{name}" for name in sorted(LOG_METRICS - metrics))
-    uptime_checks = _string_set(inventory.get("uptime_checks", []))
-    if contract.uptime_enabled and "Productivity Intelligence hosted liveness" not in uptime_checks:
-        missing.append("uptime_check:Productivity Intelligence hosted liveness")
-    details = inventory.get("alert_policy_details", {})
-    if not isinstance(details, dict):
-        raise ValueError("alert_policy_details must be an object")
-    for policy in sorted(POLICIES & policies):
-        detail = details.get(policy, {})
-        if not isinstance(detail, dict):
-            raise ValueError("alert policy details must be objects")
-        if detail.get("enabled") is False:
-            missing.append(f"alert_policy_disabled:{policy}")
-        channels = detail.get("notification_channels", [])
-        if contract.notification_channels_required and not channels:
-            missing.append(f"notification_channel:{policy}")
-    return missing
+    host = os.getenv("MONITORING_ASSISTANT_HOST", "") if contract.uptime_enabled else ""
+    expected = desired_resources(contract, host)
+    if not expected["policies"]:
+        return ["monitoring:disabled"]
+    return check_resources(inventory, expected)
 
 
 def main() -> None:

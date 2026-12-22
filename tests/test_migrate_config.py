@@ -8,6 +8,18 @@ from setup.migrate import quote_identifier
 from setup.migration_runner import MigrationPlan
 
 
+@pytest.fixture(autouse=True)
+def approved_migration_job(monkeypatch):
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "test-project")
+    monkeypatch.setenv("CLOUD_RUN_JOB", "migrate")
+    monkeypatch.setenv("CLOUD_RUN_EXECUTION", "migrate-abcde")
+    monkeypatch.setenv("APPROVED_JOB_SCOPE", "test-project/migrate/migrate")
+    monkeypatch.setenv(
+        "ALLOYDB_INSTANCE_URI",
+        "projects/test-project/locations/us-central1/clusters/example/instances/primary",
+    )
+
+
 def test_database_identifier_is_strictly_validated():
     assert quote_identifier("productivity_platform") == '"productivity_platform"'
 

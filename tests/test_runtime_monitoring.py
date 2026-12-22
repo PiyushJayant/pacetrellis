@@ -1,18 +1,17 @@
 import asyncio
 import json
-import os
-import shutil
-import subprocess
 import time
+from copy import deepcopy
 from dataclasses import replace
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from test_monitoring_apply import config_file, configure
 
 from productivity_intelligence import analytics_tools, context_policy, runtime_store, tools
 from productivity_intelligence.observability import JsonLogFormatter
+from setup import monitoring_apply
 from setup.observability_contract import from_environment
 from setup.runtime_monitoring import main, manifest
 
@@ -120,50 +119,37 @@ def test_assistant_metrics_follow_real_callback_counts_and_first_block(caplog, r
         assert "my-assistant" in json.dumps(widget) and TARGET[0] not in json.dumps(widget)
 
 
-def deployment_filters(tmp_path):
-    """Run just the metric reconciliation with an in-process gcloud substitute."""
-    bash = shutil.which("bash")
-    if os.name == "nt":
-        bash = shutil.which(str(Path(os.environ["ProgramFiles"]) / "Git/bin/bash.exe"))
-    if not bash:
-        pytest.skip("Bash is required for deployment filter tests")
-    script = Path("setup/monitoring.sh").read_text(encoding="utf-8")
-    function = script[script.index("configure_log_metric() {"):script.index("for metric in ")]
-    harness = r"""
-PROJECT_ID=test REGION=us-central1 ASSISTANT_SERVICE_NAME=assistant TOOLBOX_SERVICE_NAME=toolbox
-gcloud() {
-  if [[ "$3" == describe ]]; then
-    [[ -n "${saved:-}" ]] || return 1
-    echo "$saved"
-    return
-  fi
-  saved="${7#--log-filter=}"
-  printf '%s\t%s\t%s\n' "$3" "$4" "$saved"
-}
-for metric in mcp_failures bigquery_errors toolbox_authorization_failures startup_failures; do
-  saved=""
-  if [[ "$metric" == mcp_failures ]]; then saved="old filter"; fi
-  configure_log_metric "$metric"
-  configure_log_metric "$metric"
-done
-"""
-    completed = subprocess.run(
-        [bash, "--noprofile", "--norc", "-s"], input="set -euo pipefail\n" + function + harness,
-        cwd=tmp_path, capture_output=True, text=True, check=True, timeout=25,
-    )
-    lines = completed.stdout.splitlines()
-    assert len(lines) == 4  # No writes on the second pass.
-    filters = {}
-    for line in lines:
-        action, name, selector = line.split("\t")
-        assert action == ("update" if name == "productivity_mcp_failures" else "create")
-        assert 'resource.labels.location="us-central1"' in selector
-        filters[name] = selector
-    return filters
+def deployment_filters(monkeypatch):
+    """Exercise the approved apply path twice using a stateful command double."""
+    with monkeypatch.context() as patch:
+        actual = configure(patch, ENABLE_WORKFLOW_DISPATCH="false", ENABLE_UPTIME_CHECK="false")
+        actual["metrics"] = [{"name": "productivity_mcp_failures", "filter": "old filter"}]
+        writes = []
+
+        def command(args, **kwargs):
+            assert args[1:3] == ["logging", "metrics"]
+            action, name = args[3:5]
+            resource = config_file(args)
+            assert 'resource.labels.location="us-central1"' in resource["filter"]
+            if name == "productivity_mcp_failures":
+                assert action == "update"
+                actual["metrics"][0].update(resource)
+            else:
+                assert action == "create" and resource["name"] == name
+                actual["metrics"].append(resource)
+            writes.append(name)
+
+        patch.setattr(monitoring_apply.inventory, "fetch_inventory", lambda _: deepcopy(actual))
+        patch.setattr(monitoring_apply.subprocess, "run", command)
+        monitoring_apply.main([])
+        assert len(set(writes)) == len(writes) == 4
+        monitoring_apply.main([])
+        assert len(writes) == 4
+        return {metric["name"]: metric["filter"] for metric in actual["metrics"]}
 
 
-def test_deployed_selectors_match_real_dependency_failures(tmp_path, caplog, monkeypatch):
-    filters = deployment_filters(tmp_path)
+def test_deployed_selectors_match_real_dependency_failures(caplog, monkeypatch):
+    filters = deployment_filters(monkeypatch)
     mcp = filters["productivity_mcp_failures"]
     query = filters["productivity_bigquery_errors"]
     assert all('resource.labels.service_name="assistant"' in f for f in (mcp, query))

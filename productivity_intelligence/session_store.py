@@ -23,6 +23,9 @@ from productivity_intelligence.identity import require_identity
 from productivity_intelligence.runtime_store import execute
 
 _APP = "productivity_intelligence"
+DEFAULT_HISTORY_EVENTS = 64
+MAX_HISTORY_EVENTS = 256
+MAX_SESSION_SUMMARIES = 100
 _PAGE_SIZE = 16  # Enforced by the session_page operation in migration 0026.
 
 
@@ -111,6 +114,10 @@ class TenantSessionService(BaseSessionService):
         _authorize(app_name, user_id)
         payload: dict[str, Any] = {"session_id": _check_id(session_id)}
         remaining = config.num_recent_events if config else None
+        if remaining is None:
+            remaining = DEFAULT_HISTORY_EVENTS
+        elif remaining > MAX_HISTORY_EVENTS:
+            raise ValueError(f"Request at most {MAX_HISTORY_EVENTS} recent events.")
         since = config.after_timestamp if config else None
         if since is not None:
             if not math.isfinite(since):
@@ -122,7 +129,7 @@ class TenantSessionService(BaseSessionService):
         session = None
         pages: list[list[Event]] = []
         while True:
-            limit = _PAGE_SIZE if remaining is None else min(_PAGE_SIZE, max(0, remaining))
+            limit = min(_PAGE_SIZE, max(0, remaining))
             payload["num_recent_events"] = limit
             row = await execute("session_page", payload.copy())
             if not row:
@@ -146,10 +153,9 @@ class TenantSessionService(BaseSessionService):
                 pages.append(_events(events))
             if since is not None and any(event.timestamp < since for event in pages[-1]):
                 raise RuntimeError("Invalid session page.")
-            if remaining is not None:
-                remaining -= len(events)
+            remaining -= len(events)
             cursor = row.get("before_version")
-            if cursor is None or (remaining is not None and remaining <= 0):
+            if cursor is None or remaining <= 0:
                 break
             if (
                 type(cursor) is not int
@@ -170,10 +176,18 @@ class TenantSessionService(BaseSessionService):
     ) -> ListSessionsResponse:
         # Omission of the user ID never grants access to other users.
         _authorize(app_name, str(require_identity().subject_id) if user_id is None else user_id)
-        rows = await execute("session_list", {})
-        return ListSessionsResponse(
-            sessions=[_load(row, row["session_id"], summary=True) for row in rows["sessions"]]
-        )
+        rows = (await execute("session_summaries", {})).get("sessions")
+        if not isinstance(rows, list) or len(rows) > MAX_SESSION_SUMMARIES:
+            raise RuntimeError("Invalid session summaries.")
+        summaries: list[Session] = []
+        seen: set[str] = set()
+        for row in rows:
+            sid = row.get("session_id") if isinstance(row, dict) else None
+            if not isinstance(sid, str) or sid in seen:
+                raise RuntimeError("Invalid session summary.")
+            summaries.append(_load(row, sid, summary=True))
+            seen.add(sid)
+        return ListSessionsResponse(sessions=summaries)
 
     async def delete_session(self, *, app_name: str, user_id: str, session_id: str) -> None:
         _authorize(app_name, user_id)

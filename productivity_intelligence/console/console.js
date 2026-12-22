@@ -38,7 +38,12 @@
     split_work: 'Break the remaining work into shorter sessions.',
     continue: 'Continue with the next unfinished task.'
   };
-  class RequestError extends Error {}
+  class RequestError extends Error {
+    constructor(message, status) {
+      super(message);
+      this.status = status;
+    }
+  }
   class SessionClosed extends Error {}
   let session = 0;
   let account, expires, chatId, controller = new AbortController();
@@ -145,8 +150,7 @@
         'Sign-in is temporarily unavailable.' : 'Check your account and invitation, then sign in again.');
       const result = await response.json();
       if (started !== session) throw new SessionClosed();
-      const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
-      if (![result.subject_id, result.tenant_id].every(id => typeof id === 'string' && uuid.test(id)) ||
+      if (![result.subject_id, result.tenant_id].every(validUUID) ||
           !['member', 'admin', 'owner'].includes(result.role) ||
           ![result.id_token, result.refresh_token].every(t =>
             typeof t === 'string' && t.length <= 8192 && !/\s/.test(t) && t.length > 0) ||
@@ -164,7 +168,7 @@
       throw new SessionClosed();
     }
   }
-  async function authorized(path, body, keyed = false, stream = false) {
+  async function authorized(path, body, keyed = false, stream = false, verify) {
     const started = session;
     if (!account) throw new SessionClosed();
     if (Date.now() >= account.until) {
@@ -194,14 +198,18 @@
           'Check the event time zone and UTC offset.' : 'Check your entries and use IDs for tasks you own.'
       };
       throw new RequestError(messages[response.status] ||
-        'The service is unavailable. Refresh to verify the result before retrying.');
+        'The service is unavailable. Refresh to verify the result before retrying.', response.status);
     }
     const result = stream ? await readReply(response, started) : await response.json();
     if (started !== session) throw new SessionClosed();
+    // A lost or unverified receipt must leave the key intact for an explicit retry.
+    if (verify && (response.status !== 200 || !verify(result))) {
+      throw new RequestError('Unable to verify the result. Refresh before retrying.');
+    }
     if (keyed) keys.delete(operation);
     return result;
   }
-  const api = (path, body, keyed) => authorized('/api/' + path, body, keyed);
+  const api = (path, body, keyed, verify) => authorized('/api/' + path, body, keyed, false, verify);
 
   async function readReply(response, started) {
     // ADK sends partial text, tool events and the complete model answer. Show
@@ -248,10 +256,82 @@
     }
   }
 
+  const validId = id => Number.isSafeInteger(id) && id > 0;
+  const validUUID = id => typeof id === 'string' &&
+    /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id);
+  const validTime = value => typeof value === 'string' &&
+    /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(value) &&
+    Number.isFinite(Date.parse(value)) && new Date(value.slice(0, 10)).toISOString().startsWith(value.slice(0, 10));
+  const sameFields = (a, b, fields) => fields.every(field => a[field] === b[field]);
+  function sameBooking(a, b) {
+    return sameFields(a, b, ['booking_id', 'start', 'timezone', 'duration_minutes',
+      'title', 'description', 'expires_at']) &&
+      (b.study === null ? a.study === null : a.study &&
+        sameFields(a.study, b.study, ['goal_id', 'task_id', 'version']));
+  }
+  function validZone(zone) {
+    if (typeof zone !== 'string' || !zone || zone.length > 64) return false;
+    try {
+      new Intl.DateTimeFormat(undefined, {timeZone: zone});
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  function validBooking(b, state) {
+    return validUUID(b?.booking_id) && !('error' in b) && b.state === state &&
+      (state === 'approved' ? validId(b.event_id) : b.event_id === null) &&
+      validTime(b.start) && validTime(b.expires_at) && validZone(b.timezone) &&
+      typeof b.title === 'string' && b.title.trim() && typeof b.description === 'string' &&
+      validId(b.duration_minutes) && b.duration_minutes <= 1440 &&
+      (b.study === null || (validUUID(b.study?.goal_id) &&
+        validId(b.study.task_id) && validId(b.study.version)));
+  }
+  function validApproval(a, state) {
+    if (!validUUID(a?.approval_id) || 'error' in a || a.state !== state || !validTime(a.expires_at) ||
+        !Array.isArray(a.ids) || !a.ids.length || a.ids.length > 32 || !a.ids.every(validId) ||
+        new Set(a.ids).size !== a.ids.length || typeof a.operation !== 'string') return false;
+    if (/^delete_(task|note|event)s?$/.test(a.operation)) {
+      return a.status === null && (a.operation.endsWith('s') || a.ids.length === 1);
+    }
+    return ['pending', 'in_progress', 'done'].includes(a.status) &&
+      (a.operation === 'update_tasks_status' || (a.operation === 'update_task_status' && a.ids.length === 1));
+  }
+  function validPending(items, id, validate) {
+    return Array.isArray(items) && items.length <= 50 && items.every(item => validate(item, 'pending')) &&
+      new Set(items.map(item => item[id])).size === items.length;
+  }
+  function discardDecisions() {
+    decision = null;
+    el('decision').close();
+    closeLegacy();
+    bookings = [];
+    approvals = [];
+    reviews.clear();
+    plans.clear();
+    el('count').textContent = '–';
+    el('inbox').replaceChildren(node('p', 'Refresh to check for pending changes.'));
+    showGoals();
+    el('inbox').focus();
+  }
+  async function submitDecision(path, body, keyed, verify) {
+    try {
+      return await api(path, body, keyed, verify);
+    } catch (error) {
+      // Another tab may already have changed the item or calendar.
+      if (error.status === 404 || error.status === 409) discardDecisions();
+      throw error;
+    }
+  }
   async function refresh(preferred = selected) {
     const snapshot = await api('console/overview');
     const inbox = await api('approvals');
     const proposals = await api('bookings');
+    if (!validPending(inbox?.approvals, 'approval_id', validApproval) ||
+        !validPending(proposals?.bookings, 'booking_id', validBooking)) {
+      discardDecisions();
+      throw new RequestError('Cannot verify pending changes. Refresh the workspace.');
+    }
     goals = snapshot.goals;
     approvals = inbox.approvals;
     bookings = proposals.bookings;
@@ -402,8 +482,17 @@
       const body = { goal_id: g.goal_id };
       for (const [key, value] of new FormData(form)) body[key] = Number(value);
       action(async () => {
+        if (plans.delete(g.goal_id)) showGoals();
         const result = await api('learning/plan', body);
-        if (result.version !== g.version) throw new RequestError('Goal changed. Refresh to continue.');
+        if (result?.version !== g.version || !validId(result.version) ||
+            !sameFields(result, body, ['goal_id', 'minutes_per_task', 'daily_limit']) ||
+            !validZone(result.timezone) || !Array.isArray(result.slots) ||
+            !result.slots.every(slot => validId(slot?.task_id) &&
+              typeof slot.title === 'string' && slot.title.trim() &&
+              validTime(slot.start) && validTime(slot.end) &&
+              Date.parse(slot.end) - Date.parse(slot.start) === body.minutes_per_task * 60000)) {
+          throw new RequestError('Cannot verify the schedule. Refresh to continue.');
+        }
         plans.set(g.goal_id, result);
         showGoals();
         return 'Schedule preview ready.';
@@ -425,13 +514,23 @@
         item.append(node('small', date(slot.start, plan.timezone) + ' – ' + end),
           node('strong', slot.title || 'Task ' + slot.task_id));
         item.append(button('Propose this slot', () => action(async () => {
-          await api('bookings/study', {
+          const proposal = await submitDecision('bookings/study', {
             goal_id: g.goal_id, version: plan.version, task_id: slot.task_id, title: slot.title,
             start: slot.start, timezone: plan.timezone,
             minutes_per_task: plan.minutes_per_task, daily_limit: plan.daily_limit
-          });
+          }, false, b => validBooking(b, 'pending') && b.study?.goal_id === g.goal_id &&
+            b.study.version === plan.version && b.study.task_id === slot.task_id &&
+            b.title === slot.title && !b.description && b.timezone === plan.timezone &&
+            b.duration_minutes === plan.minutes_per_task && Date.parse(b.start) === Date.parse(slot.start) &&
+            !/\.\d*[1-9]/.test(b.start));
+          plans.delete(g.goal_id);
+          showGoals();
           await refresh(g.goal_id);
-          el('inbox').querySelector('button')?.focus();
+          const row = el('booking-' + proposal.booking_id);
+          if (!row || !bookings.some(b => sameBooking(b, proposal))) {
+            throw new RequestError('Proposal changed. Preview the schedule again.');
+          }
+          row.querySelector('button').focus();
           return 'Review the proposal in the inbox. Your calendar is unchanged.';
         })));
         list.append(item);
@@ -449,6 +548,7 @@
     }
     for (const b of bookings) {
       const row = node('section');
+      row.id = 'booking-' + b.booking_id;
       const controls = group('row');
       const when = date(b.start, b.timezone) + ' (' + b.timezone + ') for ' +
         b.duration_minutes + ' minutes';
@@ -459,10 +559,11 @@
         controls.append(button(label, () => confirmChange(label + '?',
           details + '. Title ' + b.title + (b.description ? '. Description ' + b.description : ''),
           label, async () => {
-            await api('bookings/' + pathID(b.booking_id) + (approve ? '/approve' : '/decline'),
-              { confirmation: approve ? 'BOOK_EVENT' : 'DECLINE' }, true);
-            el('decision').close();
-            reviews.clear();
+            await submitDecision('bookings/' + pathID(b.booking_id) + (approve ? '/approve' : '/decline'),
+              { confirmation: approve ? 'BOOK_EVENT' : 'DECLINE' }, true,
+              result => validBooking(result, approve ? 'approved' : 'declined') &&
+                sameBooking(result, b));
+            discardDecisions();
             await refresh();
             return approve ? 'Event booked.' : 'Booking declined.';
           }), approve ? 'primary' : 'plain'));
@@ -481,10 +582,12 @@
       for (const label of ['Approve','Decline']) {
         controls.append(button(label, () => confirmChange(label + ' this change?', text + '. ' + ids +
           (label === 'Approve' && a.operation.startsWith('delete') ? '. Deletion is permanent.' : ''), label, async () => {
-            await api('approvals/' + pathID(a.approval_id) + '/' + label.toLowerCase(),
-              { confirmation: label.toUpperCase() }, true);
-            el('decision').close();
-            reviews.clear();
+            await submitDecision('approvals/' + pathID(a.approval_id) + '/' + label.toLowerCase(),
+              { confirmation: label.toUpperCase() }, true,
+              result => validApproval(result, label === 'Approve' ? 'approved' : 'declined') &&
+                sameFields(result, a, ['approval_id', 'operation', 'status', 'expires_at']) &&
+                result.ids.length === a.ids.length && result.ids.every((id, i) => id === a.ids[i]));
+            discardDecisions();
             await refresh();
             return 'Decision recorded.';
           }), label === 'Approve' ? 'primary' : 'plain'));
@@ -527,7 +630,8 @@
     form.autocomplete = 'off';
     const error = node('p');
     error.setAttribute('role', 'alert');
-    const details = '#' + entry.event_id + ' · ' + entry.wall_time.replace('T', ' ') +
+    const details = '#' + entry.event_id + ' · version ' + entry.version +
+      ' · ' + entry.wall_time.replace('T', ' ') +
       ' · ' + entry.duration_minutes + ' minutes';
     form.append(node('strong', entry.title), node('small', details));
     for (const [name, label, maxLength] of [
@@ -553,16 +657,11 @@
       const start = entry.wall_time + offset;
       confirmChange('Confirm event time zone?', entry.title + ' · ' + details + '. ' +
         start + ' in ' + timezone + ' is ' + utc + ' UTC.', 'Confirm time zone', async () => {
-          const result = await api('bookings/legacy/' + pathID(entry.event_id) + '/resolve',
-            {timezone, start, confirmation: 'CONFIRM_TIMEZONE'});
-          if (result.resolved !== true || result.event_id !== entry.event_id) {
-            throw new RequestError('Unable to confirm this event. Review the calendar before retrying.');
-          }
-          el('decision').close();
-          closeLegacy();
-          reviews.clear();
-          plans.clear();
-          showGoals();
+          await submitDecision('bookings/legacy/' + pathID(entry.event_id) + '/resolve',
+            {timezone, start, version: entry.version, confirmation: 'CONFIRM_TIMEZONE'}, false,
+            result => result?.resolved === true && result.event_id === entry.event_id);
+          discardDecisions();
+          el('legacy-toggle').focus();
           return 'Event time zone saved. Preview your schedule again to check availability.';
         });
     };
@@ -571,11 +670,14 @@
   async function loadLegacy(beforeId) {
     const path = 'bookings/legacy' + (beforeId ? '?before_id=' + pathID(beforeId) : '');
     const page = await api(path);
-    const validId = id => Number.isSafeInteger(id) && id > 0;
-    if (!page.events.every(entry => validId(entry.event_id)) ||
+    if (!Array.isArray(page?.events) || page.events.length > 20 ||
+        !page.events.every(entry => validId(entry?.event_id) && validId(entry.version) &&
+          validId(entry.duration_minutes) && typeof entry.title === 'string' &&
+          typeof entry.wall_time === 'string' &&
+          /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$/.test(entry.wall_time)) ||
         (page.next_before_id !== null && !validId(page.next_before_id))) {
       closeLegacy();
-      throw new RequestError('Cannot review these event IDs safely.');
+      throw new RequestError('Cannot verify these event versions. Refresh to review again.');
     }
     const list = el('legacy');
     list.replaceChildren(node('p', page.events.length ?
@@ -749,7 +851,10 @@
       return 'Goal created.';
     });
   };
-  el('confirm').onsubmit = event => { event.preventDefault(); action(decision); };
+  el('confirm').onsubmit = event => {
+    event.preventDefault();
+    if (account && decision && el('decision').open) action(decision);
+  };
   document.querySelectorAll('[data-dismiss]').forEach(b => b.onclick = () => b.closest('dialog').close());
   document.querySelectorAll('dialog').forEach(d => d.oncancel = event => { if (busy) event.preventDefault(); });
   window.addEventListener('pagehide', () => clear());

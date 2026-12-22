@@ -4,6 +4,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=setup/common.sh
 source "${SCRIPT_DIR}/../setup/common.sh"
+[[ $# == 0 ]] || { echo "Unexpected cleanup arguments." >&2; exit 2; }
+require_phase5 cleanup
 preflight
 
 cat <<EOF

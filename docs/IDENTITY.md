@@ -7,6 +7,45 @@ provider revocation time and current custom claims, then compares the signed
 tenant, role and membership version with the active database grant. A provider
 outage blocks access. Health checks and static console assets remain public.
 
+## Bootstrap the first owner
+
+Keep billing disabled and resources suspended. The offline plan reports the
+selected project and realm, password policy and whether a registration hook
+URL was supplied. It acquires no credentials and makes no assertion about live
+signup enforcement. The CLI omits the account UID and hook URL.
+
+During an approved identity window, [identity setup](../setup/identity_setup.py)
+uses the existing account named by `BOOTSTRAP_IDP_SUBJECT`. Match the exact UID
+and project used by [database migration](../setup/migrate.py). The database
+derives the subject ID from issuer and UID. Changing the provider realm on an
+existing database requires reviewing those mappings for collisions first.
+`DEFAULT_TENANT_ID` is the application tenant UUID. The independent
+`IDENTITY_PLATFORM_TENANT_ID` selects the provider realm.
+
+- With an empty realm, the job uses project accounts and project sign-in
+  configuration. Controlled registration updates the project's `beforeCreate`
+  trigger and preserves other triggers.
+- With a realm, all account reads and writes and the password policy update
+  target that tenant. Controlled registration requires the project to already
+  have the matching `beforeCreate` hook. A missing or different hook stops the
+  job before any writes. Verify the hook's actual enforcement for this realm
+  during the approved window.
+
+The job checks the exact account, realm, enabled status, existing claims and
+merged claim size before changing policy. It preserves unrelated attributes
+and refuses conflicting owner or tenant claims and any `app_membership_id`.
+Use the membership flow for accounts that already have a versioned grant.
+Keep a single claim writer active throughout bootstrap.
+
+Policy and account updates are separate requests. If a response is lost, keep
+traffic on hold. During an authorized retry, use the same settings. Setup
+rechecks the account, skips an already matching claim write and reads back
+the full claim set before reporting success. Stop on mismatches and reconcile
+the provider account and live database grant before attempting another write.
+Confirm the owner can sign in with fresh credentials once the matching database
+grant exists. [Offline regressions](../tests/test_identity_setup.py) use
+synthetic HTTP responses for both resource paths and interrupted updates.
+
 ## Joining an existing tenant
 
 1. An active owner or admin sends `POST /api/tenant/invitations` with an existing

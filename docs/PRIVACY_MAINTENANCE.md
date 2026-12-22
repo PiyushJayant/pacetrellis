@@ -27,6 +27,10 @@ submits self-erasure and then loses access, keep that access revoked.
    replication validation. Reconcile completed erasures before allowing
    writers against a restored database.
 
+## Chat retention
+
+[Migration 0035](../setup/migrations/0035_chat_retention.sql) removes automatic chat deletes from owner requests and idle scans. Reads exclude sessions, shared state and artifact versions older than 720 elapsed hours. The owner can still retrieve a younger artifact by its original scope until that version expires. An expired session rejects appends, new artifacts and ID reuse until the privacy job removes the parent. Choose a fresh ID. The job drains events in batches and waits for all children before removing the session. Explicit deletion and membership erasure still cascade.
+
 ## Expiry and safe retries
 
 | State | Earliest routine cleanup | Effect |

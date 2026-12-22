@@ -8,6 +8,10 @@ from setup.migration_runner import discover_migrations, migration_manifest_sha25
 
 def test_merged_runtime_history_is_immutable():
     migrations = discover_migrations(Path("setup"))
+    # Merged master at 15eb059, including the original runtime and grants.
+    assert migration_manifest_sha256(migrations[:34]) == (
+        "a0611e7737ff03082ba6004868e6e268b8b2f163a8a0799196830057cf991517"
+    )
     # Digest of the 22 raw, unrendered migrations at a6ac79e (merged PR #1).
     assert migration_manifest_sha256(migrations[:22]) == (
         "a37f6777ab0e555ae2a632292ec7dd14b8eaece121c71239eb076d96f1b48709"

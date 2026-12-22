@@ -143,6 +143,10 @@ def test_rejects_wrong_scope_even_if_manifest_and_probe_agree(reports, tmp_path,
     "source,field,value",
     [
         ("probe", "schema_version", True),
+        ("probe", "unreviewed", "private-dr-id"),
+        ("probe", "checks.0.unreviewed", "private-dr-id"),
+        ("probe", "cloud_change_performed", 0),
+        ("probe", "latency_limit_ms", 2000.0),
         ("probe", "schema_version", 1),
         ("probe", "release_sha", "b" * 40),
         ("probe", "release_manifest_sha256", "0" * 64),
@@ -166,6 +170,9 @@ def test_rejects_wrong_scope_even_if_manifest_and_probe_agree(reports, tmp_path,
         ("probe", "checks.3.status", 403),
         ("probe", "checks.4.valid", False),
         ("restore", "evidence_type", "disaster_recovery_plan"),
+        ("restore", "unreviewed", "private-dr-id"),
+        ("restore", "targets.unreviewed", "private-dr-id"),
+        ("restore", "targets.rpo_seconds", 300.0),
         ("restore", "schema_version", 1),
         ("restore", "release_sha", "c" * 40),
         ("restore", "release_sha", None),
@@ -198,6 +205,20 @@ def test_disallow_invalid_evidence(reports, capsys, source, field, value):
     obj[parts[-1]] = value
     path.write_text(json.dumps(document))
     check(capsys, source)
+
+
+@pytest.mark.parametrize("source", ["probe", "restore"])
+def test_all_producer_fields_are_required(reports, capsys, source):
+    path, original = reports[source]
+    for field in original:
+        path.write_text(json.dumps({k: v for k, v in original.items() if k != field}))
+        check(capsys, source)
+    nested = original["checks"][0] if source == "probe" else original["targets"]
+    for field in list(nested):
+        saved = nested.pop(field)
+        path.write_text(json.dumps(original))
+        check(capsys, source)
+        nested[field] = saved
 
 
 @pytest.mark.parametrize("kind,max_age", [("probe", 3600), ("restore", 30 * 86400)])

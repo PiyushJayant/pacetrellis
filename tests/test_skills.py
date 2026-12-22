@@ -7,6 +7,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from test_dispatch_postgres import scan
+from test_privacy_maintenance_postgres import sweep
 from test_release_postgres import OWNER, TENANT, operational_database
 from test_task_goal_postgres import call, key, plan, scalar, task
 
@@ -48,7 +49,7 @@ def test_suggestions_are_read_only_and_launch_rejects_overrides(monkeypatch):
 
 
 @pytest.mark.skipif(not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL")
-def test_templates_compile_owned_steps_and_scanner_expires_records():
+def test_templates_compile_owned_steps_and_only_privacy_expires_chat():
     with operational_database() as db:
         def launch(body):
             db.cursor().execute("SET LOCAL ROLE productivity_app")
@@ -76,4 +77,7 @@ def test_templates_compile_owned_steps_and_scanner_expires_records():
         )
         db.commit()
         scan(db)
+        assert scalar(db, "SELECT count(*) FROM chat_sessions") == 1
+        assert sweep(db, 1)["chat_sessions"] == 1
         assert scalar(db, "SELECT count(*) FROM chat_sessions") == 0
+        assert sweep(db, 1)["chat_sessions"] == 0

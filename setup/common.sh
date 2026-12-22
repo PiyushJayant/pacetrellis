@@ -14,11 +14,23 @@ if [[ ! -f "${ENV_FILE}" ]]; then
   exit 1
 fi
 
-# .env is the sole source of operator-controlled deployment configuration.
+# Configuration must not mint or change a wrapper's per-invocation authorization.
+phase5_scope=("${PHASE5_ACTIVE-}" "${PHASE5_APPROVED_PROJECT-}" "${PHASE5_APPROVED_ACTION-}"
+  "${ROLLOUT_BASELINE_SHA256-}" "${ROLLOUT_CHANGE_SHA256-}" "${SHUTDOWN_DRAIN_SHA256-}")
 set -a
 # shellcheck disable=SC1090
 source "${ENV_FILE}"
 set +a
+if [[ "${PHASE5_ACTIVE-}" != "${phase5_scope[0]}" ||
+      "${PHASE5_APPROVED_PROJECT-}" != "${phase5_scope[1]}" ||
+      "${PHASE5_APPROVED_ACTION-}" != "${phase5_scope[2]}" ||
+      "${ROLLOUT_BASELINE_SHA256-}" != "${phase5_scope[3]}" ||
+      "${ROLLOUT_CHANGE_SHA256-}" != "${phase5_scope[4]}" ||
+      "${SHUTDOWN_DRAIN_SHA256-}" != "${phase5_scope[5]}" ]]; then
+  echo "Error: Phase 5 execution markers cannot be set by deployment configuration." >&2
+  exit 1
+fi
+unset phase5_scope
 
 if [[ -x "${REPO_ROOT}/.venv/Scripts/python.exe" ]]; then
   PYTHON_BIN="${REPO_ROOT}/.venv/Scripts/python.exe"
@@ -132,13 +144,22 @@ require_command() {
 }
 
 require_phase5() {
-  if [[ "${PHASE5_ACTIVE:-false}" != "true" ||
-        "${ENABLE_BILLABLE_PHASE:-false}" != "true" ||
-        "${BILLING_ACK:-}" != "I_ACKNOWLEDGE_GCP_CHARGES" ]]; then
-    echo "Error: this command may activate billable GCP resources." >&2
-    echo "Run it only through setup/phase5.sh after explicit billing approval." >&2
-    exit 1
+  local allowed
+  if [[ "${PHASE5_ACTIVE:-}" == "true" &&
+        "${ENABLE_BILLABLE_PHASE:-}" == "true" &&
+        "${BILLING_ACK:-}" == "I_ACKNOWLEDGE_GCP_CHARGES" &&
+        -n "${PHASE5_APPROVED_PROJECT:-}" &&
+        "${PHASE5_APPROVED_PROJECT}" == "${PROJECT_ID}" &&
+        "${PROJECT_ID}" == "${GOOGLE_CLOUD_PROJECT}" ]]; then
+    for allowed in "$@"; do
+      if [[ -n "${allowed}" && "${PHASE5_APPROVED_ACTION:-}" == "${allowed}" ]]; then
+        return 0
+      fi
+    done
   fi
+  echo "Error: Phase 5 approval required for this action and project." >&2
+  echo "Run it only through setup/phase5.sh after explicit billing approval." >&2
+  exit 1
 }
 
 require_boolean() {
@@ -617,12 +638,12 @@ preflight_project_access() {
   require_command gcloud
   gcloud projects describe "${PROJECT_ID}" --format='value(projectId)' >/dev/null
   local active_project
-  active_project="$(gcloud config get-value project 2>/dev/null || true)"
-  [[ "${active_project}" == "${PROJECT_ID}" ]] || {
+  if ! active_project="$(gcloud config get-value project 2>/dev/null)" ||
+    [[ "${active_project}" != "${PROJECT_ID}" ]]; then
     echo "Error: active gcloud project '${active_project}' differs from '${PROJECT_ID}'." >&2
     echo "Run: gcloud config set project ${PROJECT_ID}" >&2
     exit 1
-  }
+  fi
   require_command "${BQ_BIN}"
   require_command curl
 }
