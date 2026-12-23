@@ -343,3 +343,24 @@ def test_only_transient_bigquery_errors_are_retried(monkeypatch, failure):
         )
     assert query_calls == 1
     assert result_calls == (1 if isinstance(failure, BadRequest) else 3)
+
+
+@pytest.mark.parametrize("start,end", [("2026-07-10", "2026-07-12"), ("2026-08-03", "2026-08-05")])
+def test_empty_and_future_ranges_return_empty_rows_without_invented_rates(monkeypatch, start, end):
+    FakeClient.calls.clear()
+    monkeypatch.setattr(analytics_tools.bigquery, "Client", FakeClient)
+    monkeypatch.setattr(FakeQuery, "result", lambda self, **kwargs: [])
+    monkeypatch.setattr(analytics_tools, "current_tenant_id", lambda: str(uuid.uuid4()))
+    monkeypatch.setattr(analytics_tools, "current_subject_id", lambda: str(uuid.uuid4()))
+    result = json.loads(analytics_tools.get_productivity_trends(start, end, "day"))
+    assert result["rows"] == []
+    assert result["task_cohorts_available"] is True
+
+
+def test_native_mode_cannot_return_cohort_columns():
+    with pytest.raises(ValueError, match="Unexpected analytics columns"):
+        analytics_contract.validate_rows(
+            [CONTRACT | EVENTS | COHORT],
+            date(2026, 7, 1), date(2026, 7, 31), "month", backend="native",
+            timezone="Asia/Kolkata",
+        )
