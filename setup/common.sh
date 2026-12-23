@@ -16,7 +16,9 @@ fi
 
 # Configuration must not mint or change a wrapper's per-invocation authorization.
 phase5_scope=("${PHASE5_ACTIVE-}" "${PHASE5_APPROVED_PROJECT-}" "${PHASE5_APPROVED_ACTION-}"
-  "${ROLLOUT_BASELINE_SHA256-}" "${ROLLOUT_CHANGE_SHA256-}" "${SHUTDOWN_DRAIN_SHA256-}")
+  "${ROLLOUT_BASELINE_SHA256-}" "${ROLLOUT_CHANGE_SHA256-}" "${SHUTDOWN_DRAIN_SHA256-}"
+  "${APPROVED_JOB_SCOPE-}" "${CLOUD_RUN_JOB-}" "${CLOUD_RUN_EXECUTION-}"
+  "${GITHUB_SHA-}" "${RELEASE_SHA-}" "${SMOKE_ID_TOKEN-}" "${ASSISTANT_INVOKER_TOKEN-}")
 set -a
 # shellcheck disable=SC1090
 source "${ENV_FILE}"
@@ -26,7 +28,14 @@ if [[ "${PHASE5_ACTIVE-}" != "${phase5_scope[0]}" ||
       "${PHASE5_APPROVED_ACTION-}" != "${phase5_scope[2]}" ||
       "${ROLLOUT_BASELINE_SHA256-}" != "${phase5_scope[3]}" ||
       "${ROLLOUT_CHANGE_SHA256-}" != "${phase5_scope[4]}" ||
-      "${SHUTDOWN_DRAIN_SHA256-}" != "${phase5_scope[5]}" ]]; then
+      "${SHUTDOWN_DRAIN_SHA256-}" != "${phase5_scope[5]}" ||
+      "${APPROVED_JOB_SCOPE-}" != "${phase5_scope[6]}" ||
+      "${CLOUD_RUN_JOB-}" != "${phase5_scope[7]}" ||
+      "${CLOUD_RUN_EXECUTION-}" != "${phase5_scope[8]}" ||
+      "${GITHUB_SHA-}" != "${phase5_scope[9]}" ||
+      "${RELEASE_SHA-}" != "${phase5_scope[10]}" ||
+      "${SMOKE_ID_TOKEN-}" != "${phase5_scope[11]}" ||
+      "${ASSISTANT_INVOKER_TOKEN-}" != "${phase5_scope[12]}" ]]; then
   echo "Error: Phase 5 execution markers cannot be set by deployment configuration." >&2
   exit 1
 fi
@@ -181,6 +190,10 @@ require_nonnegative_integer() {
 validate_config() {
   [[ "${PROJECT_ID}" != *"your-project"* && "${PROJECT_ID}" != *"change-me"* ]] || {
     echo "Error: set GOOGLE_CLOUD_PROJECT to a real billing-enabled project ID." >&2
+    exit 1
+  }
+  [[ "${PROJECT_ID}" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]] || {
+    echo "Error: GOOGLE_CLOUD_PROJECT must be a valid project ID." >&2
     exit 1
   }
   [[ "${APP_MODE}" == "full" || "${APP_MODE}" == "prototype" ]] || {

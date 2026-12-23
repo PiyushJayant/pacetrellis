@@ -198,6 +198,7 @@ SCRIPT_DIR=fixture
 PROJECT_ID=test ENABLE_BILLABLE_PHASE=true BILLING_ACK=I_ACKNOWLEDGE_GCP_CHARGES
 export SMOKE_ID_TOKEN=synthetic
 require_command() { :; }
+validate_config() { :; }
 gcloud() {
   if printenv SMOKE_ID_TOKEN >/dev/null; then return 42; fi
   if [[ "$1" == billing ]]; then echo true; else echo test; fi

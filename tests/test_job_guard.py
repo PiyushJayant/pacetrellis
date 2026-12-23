@@ -236,9 +236,26 @@ deploy_privacy_job
         assert f"--args=-m,{arguments[action]}" in words
         if kind == "deploy":
             assert settings["GOOGLE_CLOUD_PROJECT"] == PROJECT
+            assert not (
+                {"BILLING_ACK", "ENABLE_BILLABLE_PHASE", "PHASE5_ACTIVE"} & set(settings)
+            )
             if job in {"privacy", "schema"}:
                 assert settings["ALLOYDB_INSTANCE_URI"] == TARGET
         else:
             assert action.startswith(("erase/", "cdc-"))
         seen.add(action)
     assert seen == set(ACTIONS)
+
+
+@pytest.mark.parametrize(("key", "value"), [
+    ("GOOGLE_CLOUD_PROJECT", "BAD/PROJECT"),
+    ("CLOUD_RUN_EXECUTION", ""),
+    ("APPROVED_JOB_SCOPE", ""),
+    ("CLOUD_RUN_JOB", "privacy-extra/bad"),
+])
+def test_empty_or_invalid_job_identity_fails_before_connector(monkeypatch, clients, key, value):
+    configure(monkeypatch, "retention")
+    monkeypatch.setenv(key, value)
+    with pytest.raises(RuntimeError, match="job approval"):
+        invoke(monkeypatch, "retention")
+    clients.assert_not_called()

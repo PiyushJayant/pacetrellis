@@ -180,3 +180,34 @@ def test_missing_or_tampered_approval_input_fails_without_disclosure(tmp_path, k
     result = _bash(tmp_path, _CAPTURE + _step(MATERIALIZE)["run"], **secrets)
     assert result.returncode != 0
     assert "private" not in result.stdout + result.stderr
+
+
+def test_plan_actions_still_authenticate_and_write_env_without_dispatching():
+    # Phase 5.2 records this existing hosted-workflow side effect: do not dispatch plan choices.
+    options = set(INPUTS["action"]["options"])
+    assert {"monitoring-plan", "dr-plan"} <= options
+    auth = next(s for s in STEPS if "google-github-actions/auth" in s.get("uses", ""))
+    setup_sdk = next(s for s in STEPS if "google-github-actions/setup-gcloud" in s.get("uses", ""))
+    materialize_env = _step("Materialize protected deployment configuration")
+    assert "if" not in auth
+    assert "if" not in setup_sdk
+    assert "if" not in materialize_env
+    assert "secrets.PHASE5_ENV_FILE" in materialize_env["env"]["PHASE5_ENV_FILE"]
+    assert STEPS.index(_step(CHECK)) < STEPS.index(auth) < STEPS.index(materialize_env)
+
+
+def test_approval_inputs_never_come_from_release_artifact_or_workflow_inputs():
+    excluded = {
+        "cleanup", "security", "privacy", "privacy-erase",
+        "cdc-provision", "cdc-start", "cdc-pause", "cdc-reconcile", "cdc-status",
+    }
+    assert excluded.isdisjoint(set(INPUTS["action"]["options"]))
+    install_manifest = _step("Install only the manifest")
+    assert "release-manifest.txt" in install_manifest["run"]
+    assert "approved-rollout" not in install_manifest["run"]
+    materialize = _step(MATERIALIZE)
+    assert "approved-release" not in materialize["run"]
+    assert all(
+        value.startswith("$" + "{{ secrets.ROLLOUT_")
+        for value in materialize["env"].values()
+    )

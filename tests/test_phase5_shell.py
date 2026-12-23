@@ -187,12 +187,19 @@ def test_shutdown_fails_closed_on_failed_project_lookup_with_stdout(tmp_path):
 @pytest.mark.parametrize("assignment", [
     "PHASE5_ACTIVE=true", "PHASE5_APPROVED_ACTION=cleanup", "PHASE5_APPROVED_PROJECT=other",
     "ROLLOUT_BASELINE_SHA256=other", "ROLLOUT_CHANGE_SHA256=other", "SHUTDOWN_DRAIN_SHA256=new",
+    "APPROVED_JOB_SCOPE=test-project/privacy/retention", "CLOUD_RUN_JOB=privacy",
+    "CLOUD_RUN_EXECUTION=privacy-1", "GITHUB_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "RELEASE_SHA=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "SMOKE_ID_TOKEN=forged",
+    "ASSISTANT_INVOKER_TOKEN=forged",
 ])
 def test_configuration_cannot_issue_or_change_approval(tmp_path, assignment):
     block = COMMON[COMMON.index("phase5_scope=("):COMMON.index("unset phase5_scope")]
     assert 'source "${ENV_FILE}"' in block
     fixture = block.replace('source "${ENV_FILE}"', assignment)
-    result, calls = invoke(tmp_path, "setup/phase5.sh", "plan", "unset PHASE5_ACTIVE\n" + fixture)
+    result, calls = invoke(
+        tmp_path, "setup/phase5.sh", "plan",
+        "unset PHASE5_ACTIVE SMOKE_ID_TOKEN ASSISTANT_INVOKER_TOKEN\n" + fixture,
+    )
     assert result.returncode == 1 and "execution markers" in result.stderr
     assert not calls
 
@@ -216,3 +223,184 @@ def test_promotion_wrapper_checks_full_stage_shape_before_contact(tmp_path, bad)
         assert result.returncode == 0, result.stderr
         assert calls[-1] == "child fixture/deploy.sh runtime-promote . 22 25 true " \
             "test-project runtime-promote"
+
+
+@pytest.mark.parametrize("override", [
+    "COST_PROFILE=staging",
+    "PROJECT_ID=BAD/PROJECT",
+    "ENVIRONMENT=production AUTH_MODE=disabled",
+    "ANALYTICS_BACKEND=native ENABLE_DATASTREAM=false",
+    "ALLOYDB_IP_TYPE=public",
+    "ENABLE_ALLOYDB_READ_POOL=true ANALYTICS_ALLOYDB_INSTANCE=primary ALLOYDB_READ_POOL=pool",
+])
+def test_config_drift_and_unsupported_profile_fail_before_gcloud(tmp_path, override):
+    start = COMMON.index("require_boolean() {")
+    validators = COMMON[start:COMMON.index("preflight() {")]
+    base = r"""
+APP_MODE=full ANALYTICS_BACKEND=federated ENABLE_DATASTREAM=false
+ANALYTICS_MAX_RANGE_DAYS=90 ANALYTICS_QUERY_TIMEOUT_SECONDS=30
+ANALYTICS_MAX_BYTES_BILLED=1073741824 TAXONOMY_VERSION=taxonomy_v1
+AUTH_MODE=identity_platform ENVIRONMENT=demo COST_PROFILE=demo
+DEFAULT_TENANT_ID=11111111-1111-4111-8111-111111111111
+DEMO_SUBJECT_ID=22222222-2222-4222-8222-222222222222
+LOAD_TEST_TENANT_ID=11111111-1111-4111-8111-111111111111
+LOAD_TEST_SUBJECT_ID=22222222-2222-4222-8222-222222222222
+ALLOYDB_CLUSTER=cluster DR_RESTORE_CLUSTER=cluster-dr-restore
+DR_RESTORE_INSTANCE=dr-primary ALLOYDB_REGION=nowhere ALLOYDB_IP_TYPE=private
+ALLOYDB_AVAILABILITY_TYPE=ZONAL ALLOYDB_ACTIVATION_POLICY=NEVER
+ALLOYDB_INSTANCE=primary ALLOYDB_READ_POOL=pool ANALYTICS_ALLOYDB_INSTANCE=primary
+ENABLE_ALLOYDB_READ_POOL=false ALLOYDB_READ_POOL_NODE_COUNT=1
+LOAD_TEST_P95_LIMIT_SECONDS=5 LOAD_TEST_P99_LIMIT_SECONDS=10
+LOAD_TEST_MAX_ERROR_RATE_PERCENT=1 LOAD_TEST_FIXTURE_EVENTS=1000000
+BOOTSTRAP_IDP_SUBJECT=real-uid IDENTITY_CONTROLLED_REGISTRATION=false
+IDENTITY_PASSWORD_MIN_LENGTH=12 IDENTITY_PASSWORD_MAX_LENGTH=128
+ASSISTANT_MEMORY=512Mi TOOLBOX_MEMORY=512Mi MIGRATION_MEMORY=512Mi
+UPTIME_CHECK_PERIOD=5 BUDGET_THRESHOLDS=0.5,0.8,1.0
+GOOGLE_GENAI_USE_VERTEXAI=true SEED_DEMO=false SKIP_EXISTING_IMAGES=true
+ENABLE_MONITORING=false ENABLE_UPTIME_CHECK=false ENABLE_LOG_METRICS=false
+ALLOW_ALLOYDB_RESIZE=false EXCLUDE_HEALTH_CHECK_LOGS=false
+AUTO_SUSPEND_AFTER_DEPLOY=true STRUCTURED_LOGGING=true
+ENABLE_REQUEST_LOGGING=false ENABLE_SCHEDULED_LIFECYCLE=false
+ENABLE_CMEK=false ENABLE_VPC_SC=false ENABLE_BILLABLE_PHASE=true
+MONITORING_REQUIRE_NOTIFICATION_CHANNELS=false ENABLE_SCHEDULED_PRIVACY=false
+ASSISTANT_MIN_INSTANCES=0 ASSISTANT_MAX_INSTANCES=1 ASSISTANT_CPU=1
+ASSISTANT_CONCURRENCY=10 ASSISTANT_TIMEOUT=60
+TOOLBOX_MIN_INSTANCES=0 TOOLBOX_MAX_INSTANCES=1 TOOLBOX_CPU=1
+TOOLBOX_CONCURRENCY=10 TOOLBOX_TIMEOUT=60 MIGRATION_CPU=1 MIGRATION_TIMEOUT=60
+ROUTER_MAX_OUTPUT_TOKENS=512 SPECIALIST_MAX_OUTPUT_TOKENS=512
+ANALYTICS_MAX_OUTPUT_TOKENS=512 ARTIFACT_KEEP_COUNT=3 ARTIFACT_RETENTION_DAYS=7
+DR_RTO_TARGET_SECONDS=900 DR_RPO_TARGET_SECONDS=300
+PRIVACY_BATCH_SIZE=100 PRIVACY_MAX_BATCHES=5 DATASTREAM_DB_PORT=5432
+DATASTREAM_DATA_FRESHNESS_SECONDS=300 ALLOYDB_STATE_TIMEOUT_SECONDS=300
+EMBEDDING_DIMENSIONS=768 MONITORING_ALIGNMENT_SECONDS=300
+MONITORING_5XX_RATE_THRESHOLD=5 MONITORING_P95_LATENCY_MS=2000
+MONITORING_ALLOYDB_CONNECTION_THRESHOLD=80 MONITORING_ALLOYDB_CPU_THRESHOLD=70
+DEFAULT_PAGE_SIZE=20 AGENT_CONTEXT_MAX_EVENTS=64
+VPC_SC_MODE=dry-run
+"""
+    result, calls = invoke(
+        tmp_path, "setup/phase5.sh", "cdc-status",
+        validators + "\n" + base + "\n" + override,
+    )
+    assert result.returncode != 0
+    assert all(not line.startswith(("gcloud ", "child ", "curl ", "bq ")) for line in calls)
+
+
+@pytest.mark.parametrize("name,args", [
+    ("setup/phase5.sh", "cdc-status"),
+    ("setup/deploy.sh", "suspend"),
+])
+def test_missing_cli_dependency_fails_before_cloud_calls(tmp_path, name, args):
+    start = COMMON.index("require_command() {")
+    require_cmd = COMMON[start:COMMON.index("require_phase5() {")]
+    preflight_start = COMMON.index("preflight_project_access() {")
+    preflight_access = COMMON[preflight_start:COMMON.index("secret_version() {")]
+    overrides = (
+        require_cmd + "\n" + preflight_access
+        + "\nPATH=\nunset -f gcloud bq curl\n"
+    )
+    result, calls = invoke(tmp_path, name, args, overrides)
+    assert result.returncode == 1
+    assert "not found" in result.stderr
+    assert calls == []
+
+
+@pytest.mark.parametrize("action", ["full", "verify", "promote"])
+def test_incomplete_smoke_credentials_reject_before_side_effects(tmp_path, action):
+    result, calls = invoke(
+        tmp_path, "setup/deploy.sh", action,
+        f"PHASE5_APPROVED_ACTION={action} AUTH_MODE=identity_platform\nunset SMOKE_ID_TOKEN",
+    )
+    assert result.returncode == 1
+    assert "SMOKE_ID_TOKEN" in result.stderr
+    assert calls == []
+
+
+def test_unexpected_public_toolbox_blocks_verification(tmp_path):
+    deploy = (ROOT / "setup/deploy.sh").read_text(encoding="utf-8")
+    fn = deploy[deploy.index("verify_candidate() {"):deploy.index("promote() {")]
+    script = STUBS + r"""
+APP_MODE=full AUTH_MODE=disabled VERIFIED_REVISION=""
+ASSISTANT_SA=app@test-project.iam.gserviceaccount.com TOOLBOX_SERVICE_NAME=toolbox
+candidate_target() { echo "assistant-001 https://candidate---assistant.run.app"; }
+gcloud() {
+  echo "gcloud $*" >>calls
+  if [[ "$1 $2 $3" == "run services describe" ]]; then echo "https://toolbox.run.app"; return; fi
+  exit 93
+}
+curl() {
+  echo "curl $*" >>calls
+  echo 200
+}
+""" + fn + "\nverify_candidate\n"
+    result = subprocess.run(
+        [BASH, "--noprofile", "--norc", "-s"], input=script, cwd=tmp_path,
+        text=True, capture_output=True, timeout=15,
+        env={k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "TEMP", "TMP") if k in os.environ},
+    )
+    calls = (tmp_path / "calls").read_text().splitlines()
+    assert result.returncode == 1
+    assert "accepted unauthenticated traffic" in result.stderr
+    assert all("print-identity-token" not in c for c in calls)
+
+
+def test_deploy_resumes_and_migrates_and_full_only_promotes_nonproduction(tmp_path):
+    deploy = (ROOT / "setup/deploy.sh").read_text(encoding="utf-8")
+    start = deploy.index("  deploy)\n")
+    cases = deploy[start:deploy.index("  *)\n", start)]
+    for mode, env_name, expect_promote in [
+        ("deploy", "demo", False),
+        ("full", "demo", True),
+        ("full", "production", False),
+    ]:
+        log = tmp_path / f"side_effects_{mode}_{env_name}"
+        script = f"ACTION={mode} ENVIRONMENT={env_name} COST_PROFILE={env_name}\n" + f"""
+set -euo pipefail
+SCRIPT_DIR=fixture PYTHON_BIN=python_stub AUTH_MODE=disabled
+ENABLE_MONITORING=false AUTO_SUSPEND_AFTER_DEPLOY=false
+production_release() {{
+  [[ "${{ENVIRONMENT}}" == production || "${{COST_PROFILE}}" == production ]]
+}}
+bash() {{ echo "bash $*" >>"{log}"; }}
+python_stub() {{ echo "python $*" >>"{log}"; }}
+build_images() {{ echo build_images >>"{log}"; }}
+resume_alloydb() {{ echo resume_alloydb >>"{log}"; }}
+run_migration() {{ echo run_migration >>"{log}"; }}
+deploy_toolbox() {{ echo deploy_toolbox >>"{log}"; }}
+ensure_bigquery_connection() {{ echo ensure_bigquery_connection >>"{log}"; }}
+setup_analytics() {{ echo setup_analytics >>"{log}"; }}
+deploy_assistant() {{ echo deploy_assistant >>"{log}"; }}
+deploy_lifecycle_automation() {{ echo deploy_lifecycle_automation >>"{log}"; }}
+deploy_privacy_job() {{ echo deploy_privacy_job >>"{log}"; }}
+verify_candidate() {{ echo verify_candidate >>"{log}"; }}
+promote() {{ echo promote >>"{log}"; }}
+case "${{ACTION}}" in
+{cases}
+esac
+"""
+        env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "TEMP", "TMP") if k in os.environ}
+        result = subprocess.run(
+            [BASH, "--noprofile", "--norc", "-s"], input=script, cwd=tmp_path,
+            text=True, capture_output=True, timeout=15, env=env,
+        )
+        assert result.returncode == 0, result.stderr
+        steps = log.read_text().splitlines()
+        assert steps.index("resume_alloydb") < steps.index("run_migration")
+        assert ("promote" in steps) is expect_promote
+        if mode == "full" and env_name == "production":
+            assert "[PENDING]" in result.stdout
+
+
+def test_emergency_suspend_fails_closed_when_network_denied(tmp_path):
+    start = COMMON.index("preflight_project_access() {")
+    preflight = COMMON[start:COMMON.index("secret_version() {")]
+    overrides = (
+        preflight
+        + "\ngcloud() { echo \"gcloud $1\" >>calls; return 1; }\n"
+    )
+    result, calls = invoke(
+        tmp_path, "setup/deploy.sh", "suspend",
+        "ENABLE_BILLABLE_PHASE=false BILLING_ACK=NOT_ACKNOWLEDGED\n" + overrides,
+    )
+    assert result.returncode != 0
+    assert calls == ["gcloud projects"]

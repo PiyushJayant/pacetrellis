@@ -19,6 +19,7 @@ require_phase5_acknowledgement() {
     echo "Phase 5 disabled: explicit BILLING_ACK is required." >&2
     exit 1
   }
+  validate_config
   local enabled
   if ! enabled="$(gcloud billing projects describe "${PROJECT_ID}" \
     --format='value(billingEnabled)' 2>/dev/null)" ||
@@ -127,21 +128,18 @@ EOF
   cdc-status)
     require_command gcloud
     require_phase5_acknowledgement
-    validate_config
     bash "${SCRIPT_DIR}/datastream_setup.sh" status
     ;;
   runtime-promote)
     export -n SMOKE_ID_TOKEN
     require_command gcloud
     require_phase5_acknowledgement
-    validate_config
     SMOKE_ID_TOKEN="${SMOKE_ID_TOKEN:-}" bash "${SCRIPT_DIR}/deploy.sh" runtime-promote "$2" "$3" "$4"
     ;;
   runtime-probe)
     export -n SMOKE_ID_TOKEN
     require_command gcloud
     require_phase5_acknowledgement
-    validate_config
     (
       cd "${REPO_ROOT}"
       export SMOKE_ID_TOKEN
