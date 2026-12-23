@@ -21,7 +21,7 @@ Run authenticated operator actions only through [phase5.sh](../setup/phase5.sh) 
 
 Cloud Run Jobs use their own project, job name, execution identity and action binding. Deploy the updated job definitions together with their image. Existing jobs lack the required scope. CDC preparation and cleanup and individual erasure requests use execution overrides. Confirm the exact request UUID before erasure. These checks reduce operator error. They cannot replace least-privilege IAM or protect against a caller authorized to change arbitrary environment variables. Never copy a billing acknowledgement into a job.
 
-Use [verified suspension](SHUTDOWN.md) for trigger ordering, exact resource names, worker evidence, exceptions and the final readback. An unexpected or ambiguous response requires operator review.
+Use [verified suspension](SHUTDOWN.md) for trigger ordering, exact resource names, worker evidence, exceptions and the final readback. An unexpected or ambiguous response requires operator review. See [Phase 5 authorization controls](PHASE_5_AUTH_CONTROLS.md) for the full command/resource/identity/approval matrix, `.env` marker isolation, hosted-workflow side effects and offline denial tests.
 
 ## Load evidence
 

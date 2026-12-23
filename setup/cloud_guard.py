@@ -16,6 +16,7 @@ def require_phase5(project: str, *actions: str) -> None:
         or not re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", project)
         or project != os.getenv("GOOGLE_CLOUD_PROJECT")
         or project != os.getenv("PHASE5_APPROVED_PROJECT")
+        or not os.getenv("PHASE5_APPROVED_ACTION")
         or os.getenv("PHASE5_APPROVED_ACTION") not in actions
     ):
         raise RuntimeError("Phase 5 requires explicit approval for this action and project")

@@ -8,10 +8,15 @@ import pytest
 from setup import (
     bigquery_setup,
     cdc_reconcile,
+    cloud_guard,
+    identity_setup,
     load_test,
+    monitoring_apply,
     native_bigquery_setup,
     observability_inventory,
+    runtime_probe,
     smoke_test,
+    stage_gate,
 )
 
 APPROVED = {
@@ -22,6 +27,7 @@ APPROVED = {
     "PHASE5_APPROVED_PROJECT": "test-project",
     "PHASE5_APPROVED_ACTION": "analytics",
 }
+
 
 @pytest.fixture(autouse=True)
 def configure(monkeypatch):
@@ -42,13 +48,22 @@ SMOKE = (
     (native_bigquery_setup, "native", ""),
     (cdc_reconcile, "cdc-reconcile", "run 2026-01-01 2026-01-01 --output unused"),
     (observability_inventory, "monitoring-validate", ""),
+    (monitoring_apply, "monitoring-apply", ""),
     (load_test, "load", "--execute"),
     (smoke_test, "verify", SMOKE),
+    (
+        stage_gate,
+        "runtime-promote",
+        "--bundle unused --commit " + "a" * 40 + " --revision app-001 --run-id 1 --percent 5",
+    ),
 ])
 def test_stale_or_incomplete_authority_prevents_contact(monkeypatch, gate, module, action, args):
     forbidden = Mock(side_effect=AssertionError("provider called"))
     monkeypatch.setattr(bigquery_setup.bigquery, "Client", forbidden)
     monkeypatch.setattr(observability_inventory, "gcloud_json", forbidden)
+    monkeypatch.setattr(observability_inventory, "fetch_inventory", forbidden)
+    monkeypatch.setattr(monitoring_apply, "_execute", forbidden)
+    monkeypatch.setattr(runtime_probe, "_command", forbidden)
     monkeypatch.setattr(smoke_test, "identity_token", forbidden)
     monkeypatch.setattr(smoke_test, "ToolboxSyncClient", forbidden)
     monkeypatch.setattr(sys, "argv", ["command", *args.split()])
@@ -59,6 +74,52 @@ def test_stale_or_incomplete_authority_prevents_contact(monkeypatch, gate, modul
     with pytest.raises(RuntimeError, match="Phase 5"):
         module.main()
     forbidden.assert_not_called()
+
+
+@pytest.mark.parametrize("gate", APPROVED)
+def test_identity_setup_refuses_stale_or_incomplete_authority(monkeypatch, gate):
+    forbidden = Mock(side_effect=AssertionError("provider called"))
+    monkeypatch.setattr(identity_setup.google.auth, "default", forbidden)
+    for key, value in {
+        **APPROVED,
+        "PHASE5_APPROVED_ACTION": "identity",
+        "IDENTITY_PLATFORM_PROJECT_ID": "test-project",
+        "IDENTITY_PLATFORM_TENANT_ID": "",
+        "BOOTSTRAP_IDP_SUBJECT": "synthetic-uid",
+        "IDENTITY_TENANT_CLAIM": "tenant_id",
+        "IDENTITY_ROLE_CLAIM": "role",
+        "DEFAULT_TENANT_ID": "11111111-1111-4111-8111-111111111111",
+        "IDENTITY_CONTROLLED_REGISTRATION": "false",
+        "IDENTITY_PASSWORD_MIN_LENGTH": "12",
+        "IDENTITY_PASSWORD_MAX_LENGTH": "128",
+    }.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv(gate, "another-project" if "PROJECT" in gate else "stale")
+    with pytest.raises(RuntimeError, match="Phase 5"):
+        identity_setup.configure(apply=True)
+    forbidden.assert_not_called()
+
+
+def test_runtime_probe_execute_fails_gate_before_contact(monkeypatch):
+    forbidden = Mock(side_effect=AssertionError("provider called"))
+    monkeypatch.setattr(runtime_probe, "_command", forbidden)
+    monkeypatch.setattr(runtime_probe, "_read", forbidden)
+    for key, value in {**APPROVED, "PHASE5_APPROVED_ACTION": "stale"}.items():
+        monkeypatch.setenv(key, value)
+    result = runtime_probe.probe(execute=True)
+    assert result["passed"] is False
+    assert result["cloud_accessed"] is False
+    assert result["failure"] == "gate"
+    forbidden.assert_not_called()
+
+
+def test_require_phase5_rejects_empty_action(monkeypatch):
+    for key, value in {**APPROVED, "PHASE5_APPROVED_ACTION": ""}.items():
+        monkeypatch.setenv(key, value)
+    with pytest.raises(RuntimeError, match="Phase 5"):
+        cloud_guard.require_phase5("test-project", "")
+    with pytest.raises(RuntimeError, match="Phase 5"):
+        cloud_guard.require_phase5("test-project")
 
 
 def test_load_override_cannot_redirect_approved_project(monkeypatch):
