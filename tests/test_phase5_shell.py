@@ -531,6 +531,10 @@ curl() {
 }
 """
     env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "TEMP", "TMP") if k in os.environ}
+    if os.name == "nt":
+        # Store Python can create a literal %SystemDrive% directory in the working
+        # directory without this setting. Keep the cleanup assertion strict.
+        env["SYSTEMDRIVE"] = Path(env["SYSTEMROOT"]).drive
     result = subprocess.run(
         [BASH, "--noprofile", "--norc", "-s"], timeout=30, capture_output=True, text=True,
         input=script + fn + "\nensure_bigquery_connection\n", cwd=tmp_path,
