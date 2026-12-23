@@ -384,3 +384,168 @@ def test_bounded_history_and_summary_projection_at_volume(runtime, monkeypatch):
         # Older sessions remain addressable by ID.
         args["session_id"] = "item-125"
         assert asyncio.run(service.get_session(**args)).state == {"private": 1}
+
+
+def test_expired_session_younger_artifact_and_cross_account_isolation(runtime):
+    admin, _ = runtime
+    sessions = TenantSessionService()
+    artifacts = TenantArtifactService()
+    cursor = admin.cursor()
+
+    with identity.identity_scope(ALICE):
+        alice_args = scope(ALICE)
+        alice_session = asyncio.run(sessions.create_session(**alice_args))
+        asyncio.run(artifacts.save_artifact(
+            **alice_args, filename="keep.txt", artifact=types.Part(text="younger")
+        ))
+        asyncio.run(artifacts.save_artifact(
+            **alice_args, filename="user:shared.txt", artifact=types.Part(text="alice-user")
+        ))
+        alice_versions = asyncio.run(artifacts.list_artifact_versions(
+            **alice_args, filename="user:shared.txt"
+        ))
+        cursor.execute(
+            "UPDATE chat_sessions SET updated_at=now()-interval '721 hours' "
+            "WHERE tenant_id=%s AND owner_id=%s AND session_id=%s",
+            (TENANT, OWNER, "lesson-1"),
+        )
+        admin.commit()
+        assert asyncio.run(sessions.get_session(**alice_args)) is None
+        with pytest.raises(ValueError, match="stale or expired"):
+            asyncio.run(sessions.append_event(alice_session, turn("revive")))
+        with pytest.raises(Exception, match="already exists"):
+            asyncio.run(sessions.create_session(**alice_args))
+        with pytest.raises(PermissionError):
+            asyncio.run(artifacts.save_artifact(
+                **alice_args, filename="blocked.txt", artifact=types.Part(text="no")
+            ))
+        assert asyncio.run(artifacts.load_artifact(
+            **alice_args, filename="keep.txt"
+        )).text == "younger"
+        assert asyncio.run(artifacts.list_artifact_keys(**alice_args)) == [
+            "keep.txt", "user:shared.txt"
+        ]
+        assert len(asyncio.run(artifacts.list_artifact_versions(
+            **alice_args, filename="keep.txt"
+        ))) == 1
+
+    # Same subject in another tenant and peer in same tenant remain isolated.
+    for actor in (OTHER_TENANT, BOB):
+        with identity.identity_scope(actor):
+            other_args = scope(actor)
+            asyncio.run(sessions.create_session(**other_args))
+            assert asyncio.run(artifacts.load_artifact(
+                **other_args, filename="keep.txt"
+            )) is None
+            assert asyncio.run(artifacts.load_artifact(
+                **other_args, filename="user:shared.txt"
+            )) is None
+            assert asyncio.run(artifacts.list_artifact_keys(**other_args)) == []
+            assert asyncio.run(artifacts.list_artifact_versions(
+                **other_args, filename="user:shared.txt"
+            )) == []
+            asyncio.run(artifacts.delete_artifact(**other_args, filename="keep.txt"))
+            asyncio.run(artifacts.delete_artifact(**other_args, filename="user:shared.txt"))
+            if actor == OTHER_TENANT:
+                asyncio.run(artifacts.save_artifact(
+                    **other_args, filename="user:shared.txt",
+                    artifact=types.Part(text="other-tenant"),
+                ))
+                other_versions = asyncio.run(artifacts.list_artifact_versions(
+                    **other_args, filename="user:shared.txt"
+                ))
+                assert other_versions[0].canonical_uri != alice_versions[0].canonical_uri
+
+    # Live session hides expired artifacts while keeping younger ones readable.
+    with identity.identity_scope(ALICE):
+        live_args = {"app_name": APP, "user_id": str(ALICE.subject_id), "session_id": "live-1"}
+        asyncio.run(sessions.create_session(**live_args))
+        asyncio.run(artifacts.save_artifact(
+            **live_args, filename="old.txt", artifact=types.Part(text="stale")
+        ))
+        asyncio.run(artifacts.save_artifact(
+            **live_args, filename="fresh.txt", artifact=types.Part(text="live")
+        ))
+        cursor.execute(
+            "UPDATE chat_artifacts SET created_at=now()-interval '721 hours' "
+            "WHERE tenant_id=%s AND owner_id=%s AND scope='live-1' AND filename='old.txt'",
+            (TENANT, OWNER),
+        )
+        admin.commit()
+        assert asyncio.run(artifacts.load_artifact(**live_args, filename="old.txt")) is None
+        assert asyncio.run(artifacts.load_artifact(
+            **live_args, filename="fresh.txt"
+        )).text == "live"
+        assert asyncio.run(artifacts.list_artifact_keys(**live_args)) == [
+            "fresh.txt", "user:shared.txt"
+        ]
+        assert asyncio.run(artifacts.list_artifact_versions(
+            **live_args, filename="old.txt"
+        )) == []
+        # Deleting the younger artifact on the expired session still succeeds.
+        asyncio.run(artifacts.delete_artifact(**alice_args, filename="keep.txt"))
+        assert asyncio.run(artifacts.load_artifact(**alice_args, filename="keep.txt")) is None
+        assert asyncio.run(artifacts.load_artifact(
+            **alice_args, filename="user:shared.txt"
+        )).text == "alice-user"
+
+
+def test_two_connection_append_race_and_256_event_ceiling(runtime, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    admin, database = runtime
+    sessions = TenantSessionService()
+    args = scope(ALICE)
+    with identity.identity_scope(ALICE):
+        first_handle = asyncio.run(sessions.create_session(**args))
+        second_handle = asyncio.run(sessions.get_session(**args))
+        gate = Barrier(2, timeout=20)
+
+        def compete(handle, text):
+            with identity.identity_scope(ALICE):
+                gate.wait()
+                try:
+                    asyncio.run(sessions.append_event(handle, turn(text)))
+                    return "ok"
+                except ValueError as error:
+                    assert "stale" in str(error)
+                    return "conflict"
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            left = pool.submit(compete, first_handle, "left")
+            right = pool.submit(compete, second_handle, "right")
+            outcomes = {left.result(), right.result()}
+        assert outcomes == {"ok", "conflict"}
+        assert len(asyncio.run(sessions.get_session(**args)).events) == 1
+
+        # Verify the 256-event ceiling against real 16-event PostgreSQL pages.
+        cursor = admin.cursor()
+        cursor.execute(
+            "INSERT INTO chat_events SELECT tenant_id,owner_id,session_id,version+i,"
+            "jsonb_build_object('id',i::text,'author','user','timestamp',1) "
+            "FROM chat_sessions CROSS JOIN generate_series(1,260) i"
+        )
+        cursor.execute("UPDATE chat_sessions SET version=version+260")
+        cursor.execute("SELECT setval('runtime_revision',max(version)) FROM chat_sessions")
+        admin.commit()
+        pages = []
+
+        async def record(op, payload):
+            result = await execute(database, op, payload)
+            if op == "session_page":
+                pages.append(len(result["events"]))
+            return result
+
+        monkeypatch.setattr(session_store, "execute", record)
+        capped = asyncio.run(sessions.get_session(
+            **args, config=GetSessionConfig(num_recent_events=256)
+        ))
+        assert [e.id for e in capped.events] == [str(i) for i in range(5, 261)]
+        assert pages == [16] * 16
+        pages.clear()
+        with pytest.raises(ValueError, match="256"):
+            asyncio.run(sessions.get_session(
+                **args, config=GetSessionConfig(num_recent_events=257)
+            ))
+        assert pages == []

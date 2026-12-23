@@ -142,3 +142,42 @@ def test_concurrent_duplicate_requests_have_one_effect(db):
     assert {r["replayed"] for r in rows} == {True, False}
     for table in ("tasks", "create_receipts", "activity_events", "analytics_export_events"):
         assert scalar(db, f"SELECT count(*) FROM {table}") == 1
+
+
+def test_receipt_expiry_window_requires_reconciliation(db):
+    data = payload(TASK)
+    first = command(db, data)
+    cursor = db.cursor()
+    # Inside 720 hours: purge retains the receipt and retry returns the original ID.
+    cursor.execute("UPDATE create_receipts SET created_at=now()-interval '719 hours 59 minutes'")
+    cursor.execute("SET LOCAL ROLE productivity_privacy")
+    cursor.execute("SELECT purge_expired_state(100)")
+    db.commit()
+    assert scalar(db, "SELECT count(*) FROM create_receipts") == 1
+    assert command(db, data) == dict(first, replayed=True)
+    assert scalar(db, "SELECT count(*) FROM tasks") == 1
+
+    # Past 720 hours: purge drops the receipt while preserving source tasks.
+    # Blindly resubmitting the same key now creates a second row, so clients must reconcile.
+    cursor.execute("UPDATE create_receipts SET created_at=now()-interval '720 hours 1 minute'")
+    cursor.execute("SET LOCAL ROLE productivity_privacy")
+    cursor.execute("SELECT purge_expired_state(100)")
+    db.commit()
+    assert scalar(db, "SELECT count(*) FROM create_receipts") == 0
+    assert scalar(db, "SELECT count(*) FROM tasks") == 1
+    second = command(db, data)
+    assert second["replayed"] is False and second["id"] != first["id"]
+    assert scalar(db, "SELECT count(*) FROM tasks") == 2
+
+    # Full membership revocation denies replay without leaking the prior ID.
+    learner = key()
+    cursor.execute(
+        "SELECT * FROM provision_tenant_member(%s,%s,%s,'test','revoked','member')",
+        (TENANT, OWNER, learner),
+    )
+    learner_req = payload(TASK)
+    created = command(db, learner_req, owner=learner)
+    assert created["replayed"] is False
+    cursor.execute("SELECT * FROM revoke_tenant_member(%s,%s,%s)", (TENANT, OWNER, learner))
+    db.commit()
+    assert command(db, learner_req, owner=learner) == {"error": "forbidden"}

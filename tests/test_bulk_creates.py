@@ -121,3 +121,80 @@ def test_concurrent_batch_delivery_commits_each_position_once():
         assert left["items"] == right["items"]
         assert scalar(db, "SELECT count(*) FROM create_receipts") == 1
         assert scalar(db, "SELECT count(*) FROM activity_events") == 3
+
+
+def test_mid_batch_embedding_failure_and_revoked_replay(monkeypatch):
+    with operational_database() as db:
+        cursor = db.cursor()
+        original_fn = scalar(
+            db, "SELECT pg_get_functiondef('google_ml.embedding(text,text)'::regprocedure)"
+        )
+        cursor.execute(
+            "CREATE OR REPLACE FUNCTION google_ml.embedding(text, text) "
+            "RETURNS vector LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'embedding down'; END $$"
+        )
+        db.commit()
+        request = payload(BATCH)
+        with pytest.raises(Exception, match="embedding down"):
+            command(db, request, "create_batch")
+        db.rollback()
+        for table in (
+            "tasks", "notes", "activity_events", "analytics_export_events", "create_receipts",
+        ):
+            assert scalar(db, f"SELECT count(*) FROM {table}") == 0
+
+        # Restore embedding function and verify revocation denies both SQL and HTTP batch replay.
+        cursor.execute(original_fn)
+        peer_id = key()
+        cursor.execute(
+            "SELECT * FROM provision_tenant_member(%s,%s,%s,'test','peer','member')",
+            (TENANT, OWNER, peer_id),
+        )
+        db.commit()
+        committed = command(db, request, "create_batch", owner=peer_id)
+        assert committed["replayed"] is False and len(committed["items"]) == 3
+        cursor.execute("SELECT * FROM revoke_tenant_member(%s,%s,%s)", (TENANT, OWNER, peer_id))
+        db.commit()
+        assert command(db, request, "create_batch", owner=peer_id) == {"error": "forbidden"}
+
+        bind_tools(monkeypatch, db)
+        monkeypatch.setattr(action_api, "settings", replace(
+            action_api.settings, auth_mode="identity_platform", app_mode="full",
+        ))
+        app = FastAPI()
+        app.include_router(action_api.creation_router)
+        revoked = identity.RequestIdentity(UUID(TENANT), UUID(peer_id), "peer", "test", "member")
+        with TestClient(app) as client, identity.identity_scope(revoked):
+            resp = client.post(
+                "/api/creations",
+                json={"items": BATCH},
+                headers={"Idempotency-Key": request["key"]},
+            )
+            assert resp.status_code == 403
+            for item in committed["items"]:
+                assert str(item["id"]) not in resp.text
+
+
+def test_batch_receipt_expiry_retains_source_records():
+    with operational_database() as db:
+        request = payload(BATCH)
+        first = command(db, request, "create_batch")
+        cursor = db.cursor()
+        cursor.execute(
+            "UPDATE create_receipts SET created_at=now()-interval '719 hours 59 minutes'"
+        )
+        cursor.execute("SET LOCAL ROLE productivity_privacy")
+        cursor.execute("SELECT purge_expired_state(100)")
+        db.commit()
+        assert scalar(db, "SELECT count(*) FROM create_receipts") == 1
+        assert command(db, request, "create_batch") == dict(first, replayed=True)
+
+        cursor.execute(
+            "UPDATE create_receipts SET created_at=now()-interval '720 hours 1 minute'"
+        )
+        cursor.execute("SET LOCAL ROLE productivity_privacy")
+        cursor.execute("SELECT purge_expired_state(100)")
+        db.commit()
+        assert scalar(db, "SELECT count(*) FROM create_receipts") == 0
+        assert scalar(db, "SELECT count(*) FROM tasks") == 2
+        assert scalar(db, "SELECT count(*) FROM notes") == 1

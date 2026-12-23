@@ -133,7 +133,11 @@ async def create_batch(batch: CreateBatch, key: OperationKey):
     except PermissionError:
         raise HTTPException(403, "Creation access denied.") from None
     except (ValidationError, StorageUnavailable):
-        raise HTTPException(503, "Cannot verify batch. Retry with the original key.") from None
+        raise HTTPException(
+            503,
+            "Cannot verify batch. Retry with the original key within 720 hours, "
+            "or reconcile stored items after receipt expiry.",
+        ) from None
 
 
 async def _create(operation: str, args: dict[str, Any]) -> dict:
