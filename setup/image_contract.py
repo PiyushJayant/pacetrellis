@@ -87,8 +87,6 @@ def verify_files(image: str, stream: IO[bytes], expected: dict[str, bytes]) -> N
                 continue
             if not member.isfile():
                 raise ValueError(f"{image} application tree contains a link or special file")
-            if image in TOOLS and path.as_posix() == "app/toolbox":
-                continue  # The pinned base can provide the server executable here.
             data = pending.pop(path.as_posix(), None)
             if data is None or len(data) != member.size:
                 raise ValueError(f"{image} contains an unexpected, duplicate or resized file")
@@ -113,19 +111,21 @@ def verify_config(image: str, config: dict) -> None:
         command = ["-m", "setup.migrate"]
     if config.get("Cmd") != command:
         raise ValueError(f"{image} has an unexpected startup command")
-    if image not in TOOLS:
-        entrypoint = ["python"] if image == MIGRATE else []
-        if (config.get("Entrypoint") or []) != entrypoint or config.get("WorkingDir") != "/app":
-            raise ValueError(f"{image} has an unexpected entrypoint or working directory")
+    entrypoint = ["/toolbox"] if image in TOOLS else ["python"] if image == MIGRATE else []
+    if (config.get("Entrypoint") or []) != entrypoint or config.get("WorkingDir") != "/app":
+        raise ValueError(f"{image} has an unexpected entrypoint or working directory")
+    if image in TOOLS and config.get("User") != "nonroot":
+        raise ValueError(f"{image} must run as the pinned nonroot user")
 
 
-def inspect(image: str, root: Path = ROOT) -> None:
+def inspect(image: str, root: Path = ROOT, *, reference: str | None = None) -> None:
     expected = payload(image, root)
     with tempfile.TemporaryDirectory(prefix="image-inspection-") as work:
         cid = Path(work) / "container"
         try:
             subprocess.run(
-                [*DOCKER, "create", "--network=none", "--pull=never", "--cidfile", str(cid), image],
+                [*DOCKER, "create", "--network=none", "--pull=never", "--cidfile", str(cid),
+                 reference or image],
                 check=True, stdout=subprocess.DEVNULL,
             )
             container = cid.read_text(encoding="ascii").strip()

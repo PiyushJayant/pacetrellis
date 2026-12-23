@@ -79,7 +79,7 @@ def test_every_packaged_application_file_matches_the_checkout(image):
 @pytest.mark.parametrize("name", [
     "app/.env", "app/agents/.env.local", "tmp/gha-creds-test.json",
     "root/.config/gcloud/application_default_credentials.json", "tmp/service-account.json",
-    "app/dispatch.yaml", "app/agents/unreviewed.py", "app/tools.yaml", "../escape",
+    "app/dispatch.yaml", "app/toolbox", "app/agents/unreviewed.py", "app/tools.yaml", "../escape",
 ])
 def test_credentials_duplicate_manifests_and_unreviewed_files_are_rejected(name):
     expected = {"app/tools.yaml": b"synthetic"}
@@ -114,11 +114,18 @@ def test_startup_matches_the_dockerfile_and_has_no_secret_environment(image):
     }[image]
     lines = (images.ROOT / dockerfile).read_text().splitlines()
     config = {"WorkingDir": "/app"}
+    if image in images.TOOLS:
+        config.update(Entrypoint=["/toolbox"], User="nonroot")
     for line in lines:
         if line.startswith(("CMD ", "ENTRYPOINT ")):
             command, value = line.split(" ", 1)
             config[command.title()] = json.loads(value)
     images.verify_config(image, config)
+    with pytest.raises(ValueError, match="entrypoint"):
+        images.verify_config(image, config | {"Entrypoint": ["/other"]})
+    if image in images.TOOLS:
+        with pytest.raises(ValueError, match="nonroot"):
+            images.verify_config(image, config | {"User": "root"})
     with pytest.raises(ValueError, match="startup"):
         images.verify_config(image, config | {"Cmd": ["--tools-file=/app/other.yaml"]})
     with pytest.raises(ValueError, match="credential") as error:
@@ -152,7 +159,10 @@ def test_never_run_or_pull_and_always_remove_only_our_created_container(monkeypa
         assert command[-1] == cid
         if failure == "inspect":
             raise subprocess.CalledProcessError(1, command)
-        return b'{"Cmd":["--tools-file=/app/tools.yaml","--address=0.0.0.0","--port=5000"]}'
+        return json.dumps({
+            "Entrypoint": ["/toolbox"], "WorkingDir": "/app", "User": "nonroot",
+            "Cmd": ["--tools-file=/app/tools.yaml", "--address=0.0.0.0", "--port=5000"],
+        }).encode()
 
     def export(command, *, stdout):
         calls.append("export")
