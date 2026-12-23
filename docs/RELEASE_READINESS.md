@@ -1,5 +1,52 @@
 # Release readiness
 
+## CPython 3.15 baseline and compatibility checks · 23 December 2026
+
+**HOLD · Phase 11 locked.** Release engineering owns items [0.3 and 10.4](IMPLEMENTATION_PHASES.md) on `codex/python-315-baseline`. Independent review and sign-off are pending. The candidate is `e5f9d329e04da145b7574a20b8a09894a47d7833` (tree `72ddf74e715fb71cd9b506e70f19e228fdd2281e`). This entry follows the tested commit. The checks used local inputs only. No provider calls, remote workflows, downloads, deployment or billing changes occurred during validation. Keep all services suspended. Live state remains unverified.
+
+### Expected outcome
+
+Stable CPython 3.15 must pass [ordered acceptance](IMPLEMENTATION_PHASES.md#local-acceptance-sequence) with a fresh local install. Both Python image definitions and the protected workflow target that minor. The [CI definition](../.github/workflows/ci.yml) specifies checks on 3.11 through 3.15, combines their results in `test` and publishes Phase 3 evidence only from 3.15. The local `python` alias selected 3.13.14. Both preflight and direct-pin verification rejected that version in release mode, accepted it explicitly for compatibility, and left the alias unchanged.
+
+### Observed offline results
+
+The source snapshot contained 301 files. The SHA-256 over sorted file names, a NUL per name and each file's binary SHA-256 was `e2922ebcacd43520034a4371c7f8985e651e99d6f9e0d650ecac38f50b0196b1`. Dependency pins stayed unchanged. Fresh Windows installs used a directory of 333 wheels reconstructed from local pip caches. Pip required binary packages and had index access disabled.
+
+| CPython | Role | Fresh development install | Observed coverage |
+|---|---|---|---|
+| 3.15.3 | Release | **Blocked** at `PyYAML==6.0.2` | 398 diagnostic tests passed. Full suite blocked. |
+| 3.14 | Compatibility | **Blocked** | No local interpreter. |
+| 3.13.14 | Compatibility | Passed | 1,975 passed, zero skipped, 26 warnings, 93% coverage in 923.41 seconds. |
+| 3.12.16 | Compatibility | Passed | 1,975 passed, zero skipped, 21 warnings, 93% coverage in 838.69 seconds. |
+| 3.11.9 | Compatibility | **Blocked** at `PyYAML==6.0.2` | 398 diagnostic tests passed. Full suite blocked. |
+
+- Each installed version compiled all 188 Python files with warnings treated as errors and passed the five dependency-free baseline tests. Counts overlap pytest. Each reproduced the 38-migration manifest `8dab73cb2d8d1f7b1718bc0a86fc2f3f3feafbca68ce60dfbbff69f9e791b428`. The runtime and staging probes returned `cloud_accessed=false`, `cloud_change_performed=false` and `passed=false`. Promotion remained disabled. The synthetic dispatch plan kept the queue and scheduler paused and dispatch disabled. The monitoring plan generated 15 metrics.
+- The 3.15 and 3.11 subsets used cached pytest 8.4.1, its dependencies, tzdata 2026.3 and python-dotenv 1.2.2. Each covered 384 non-shell cases from `test_{python_baseline,config,date_tools,dispatch_plan,guardrails,init_env,inventory_drift,monitoring_apply,monitoring_spec,operation_record,runtime_probe,runtime_release,staging_probe,status}.py`, ten wrapper denials from `test_operation_record.py` and all four rotation cases from `test_phase5_shell.py`. Provider commands were local stubs. These subsets exclude PostgreSQL, the browser and dependency-heavy paths.
+- On 3.12 and 3.13, `pip check`, direct pins, Ruff, mypy (86 files per target), 22 deterministic evaluation cases and the Phase 3 contract passed. The latter recorded the exact patch, compatibility role and no provider access. Mypy also checked the 3.15 target from 3.12. Ruff 0.12.4 uses the oldest compatibility target, `py311`. Static results cannot establish a working 3.15 installation.
+- Shared checks passed for eight YAML files, Bash syntax and ShellCheck on nine scripts, Node syntax, Git whitespace and Gitleaks on the snapshot and 102 commits. No leaks were reported.
+
+### Reproduction and cleanup
+
+Each full suite ran by itself in a fresh environment with temporary home and credential locations, disabled dotenv, suspension defaults, restricted process execution and blocked provider egress. The Windows harness checked all five test settings, the exclusive loopback PostgreSQL 18 instance and data directory, and sandboxed Chromium headless shell 1243. Statement coverage measures `main` and `productivity_intelligence`. SQL, JavaScript and setup scripts are outside that percentage.
+
+| Python | Local fixture | Harness SHA-256 | Environment SHA-256 |
+|---|---|---|---|
+| 3.12.16 | `pip-dev-app-hkg5dw44` | `1c84fed5edafc4f4a24fac1f4a80f80e87cf8c4a5acafdcd42bc21c8a3becf99` | `ccae6bf37ab833653b55660d63a860d9f90409452412ebd0707164a2f08397a2` |
+| 3.13.14 | `pip-dev-app-0mgg5fjv` | `19995ded347b8b5e93ade2d8804f16af056f5d33d6ddd860f69e2739af6b792a` | `8a75109382e8550add27e65efaa6f0d5a553a0119bad09ae0c5b9f15fc7f56f2` |
+
+Environment hashes cover sorted lowercase distribution names with `==version` and a line feed for each installed distribution. Shared warnings concerned Starlette's test client, local HTTP Toolbox doubles and experimental ADK credential services. The 3.13 dependency graph selected grpcio 1.82.1 and emitted additional Google library compatibility warnings. The 3.12 graph selected 1.86.1. Retain this difference for dependency review.
+
+The first Windows pass at `77f7fee` passed 1,975 tests on 3.12.16. On 3.13.14, 1,972 passed and three failed. Store Python created a literal `%SystemDrive%` directory when the rotation test removed that variable. An isolated launch reproduced the directory only when the variable was absent. The fixture now derives the drive from the allowed system root and still requires an empty working directory apart from its call log. An optimized smoke subprocess also timed out once. Two isolated starts completed in under six seconds. The four rotation cases and the optimized smoke test passed together with the original timeouts. The earlier fixtures `pip-dev-app-fo_ah0__`, `pip-dev-app-6qu_e9c8` and `pip-dev-app-c910vou3` were removed.
+
+The harness verified test role and database removal, stopped each owned PostgreSQL instance and removed the cluster and browser profiles. The validation environments, wheel copies, temporary homes and launcher copies were removed. The existing installations and checkout environment remain intact.
+
+### Outstanding checks
+
+1. **Release acceptance stopped at checkpoint 1.** The cache lacks compatible pinned PyYAML and mypy wheels for 3.15 and 3.11. Repeat on the exact candidate with complete matching dependencies, including transitive wheels, and the missing 3.14 runtime when available. Partial diagnostics cannot qualify a release.
+2. A complete offline advisory database is missing. Retain the [previous pytest and setuptools findings](PHASE_0_BASELINE.md) for recheck across all requirement sets. Both complete test environments used pytest 8.4.1 with new private temporary directories and neither installed setuptools.
+3. Docker was stopped. Four real builds, Python 3.15 base image availability, payload checks and migration smoke tests remain unverified. Synthetic archive tests passed. No engines or services were resumed to fill missing evidence.
+4. The previous operational, approval and independent review gates below still apply. The earlier Python 3.11 release target is historical. Do not advance to Phase 11.
+
 ## Post-review corrections for Phases 0–10 · 23 December 2026
 
 **HOLD. Phase 11 remains locked.** Offline engineering work on `codex/offline-review-fixes` started from merged master `096d89460dd961472e9f53edec87ef13ae40ffcd`. The development regression candidate is `44de52da09d6795dab88251258731f4d03b2f72a`. This entry records evidence after that commit. No push, workflow dispatch, live probe, provider credential, billing change, deployment or cloud readback occurred. Suspension remains the operating instruction. This record makes no claim about live service state or cost.
