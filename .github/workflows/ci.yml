@@ -59,8 +59,9 @@ jobs:
           retention-days: 30
       - name: Validate deterministic agent evaluation manifest
         run: python setup/evaluate_contracts.py
-      - name: Dependency vulnerability scan
-        run: pip-audit -r requirements.txt
+      - name: Audit development, runtime, setup and migration dependencies
+        # The development requirements include all three deployment requirement sets.
+        run: pip-audit -r requirements-dev.txt
       - name: ShellCheck
         uses: ludeeus/action-shellcheck@2.0.0
         with:
@@ -79,19 +80,15 @@ jobs:
       - run: docker build -f Dockerfile.toolbox -t productivity-toolbox:test .
       - run: docker build -f Dockerfile.dispatch-toolbox -t productivity-dispatch-toolbox:test .
       - run: docker build -f Dockerfile.migrate -t productivity-migrate:test .
-      - name: Inspect the assistant and migration images offline
+      - name: Inspect all four local images without running them
+        run: python -m setup.image_contract
+      - name: Check migration imports and the runtime migration manifest without network access
         run: |
-          docker run --rm --network none --entrypoint python productivity-intelligence:test -c '
-          from pathlib import Path
-          assert [p.name for p in Path("agents").iterdir() if p.is_dir()] == ["productivity_intelligence"]
-          assert Path("agents/productivity_intelligence/agent.py").is_file()
-          assert not Path(".env").exists()'
           expected="$(python -c 'from pathlib import Path; from setup.migration_runner import discover_migrations, migration_manifest_sha256; print(migration_manifest_sha256(discover_migrations(Path("setup"))))')"
-          docker run --rm --network none productivity-migrate:test -c '
+          docker run --rm --pull=never --network none productivity-migrate:test -B -c '
           import sys
           from pathlib import Path
           from setup import migrate, privacy_job, lifecycle, cdc_database, cdc_contract
           from setup.migration_runner import discover_migrations, migration_manifest_sha256
-          assert migration_manifest_sha256(discover_migrations(Path("setup"))) == sys.argv[1]
-          assert Path("setup/seed_demo.sql").is_file()
-          assert not Path(".env").exists()' "$expected"
+          if migration_manifest_sha256(discover_migrations(Path("setup"))) != sys.argv[1]:
+              raise SystemExit("Migration manifest mismatch")' "$expected"

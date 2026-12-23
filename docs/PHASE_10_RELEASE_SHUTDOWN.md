@@ -6,6 +6,12 @@ Updated 23 December 2026. **HOLD pending independent review and sign-off.** Bran
 
 See also: [Phase 9 monitoring & evidence](PHASE_9_MONITORING_EVIDENCE.md), [rollout guide](ROLLOUT.md), [verified suspension](SHUTDOWN.md), [operator checklist](OPERATOR_CHECKLIST.md) and [release readiness](RELEASE_READINESS.md).
 
+### Post-review implementation
+
+- The explicit `bootstrap-assistant` action verifies absence through a successful scoped list, requires an immutable image, zero minimum and private invoker IAM, then checks IAM, the candidate digest and the initial 100% revision. A failed or interrupted install remains pending reconciliation. No automatic retry, traffic switch or teardown follows an ambiguous result.
+- The [operation record](PHASE_5_AUTH_CONTROLS.md#post-review-operation-records) also applies to emergency suspension with a zero spend allowance. Maintain an independently reviewed emergency record for the exact checkout. No live operation was exercised here.
+- [Image checks](../setup/image_contract.py) now compare all four local image payloads against the release inputs, including the two separate Toolbox manifests. The existing offline migration import and manifest smoke also remains in CI. The hosted audit consumes `requirements-dev.txt`, which includes runtime, migration and operator requirements. Source tests exercise archive and cleanup failures. A real four-image build, inspection, historical layer review and offline advisory audit still require their own evidence.
+
 ## Phase 10.1 — Separate bootstrap vs upgrade paths
 
 | Path | Entry condition | Guardrails & ordering | Recovery |
@@ -27,11 +33,12 @@ Verified across [stage_gate.py](../setup/stage_gate.py), [rollout.py](../setup/r
 ### Changes to [cleanup_all.sh](../cleanup/cleanup_all.sh) (superseding the Phase 5 note in [PHASE_5_AUTH_CONTROLS.md](PHASE_5_AUTH_CONTROLS.md))
 
 - Added an explicit header warning: **`Full project teardown only. Never use cleanup_all.sh for temporary-resource cleanup.`**
-- Removed blanket `2>/dev/null || true` suppression across deletes, IAM removals, listings, and lookups. Introduced `run_delete()`, `run_list()`, `verify_absent()`, and `is_not_found()` so confirmed `NOT_FOUND` / `404` / missing-binding responses are treated as absent while every non-`NOT_FOUND` error (e.g. `PERMISSION_DENIED`, API disabled, failed list, parse failure) is recorded as a bounded label in `FAILURES`.
+- Require the [independently approved teardown inventory](TEARDOWN_INVENTORY.md), project and billing ownership, and exact managed IDs before the first deletion. Ambiguous matches or failed listings stop the operation.
+- Accept only recognized single-command absence diagnostics. Both BigQuery output streams are checked. Permission failures, bare HTTP codes, mixed diagnostics and missing readback prevent success.
 - Added optional dispatch cleanup and readback for `WORKER_SERVICE_NAME`, `${TOOLBOX_SERVICE_NAME}-dispatch`, `DISPATCH_SCHEDULER_NAME`, and `DISPATCH_QUEUE` when configured.
-- Added post-delete readback of absence for Cloud Run services, Cloud Run jobs, Cloud Scheduler jobs, optional Cloud Tasks queue, monitoring policies/uptime configs, BigQuery dataset/connection, AlloyDB cluster, Artifact Registry repo, all 6 secrets, VPC subnet, and VPC network.
+- Read back services, jobs, queues, policies, uptime checks, dashboards, log metrics and exclusions, BigQuery, Datastream, AlloyDB, Artifact Registry, secrets, service accounts, project grants, custom role, network resources and the managed budget. Scheduled KMS destruction needs separate follow-up.
 - Prints `[OK] ... absence verified` **only** when `${#FAILURES[@]} -eq 0`; otherwise prints `[FAIL] Cleanup incomplete or uncertain (N issues): ...` and exits `1`.
-- Added [test_cleanup_all.py](../tests/test_cleanup_all.py) (5 tests) covering optional dispatch teardown + absence readback, cancelled confirmation issuing zero deletes, delete error returning exit `1` without `[OK]` while continuing remaining deletes, confirmed `NOT_FOUND` idempotency, and nonzero failures on failed listing, remaining AlloyDB cluster, or remaining monitoring policy.
+- [Offline teardown regressions](../tests/test_cleanup_all.py) cover cancellation, scope drift, duplicate and cross-project budgets, failed and conflicting CLI responses, partial deletion and incomplete readback.
 
 ### Shutdown rehearsal, operator deadline and escalation path
 
