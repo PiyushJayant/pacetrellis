@@ -68,6 +68,8 @@ def main() -> None:
     args.action = "stage"
     require_phase5(os.getenv("GOOGLE_CLOUD_PROJECT", ""), "runtime-promote")
     try:
+        if os.getenv("PHASE5_TARGET") != f"{args.run_id}/{args.percent}":
+            raise ValueError()
         if any(os.getenv(k) != v for k, v in runtime_probe.GATES.items()):
             raise ValueError()
         print(verify_stage(args, datetime.now(UTC)))

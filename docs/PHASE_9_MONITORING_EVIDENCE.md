@@ -39,7 +39,14 @@ See also: [telemetry policy](TELEMETRY.md), [Phase 8 console & user journey](PHA
 | Diagnostic load | [load_test.py](../setup/load_test.py) default (`20` samples) | Runner wiring and rough local timing only. | **No** (rejected by [rollout.py](../setup/rollout.py#L155)) |
 | Sustained load | [load_test.py](../setup/load_test.py) with promotion profile | Exact 1M or 10M personal events, ≥100 successes / ≤200 attempts, peak ≥5, elapsed ≥30 s, p95 ≤5 s, p99 ≤10 s, error rate ≤1%, ≤1 h old. | Yes (validated by [rollout.py](../setup/rollout.py#L130-L175)) |
 
-### Owner-scoped fixture generator & independent inventory template (Phase 11)
+### Independent owner inventory and promotion checks
+
+[load_inventory.py](../setup/load_inventory.py) generates a deterministic seed specification for a fresh UUID run, tenant, subject and inclusive date range. It performs no inserts. A separately approved fixture operator must observe zero prior rows and verify the four counts independently from the base tables before a load run. The protected record is an exact JSON object with `schema_version=1`, `evidence_type=base_table_inventory`, timezone-aware `generated_at` within one hour, `release_sha`, `project`, `region`, `timezone`, `isolated_owner=true`, `before_rows=0`, `plan`, `seed_sha256` and `observed`. Hash the compact sorted JSON bytes of `fixture_plan(...)` for `seed_sha256`. Both `plan.expected` and `observed` require one quarter of the total in each of `tasks_created`, `tasks_completed`, `notes_created` and `events_scheduled`. Equal totals with a different mix fail.
+
+Pass `LOAD_INVENTORY_PATH` outside the checkout and its separately reviewed `LOAD_INVENTORY_SHA256` in the operation records for both `load` and `runtime-promote`. Set `RELEASE_SHA` or use the protected workflow commit. Keep raw owner identifiers in the restricted inventory only. Load evidence contains its digest and the independently observed counts.
+
+Each rollout change pins the SHA-256 of the exact private `cleanup.json` bytes in `load_cleanup_sha256`. Supply `schema_version=1`, `evidence_type=load_cleanup`, `inventory_sha256`, `load_sha256`, the same `run` UUID, and a timezone-aware `generated_at` after the load and before approval. Include exact `removed` and zero `remaining` counts for `tasks`, `notes`, `events` and `activity_events`, plus zero `open_jobs` and `temporary_paths_remaining`. Preserve the detailed job and path ledger separately. Every traffic stage reopens the separately approved inventory and checks the owner, counts, fixture size, range, release, timestamps and cleanup. Reject any owner that coincides with the demo or bootstrap identities. The independent observer remains responsible for the actual readback.
+
 
 - **Isolation:** Dedicated synthetic `tenant_id` (UUID) and `subject_id` (UUID) provisioned solely for the approved load window. Set `is_synthetic=false` only on isolated fixture rows eligible for personal reporting; keep smoke rows marked `is_synthetic=true`.
 - **Independent pre-run inventory:** Record before running `load_test.py`: `seed_run_id`, `release_sha`, `project`, `region`, `tenant_id` (stored out-of-band, never in evidence JSON), `subject_id` (out-of-band), `date_window_start`, `date_window_end`, `timezone`, expected counts by `event_type` (`task_created`, `task_completed`, `note_created`, `event_scheduled`), total `expected_fixture_events` (`1_000_000` or `10_000_000`), and SHA-256 of the seed manifest.
@@ -72,7 +79,7 @@ See also: [telemetry policy](TELEMETRY.md), [Phase 8 console & user journey](PHA
 ## Phase 9.3 — Production vs staging probes
 
 - **Production probe unchanged:** [runtime_probe.py](../setup/runtime_probe.py) still enforces `ENVIRONMENT=production`, `COST_PROFILE=production`, `AUTH_MODE=identity_platform`, `APP_MODE=full`, pinned 4-image `release-manifest.txt`, clean checkout SHA, candidate revision before/after reads, and `evidence_type="runtime_probe"` schema v2.
-- **Staging probe isolated:** [staging_probe.py](../setup/staging_probe.py) requires `ENVIRONMENT=staging`, `COST_PROFILE=staging`, distinct `STAGING_PROJECT` and `STAGING_ASSISTANT_HOST`, and `STAGING_SMOKE_ID_TOKEN`; emits `evidence_type="staging_runtime_probe"` schema v1 with `environment="staging"` and `promotion_eligible=False`, which `runtime_release._probe` unconditionally rejects.
+- **Staging probe isolated:** [staging_probe.py](../setup/staging_probe.py) requires `ENVIRONMENT=staging`, `COST_PROFILE=staging`, distinct `STAGING_PROJECT` and `STAGING_ASSISTANT_HOST`, `PRODUCTION_PROJECT`, `PRODUCTION_ASSISTANT_HOST`, and separate `STAGING_SMOKE_ID_TOKEN` and `STAGING_ASSISTANT_INVOKER_TOKEN` credentials bound in the independent approval. The `staging-probe` wrapper emits `evidence_type="staging_runtime_probe"` schema v1 with `environment="staging"` and `promotion_eligible=False`, which `runtime_release._probe` unconditionally rejects.
 
 ## Offline verification record · 23 December 2026
 

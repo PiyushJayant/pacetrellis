@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Strip credentials before even the directory and configuration helpers run.
+export -n ASSISTANT_INVOKER_TOKEN SMOKE_ID_TOKEN STAGING_SMOKE_ID_TOKEN STAGING_ASSISTANT_INVOKER_TOKEN
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 # shellcheck source=setup/common.sh
@@ -11,21 +13,27 @@ ACTION="${1:-}"
 case "${ACTION}" in
   rollback|privacy-erase) [[ $# == 2 && -n "$2" ]] || exit 2 ;;
   runtime-promote) [[ $# == 4 && -d "$2" && "$3" =~ ^[1-9][0-9]*$ && "$4" =~ ^(5|25|100)$ ]] || exit 2 ;;
-  preflight|provision|build|resume|suspend|cost-status|toolbox|migrate|analytics|assistant|lifecycle|privacy|deploy|verify|promote|full)
+  preflight|provision|build|resume|suspend|cost-status|toolbox|migrate|analytics|analytics-connection|assistant|bootstrap-assistant|lifecycle|privacy|deploy|verify|promote|full)
     [[ $# == 1 ]] || { echo "Unexpected deployment arguments." >&2; exit 2; }
     ;;
   *) echo "Specify a supported deployment action." >&2; exit 2 ;;
 esac
 # The end-user credential is only needed by the smoke subprocess. Do not
 # propagate it to build helpers, registry clients, or deployment commands.
-export -n SMOKE_ID_TOKEN
+export -n SMOKE_ID_TOKEN ASSISTANT_INVOKER_TOKEN STAGING_SMOKE_ID_TOKEN STAGING_ASSISTANT_INVOKER_TOKEN
+case "${ACTION}" in
+  rollback|privacy-erase) export PHASE5_TARGET="$2" ;;
+  runtime-promote) export PHASE5_TARGET="$3/$4" ;;
+  *) unset PHASE5_TARGET ;;
+esac
 if [[ "${ACTION}" != "suspend" && "${ACTION}" != "cost-status" ]]; then
   require_phase5 "${ACTION}"
+else
+  verify_operation "${ACTION}" || exit 1
 fi
-
 # A partial production configuration must never fall through to the demo path.
 production_release() {
-  [[ "${ENVIRONMENT,,}" == "production" || "${COST_PROFILE,,}" == "production" ]]
+  [[ "${ENVIRONMENT,,}" =~ ^(production|staging)$ || "${COST_PROFILE,,}" =~ ^(production|staging)$ ]]
 }
 
 if [[ "${ACTION}" == "promote" ]] && production_release; then
@@ -37,6 +45,14 @@ if [[ "${ACTION}" =~ ^(full|verify|promote|runtime-promote)$ && "${AUTH_MODE}" =
   echo "Error: authenticated verification requires a fresh SMOKE_ID_TOKEN." >&2
   exit 1
 fi
+if [[ "${ACTION}" =~ ^(deploy|full)$ ]]; then
+  [[ "${ANALYTICS_OPERATION:-}" == promote ]] || {
+    echo "Deployment requires an approved analytics promotion." >&2
+    exit 1
+  }
+  "${PYTHON_BIN}" "${SCRIPT_DIR}/bigquery_setup.py" --preflight-promotion
+fi
+
 RELEASE_FILE="${REPO_ROOT}/release-manifest.txt"
 
 release_commit() {
@@ -58,7 +74,7 @@ release_commit() {
   printf '%s\n' "${commit}"
 }
 
-if [[ "${ACTION}" =~ ^(build|full|toolbox|migrate|assistant|lifecycle|privacy|deploy|verify|promote|runtime-promote)$ ]]; then
+if [[ "${ACTION}" =~ ^(build|full|toolbox|migrate|assistant|bootstrap-assistant|lifecycle|privacy|deploy|verify|promote|runtime-promote)$ ]]; then
   BUILD_TAG="$(release_commit)"
 else
   BUILD_TAG="not-required"
@@ -304,24 +320,41 @@ execute_privacy_erasure() {
     --args="-m,setup.privacy_job,erase,--request-id=${request_id}" --wait
 }
 
-ensure_bigquery_connection() {
+ensure_bigquery_connection() (
+  # Create-only. A conflict must never update the old connection in place.
   local payload response password_file token resource connection_url
-  local connection_exists="false"
-  if "${BQ_BIN}" show --connection --location="${REGION}" \
-      --project_id="${PROJECT_ID}" "${BIGQUERY_CONNECTION_ID}" >/dev/null 2>&1; then
-    connection_exists="true"
-  fi
+  [[ "${ANALYTICS_OPERATION:-}" == shadow &&
+     "${ANALYTICS_CONNECTION_USER:-}" =~ ^reporting_[a-z0-9_]{1,53}$ &&
+     "${ANALYTICS_CONNECTION_USER}" != "${ADMIN_DB_USER}" &&
+     "${ANALYTICS_CONNECTION_USER}" != "${ALLOYDB_USER}" &&
+     "${ANALYTICS_CONNECTION_USER}" != "${ANALYTICS_DB_USER}" &&
+     "${ANALYTICS_CONNECTION_USER}" != "${PRIVACY_DB_USER}" &&
+     "${ANALYTICS_CONNECTION_USER}" != "${CDC_DB_USER}" &&
+     "${ANALYTICS_CONNECTION_USER}" != "${DISPATCH_DB_USER:-}" &&
+     "${ANALYTICS_CONNECTION_SECRET:-}" =~ ^reporting-[A-Za-z0-9_-]{1,245}$ &&
+     "${ANALYTICS_CONNECTION_SECRET}" != "${ADMIN_DB_SECRET}" &&
+     "${ANALYTICS_CONNECTION_SECRET}" != "${APP_DB_SECRET}" &&
+     "${ANALYTICS_CONNECTION_SECRET}" != "${ANALYTICS_DB_SECRET}" &&
+     "${ANALYTICS_CONNECTION_SECRET}" != "${PRIVACY_DB_SECRET}" &&
+     "${ANALYTICS_CONNECTION_SECRET}" != "${CDC_DB_SECRET}" &&
+     "${ANALYTICS_CONNECTION_SECRET}" != "${DISPATCH_DB_SECRET:-}" &&
+     "${ANALYTICS_CONNECTION_SECRET}" != "${PSEUDONYMIZATION_SECRET}" &&
+     "${ANALYTICS_CONNECTION_SECRET}" != "${IDENTITY_PLATFORM_WEB_API_KEY_SECRET:-}" &&
+     "${ANALYTICS_CONNECTION_SECRET_VERSION:-}" =~ ^[1-9][0-9]*$ &&
+     "${BIGQUERY_CONNECTION_ID}" =~ ^[A-Za-z0-9_]{1,100}$ ]] || exit 1
+  umask 077
+  payload="" response="" password_file=""
+  trap 'rm -f -- "${payload}" "${response}" "${password_file}"' EXIT
   payload="$(mktemp)"
   response="$(mktemp)"
   password_file="$(mktemp)"
-  trap 'rm -f "${payload}" "${response}" "${password_file}"' RETURN
   chmod 600 "${payload}" "${response}" "${password_file}"
   gcloud secrets versions access \
-    "$(secret_version "${ANALYTICS_DB_SECRET}")" --secret="${ANALYTICS_DB_SECRET}" \
+    "${ANALYTICS_CONNECTION_SECRET_VERSION}" --secret="${ANALYTICS_CONNECTION_SECRET}" \
     --project="${PROJECT_ID}" --out-file="${password_file}" >/dev/null
   resource="//alloydb.googleapis.com/projects/${PROJECT_ID}/locations/${REGION}/clusters/${ALLOYDB_CLUSTER}/instances/${ANALYTICS_ALLOYDB_INSTANCE}"
   "${PYTHON_BIN}" - "${payload}" "${resource}" "${ALLOYDB_DATABASE}" \
-      "${ANALYTICS_DB_USER}" "${password_file}" <<'PY'
+      "${ANALYTICS_CONNECTION_USER}" "${password_file}" <<'PY'
 import json, sys
 path, resource, database, username, password_path = sys.argv[1:]
 with open(password_path, encoding="utf-8") as secret_stream:
@@ -340,17 +373,9 @@ with open(path, "w", encoding="utf-8") as stream:
 PY
   token="$(gcloud auth print-access-token)"
   connection_url="https://bigqueryconnection.googleapis.com/v1/projects/${PROJECT_ID}/locations/${REGION}/connections"
-  if [[ "${connection_exists}" == "true" ]]; then
-    curl -fsS -X PATCH \
-      "${connection_url}/${BIGQUERY_CONNECTION_ID}?updateMask=friendlyName,configuration" \
-      -H "Authorization: Bearer ${token}" -H 'Content-Type: application/json' \
-      --data-binary "@${payload}" >"${response}"
-  else
-    curl -fsS -X POST \
-      "${connection_url}?connectionId=${BIGQUERY_CONNECTION_ID}" \
-      -H "Authorization: Bearer ${token}" -H 'Content-Type: application/json' \
-      --data-binary "@${payload}" >"${response}"
-  fi
+  printf 'Authorization: Bearer %s\n' "${token}" | curl -fsS -X POST \
+    "${connection_url}?connectionId=${BIGQUERY_CONNECTION_ID}" \
+    -H @- -H 'Content-Type: application/json' --data-binary "@${payload}" >"${response}"
   unset token
 
   local connection_sa
@@ -360,14 +385,14 @@ data = json.load(open(sys.argv[1], encoding="utf-8"))
 print(data.get("configuration", {}).get("authentication", {}).get("serviceAccount", ""))
 PY
 )"
-  [[ -n "${connection_sa}" ]] || {
+  [[ "${connection_sa}" =~ ^[a-z0-9-]+@[a-z0-9.-]+\.gserviceaccount\.com$ ]] || {
     echo "Error: BigQuery connection response did not contain a service account." >&2
     exit 1
   }
   gcloud projects add-iam-policy-binding "${PROJECT_ID}" \
     --member="serviceAccount:${connection_sa}" --role=roles/alloydb.client \
     --condition=None --quiet >/dev/null
-}
+)
 
 assistant_revision() {
   # A split rollout has no single rollback target. Fail closed on ambiguous
@@ -400,6 +425,32 @@ require_assistant_baseline() {
     echo "Error: production requires a ready assistant baseline before candidate deployment." >&2
     return 1
   fi
+}
+
+bootstrap_assistant() {
+  # A denied describe is ambiguous. Only a successful scoped inventory can prove absence.
+  production_release && [[ "${AUTH_MODE}" == identity_platform &&
+      "${APP_MODE}" == full && "${ASSISTANT_MIN_INSTANCES}" == 0 ]] || return 1
+  local -a scope=("--project=${PROJECT_ID}" "--region=${REGION}" --format=json)
+  gcloud run services list "${scope[@]}" | "${PYTHON_BIN}" -c '
+import json,sys
+items = json.load(sys.stdin)
+if not isinstance(items, list) or any(not item["metadata"]["name"] or
+        item["metadata"]["name"] == sys.argv[1] for item in items):
+    sys.exit("Cannot prove absence for private bootstrap")
+' "${ASSISTANT_SERVICE_NAME}" || return 1
+  echo "[PENDING] Private bootstrap requires independent readback before use." >&2
+  deploy_assistant
+  local public revision candidate
+  public="$(gcloud run services get-iam-policy "${ASSISTANT_SERVICE_NAME}" "${scope[@]}" |
+    "${PYTHON_BIN}" "${SCRIPT_DIR}/shutdown.py" iam)" || return 1
+  [[ -z "${public}" ]] || return 1
+  gcloud run services describe "${ASSISTANT_SERVICE_NAME}" "${scope[@]}" |
+    "${PYTHON_BIN}" "${SCRIPT_DIR}/shutdown.py" revisions "${ASSISTANT_SERVICE_NAME}" >/dev/null || return 1
+  revision="$(assistant_revision baseline)" || return 1
+  candidate="$(candidate_target)" || return 1
+  [[ "${candidate%% *}" == "${revision}" ]] || return 1
+  echo "[PRIVATE] Reconcile the initial revision, smoke and baseline before upgrades."
 }
 
 deploy_assistant() {
@@ -435,7 +486,7 @@ deploy_assistant() {
     exit 1
   fi
   toolbox_url="$(gcloud run services describe "${TOOLBOX_SERVICE_NAME}" \
-    --region="${REGION}" --project="${PROJECT_ID}" --format='value(status.url)')"
+    --region="${REGION}" --project="${PROJECT_ID}" --format='value(status.url)')" || return 1
   [[ "${toolbox_url}" == https://* ]] || {
     echo "Error: deployed Toolbox URL is invalid." >&2
     exit 1
@@ -457,7 +508,9 @@ deploy_assistant() {
     web_key_secret=",IDENTITY_PLATFORM_WEB_API_KEY=${IDENTITY_PLATFORM_WEB_API_KEY_SECRET}:${web_key_version}"
   fi
 
-  if production_release; then
+  if [[ "${ACTION:-}" == bootstrap-assistant ]]; then
+    traffic_args+=(--no-allow-unauthenticated --invoker-iam-check --quiet)
+  elif production_release; then
     # Preserve the baseline IAM policy. Never add a public invoker here.
     traffic_args+=(--no-traffic --quiet)
   else
@@ -818,8 +871,17 @@ verify_candidate() {
 
   local health_status readiness_file assistant_invoker_token=""
   if production_release; then
+    local canonical
+    canonical="$(gcloud run services describe "${ASSISTANT_SERVICE_NAME}" \
+      --region="${REGION}" --project="${PROJECT_ID}" --format='value(status.url)')"
+    [[ "${canonical}" =~ ^https://[a-z0-9.-]+\.run\.app$ &&
+       "${canonical}" != *---* && "${assistant_url}" == https://candidate---* &&
+       "${canonical}" != "${assistant_url}" ]] || {
+      echo "Error: expected a canonical service audience and a separate candidate URL." >&2
+      return 1
+    }
     assistant_invoker_token="$(gcloud auth print-identity-token \
-      --audiences="${assistant_url}")"
+      --audiences="${canonical}")"
     [[ -n "${assistant_invoker_token}" && ! "${assistant_invoker_token}" =~ [[:space:]] ]] || {
       unset assistant_invoker_token
       echo "Error: failed to acquire private candidate invoker token." >&2
@@ -965,7 +1027,7 @@ if [[ "${ACTION}" == "suspend" || "${ACTION}" == "cost-status" ]]; then
 else
   preflight
 fi
-if [[ "${ACTION}" =~ ^(toolbox|migrate|assistant|lifecycle|privacy|deploy|verify|promote|runtime-promote)$ ]]; then
+if [[ "${ACTION}" =~ ^(toolbox|migrate|assistant|bootstrap-assistant|lifecycle|privacy|deploy|verify|promote|runtime-promote)$ ]]; then
   verify_release
 fi
 if [[ "${ACTION}" =~ ^(assistant|deploy|full)$ ]] && production_release; then
@@ -984,12 +1046,13 @@ case "${ACTION}" in
   privacy-erase) execute_privacy_erasure "${2:-}" ;;
   toolbox) deploy_toolbox ;;
   assistant) deploy_assistant ;;
-  analytics) ensure_bigquery_connection; setup_analytics ;;
+  bootstrap-assistant) bootstrap_assistant ;;
+  analytics-connection) ensure_bigquery_connection ;;
+  analytics) setup_analytics ;;
   deploy)
     resume_alloydb
     run_migration
     deploy_toolbox
-    ensure_bigquery_connection
     setup_analytics
     deploy_assistant
     deploy_lifecycle_automation
@@ -1008,7 +1071,6 @@ case "${ACTION}" in
     resume_alloydb
     run_migration
     deploy_toolbox
-    ensure_bigquery_connection
     setup_analytics
     deploy_assistant
     deploy_lifecycle_automation
@@ -1027,7 +1089,7 @@ case "${ACTION}" in
     fi
     ;;
   *)
-    echo "Usage: $0 [preflight|provision|build|resume|suspend|cost-status|toolbox|migrate|analytics|assistant|lifecycle|privacy|privacy-erase|deploy|verify|promote|runtime-promote|rollback|full]" >&2
+    echo "Usage: $0 [preflight|provision|build|resume|suspend|cost-status|toolbox|migrate|analytics|analytics-connection|assistant|bootstrap-assistant|lifecycle|privacy|privacy-erase|deploy|verify|promote|runtime-promote|rollback|full]" >&2
     exit 1
     ;;
 esac

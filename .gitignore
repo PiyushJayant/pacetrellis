@@ -28,4 +28,5 @@ gha-creds-*.json
 .ruff_cache/
 .adk/
 runtime-probe.json
+staging-probe.json
 runtime-restore.json

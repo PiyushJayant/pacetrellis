@@ -131,7 +131,7 @@ def test_load_override_cannot_redirect_approved_project(monkeypatch):
         load_test.main()
 
 
-def test_approved_analytics_action_invokes_intended_target_only(monkeypatch):
+def test_approved_analytics_action_invokes_intended_target_only(monkeypatch, approved_operation):
     for key, value in APPROVED.items():
         monkeypatch.setenv(key, value)
     monkeypatch.setattr(sys, "argv", ["analytics"])

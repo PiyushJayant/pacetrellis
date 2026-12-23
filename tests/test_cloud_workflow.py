@@ -19,7 +19,7 @@ CHECK = "Validate approved action and stage"
 MATERIALIZE = "Materialize protected rollout evidence"
 PROMOTE = "Apply one independently approved stage"
 PROBE = "Probe the approved candidate"
-DOCUMENTS = ("change", "baseline", "probe", "restore", "load")
+DOCUMENTS = ("change", "baseline", "probe", "restore", "load", "cleanup")
 
 
 def _step(name):
@@ -67,7 +67,7 @@ def test_probe_is_separate_private_and_short_lived():
         == "inputs.action == 'runtime-probe' && github.event.repository.private"
     )
     assert 'runtime-probe "$RUNNER_TEMP/probe.json" >/dev/null' in probe["run"]
-    assert set(probe["env"]) == {"SMOKE_ID_TOKEN"}
+    assert set(probe["env"]) == {"SMOKE_ID_TOKEN", "ASSISTANT_INVOKER_TOKEN"}
     assert "runtime-promote" not in probe["run"]
     assert upload["with"]["retention-days"] == 1
     assert upload["with"]["if-no-files-found"] == "error"
@@ -172,6 +172,7 @@ def test_bundle_preserves_bytes_without_subprocess_or_log_disclosure(tmp_path):
         ("ROLLOUT_CHANGE_SHA256", "abc"),
         ("ROLLOUT_PROBE_JSON", ""),
         ("ROLLOUT_LOAD_JSON", ""),
+        ("ROLLOUT_CLEANUP_JSON", ""),
         ("ROLLOUT_RESTORE_JSON", ""),
     ],
 )
@@ -182,18 +183,21 @@ def test_missing_or_tampered_approval_input_fails_without_disclosure(tmp_path, k
     assert "private" not in result.stdout + result.stderr
 
 
-def test_plan_actions_still_authenticate_and_write_env_without_dispatching():
-    # Phase 5.2 records this existing hosted-workflow side effect: do not dispatch plan choices.
+def test_cloud_auth_requires_review_and_is_skipped_for_plans():
     options = set(INPUTS["action"]["options"])
     assert {"monitoring-plan", "dr-plan"} <= options
     auth = next(s for s in STEPS if "google-github-actions/auth" in s.get("uses", ""))
     setup_sdk = next(s for s in STEPS if "google-github-actions/setup-gcloud" in s.get("uses", ""))
     materialize_env = _step("Materialize protected deployment configuration")
-    assert "if" not in auth
-    assert "if" not in setup_sdk
+    review = _step("Check reviewer-installed scope before cloud authentication")
+    assert auth["if"] == setup_sdk["if"] == review["if"]
+    assert "!contains(inputs.action, '-plan')" in auth["if"]
+    assert "secrets.PHASE5_APPROVAL_JSON" in review["env"]["APPROVAL"]
+    assert 'verify_operation "$ACTION"' in review["run"]
     assert "if" not in materialize_env
     assert "secrets.PHASE5_ENV_FILE" in materialize_env["env"]["PHASE5_ENV_FILE"]
-    assert STEPS.index(_step(CHECK)) < STEPS.index(auth) < STEPS.index(materialize_env)
+    assert STEPS.index(_step(CHECK)) < STEPS.index(materialize_env)
+    assert STEPS.index(materialize_env) < STEPS.index(review) < STEPS.index(auth)
 
 
 def test_approval_inputs_never_come_from_release_artifact_or_workflow_inputs():

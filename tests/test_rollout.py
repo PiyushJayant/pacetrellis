@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from test_runtime_release import REVISION, SHA, reports  # noqa: F401
 
-from setup import load_test, rollout
+from setup import load_inventory, load_test, rollout
 
 BASE = "b" * 40
 NOW = datetime.now(UTC)
@@ -78,11 +78,34 @@ def bundle(monkeypatch, tmp_path, reports):  # noqa: F811
                 [2.0] * 94 + [5.0] * 4 + [10.0] * 2, 1, load_test.LoadTestContract(samples=101)
             )
             last_day = NOW.astimezone(ZoneInfo("Asia/Kolkata")).date()
+            tenant = "33333333-3333-4333-8333-333333333333"
+            subject = "44444444-4444-4444-8444-444444444444"
+            run_id = "55555555-5555-4555-8555-555555555555"
+            plan = load_inventory.fixture_plan(
+                run_id, tenant, subject, last_day - timedelta(days=89), last_day, 1_000_000,
+            )
+            seed = json.dumps(plan, sort_keys=True, separators=(",", ":")).encode()
+            inventory = tmp_path / "seed.json"
+            inventory_hash = record(inventory, dict(
+                schema_version=1, evidence_type="base_table_inventory",
+                generated_at=NOW.isoformat(),
+                project="test", region="us-central1", release_sha=SHA, timezone="Asia/Kolkata",
+                isolated_owner=True, before_rows=0, plan=plan, observed=plan["expected"],
+                seed_sha256=hashlib.sha256(seed).hexdigest(),
+            ))
+            monkeypatch.setenv("LOAD_TEST_TENANT_ID", tenant)
+            monkeypatch.setenv("LOAD_TEST_SUBJECT_ID", subject)
+            monkeypatch.setenv("LOAD_TEST_FIXTURE_EVENTS", "1000000")
+            monkeypatch.setenv("LOAD_TEST_RANGE_DAYS", "90")
+            monkeypatch.setenv("LOAD_INVENTORY_PATH", str(inventory))
+            monkeypatch.setenv("LOAD_INVENTORY_SHA256", inventory_hash)
             load.update(
                 start_date=(last_day - timedelta(days=89)).isoformat(),
                 end_date=last_day.isoformat(),
                 project="test", region="us-central1", dataset="analytics", procedure="trends",
                 reporting_timezone="Asia/Kolkata", release_sha=SHA,
+                inventory_sha256=inventory_hash,
+                observed_counts=dict.fromkeys(load_test.EVENT_COUNTS, 250_000),
                 fixture_size_verified=True, fixture_events_observed=1_000_000,
                 elapsed_seconds=50, peak_concurrency=5,
             )
@@ -104,6 +127,15 @@ def bundle(monkeypatch, tmp_path, reports):  # noqa: F811
                 release_manifest_sha256=digest(tmp_path / "release-manifest.txt"),
                 load_sha256=record(tmp_path / "load.json", load),
             )
+            removed = dict(tasks=250_000, notes=250_000, events=250_000, activity_events=1_000_000)
+            change["load_cleanup_sha256"] = record(tmp_path / "cleanup.json", dict(
+                schema_version=1, evidence_type="load_cleanup", run=run_id,
+                inventory_sha256=inventory_hash, load_sha256=change["load_sha256"],
+                generated_at=datetime.now(UTC).isoformat(),
+                removed=removed, remaining=dict.fromkeys(removed, 0), open_jobs=0,
+                temporary_paths_remaining=0,
+            ))
+            change["generated_at"] = datetime.now(UTC).isoformat()
         change_hash = record(tmp_path / "change.json", change)
         monkeypatch.setenv("ROLLOUT_CHANGE_SHA256", change_hash)
         args = [
@@ -254,6 +286,10 @@ def test_trusted_policy_cannot_be_relaxed_by_relabeling_load_results(
 @pytest.mark.parametrize(
     "source,field,value",
     [
+        ("cleanup", "remaining", {}), ("cleanup", "removed", {}), ("cleanup", "open_jobs", 1),
+        ("cleanup", "inventory_sha256", "c" * 64), ("cleanup", "temporary_paths_remaining", False),
+        ("cleanup", "generated_at", "2000-01-01T00:00:00Z"),
+        ("cleanup", "run", "77777777-7777-4777-8777-777777777777"),
         ("change", "percent", 25), ("change", "release_sha", BASE),
         ("change", "schema_version", True), ("change", "compatible", 1),
         ("change", "percent", 100.0), ("window", "critical_incidents", False),
@@ -292,6 +328,11 @@ def test_stage_revalidates_approved_values(
     change = bundle(percent=100)
     if source == "change":
         change[field] = value
+    elif source == "cleanup":
+        path = tmp_path / "cleanup.json"
+        receipt = json.loads(path.read_bytes())
+        receipt[field] = value
+        change["load_cleanup_sha256"] = record(path, receipt)
     elif source == "window":
         change["windows"][0][field] = value
     else:
@@ -299,6 +340,11 @@ def test_stage_revalidates_approved_values(
         data = json.loads(path.read_text())
         data[field] = value
         change[source + "_sha256"] = record(path, data)
+        if source == "load":
+            path = tmp_path / "cleanup.json"
+            receipt = json.loads(path.read_bytes())
+            receipt["load_sha256"] = change["load_sha256"]
+            change["load_cleanup_sha256"] = record(path, receipt)
     monkeypatch.setenv("ROLLOUT_CHANGE_SHA256", record(tmp_path / "change.json", change))
     run(capsys, valid=False)
 
@@ -344,4 +390,26 @@ def test_reject_duplicate_json_keys_and_never_echo_arguments(bundle, tmp_path, m
     monkeypatch.setenv("ROLLOUT_CHANGE_SHA256", digest(path))
     run(capsys, valid=False)
     monkeypatch.setattr(sys, "argv", ["rollout", "--private"])
+    run(capsys, valid=False)
+
+
+@pytest.mark.parametrize("name,value", [
+    ("LOAD_TEST_FIXTURE_EVENTS", "10000000"), ("LOAD_TEST_RANGE_DAYS", "30"),
+    ("LOAD_TEST_TENANT_ID", "66666666-6666-4666-8666-666666666666"),
+    ("LOAD_TEST_SUBJECT_ID", "66666666-6666-4666-8666-666666666666"),
+    ("DEFAULT_TENANT_ID", "33333333-3333-4333-8333-333333333333"),
+    ("DEMO_SUBJECT_ID", "44444444-4444-4444-8444-444444444444"),
+    ("LOAD_INVENTORY_SHA256", "d" * 64),
+])
+def test_stage_rechecks_independent_fixture_and_owner(bundle, capsys, monkeypatch, name, value):
+    bundle(percent=5)
+    monkeypatch.setenv(name, value)
+    run(capsys, valid=False)
+
+
+@pytest.mark.parametrize("file", ["seed.json", "cleanup.json"])
+def test_stage_rechecks_private_manifests(bundle, capsys, tmp_path, file):
+    bundle(percent=5)
+    path = tmp_path / file
+    path.write_bytes(path.read_bytes() + b" ")
     run(capsys, valid=False)

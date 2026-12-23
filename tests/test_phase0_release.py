@@ -104,7 +104,8 @@ def run_functions(tmp_path, script):
         input="set -euo pipefail\nENVIRONMENT=demo COST_PROFILE=demo\n"
         + functions + rollback + "\n" + script,
         cwd=tmp_path,
-        env={**os.environ, "TEST_PYTHON": Path(sys.executable).as_posix()},
+        env={**os.environ, "TMPDIR": tmp_path.as_posix(),
+             "TEST_PYTHON": Path(sys.executable).as_posix()},
         text=True,
         capture_output=True,
         # Git Bash launches several native Python processes for a successful promotion.
@@ -196,11 +197,13 @@ def test_billing_lookups_never_receive_the_user_token(tmp_path, action):
     script = f"set -- {action}\n" + """
 SCRIPT_DIR=fixture
 PROJECT_ID=test ENABLE_BILLABLE_PHASE=true BILLING_ACK=I_ACKNOWLEDGE_GCP_CHARGES
-export SMOKE_ID_TOKEN=synthetic
+export SMOKE_ID_TOKEN=synthetic ASSISTANT_INVOKER_TOKEN=private
+verify_operation() { :; }
 require_command() { :; }
 validate_config() { :; }
 gcloud() {
   if printenv SMOKE_ID_TOKEN >/dev/null; then return 42; fi
+  if printenv ASSISTANT_INVOKER_TOKEN >/dev/null; then return 42; fi
   if [[ "$1" == billing ]]; then echo true; else echo test; fi
 }
 bash() {
@@ -539,7 +542,9 @@ gcloud() {
     echo "$ASSISTANT_IMAGE"
   elif [[ "$*" == "auth print-identity-token --impersonate-service-account="* ]]; then
     echo synthetic-toolbox-token
-  elif [[ "$*" == "auth print-identity-token --audiences=https://candidate---assistant"* ]]; then
+  elif [[ "$*" == "run services describe assistant "* && "$*" == *"value(status.url)" ]]; then
+    echo https://assistant.example.run.app
+  elif [[ "$*" == "auth print-identity-token --audiences=https://assistant.example.run.app" ]]; then
     echo synthetic-invoker-token
   else echo https://toolbox.run.app
   fi
@@ -567,6 +572,7 @@ python_stub() {
   if [[ "$1" == stub/smoke_test.py ]]; then
     [[ "$*" != *"synthetic-user-token"* && "$*" != *"synthetic-invoker-token"* ]]
     [[ "${ASSISTANT_INVOKER_TOKEN:-}" == "synthetic-invoker-token" ]]
+    [[ "$*" == *"--assistant-url=https://candidate---assistant.example.run.app"* ]]
   else "$TEST_PYTHON" "$@"
   fi
 }

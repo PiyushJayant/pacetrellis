@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import os
 
+import pytest
+
 # Tests set their own configuration. Developer credentials and cloud defaults
 # in a local dotenv file must never affect collection or mocked providers.
 os.environ["PYTHON_DOTENV_DISABLED"] = "1"
@@ -53,3 +55,11 @@ TEST_ENV = {
 
 for key, value in TEST_ENV.items():
     os.environ.setdefault(key, value)
+
+
+@pytest.fixture
+def approved_operation(monkeypatch):
+    """Stub only the independent record when testing downstream behavior."""
+    from setup import cloud_guard
+
+    monkeypatch.setattr(cloud_guard, "verify_operation", lambda action: None)

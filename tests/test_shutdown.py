@@ -138,7 +138,8 @@ def run(tmp_path, action="suspend_application", **changes):
         pytest.skip("Bash required")
     source = (ROOT / "setup/deploy.sh").read_text(encoding="utf-8")
     common = (ROOT / "setup/common.sh").read_text(encoding="utf-8")
-    guard = common[common.index("require_phase5() {"):common.index("require_boolean() {")]
+    guard = "verify_operation() { :; }\n"
+    guard += common[common.index("require_phase5() {"):common.index("require_boolean() {")]
     start = source.index("production_release() {")
     functions = source[start:source.index("\n}", start) + 2]
     functions += "\n" + source[source.index("wait_for_alloydb_state() {"):

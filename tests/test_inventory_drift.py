@@ -15,7 +15,7 @@ HOST = "assistant-abc.run.app"
 
 
 @pytest.fixture
-def expected(monkeypatch):
+def expected(approved_operation, monkeypatch):
     for key, value in {
         "GOOGLE_CLOUD_PROJECT": "test-project", "REGION": "us-central1",
         "ASSISTANT_SERVICE_NAME": "assistant", "TOOLBOX_SERVICE_NAME": "toolbox",

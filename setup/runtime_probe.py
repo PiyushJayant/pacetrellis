@@ -10,6 +10,8 @@ import re
 import shutil
 import subprocess
 import time
+from collections.abc import Callable
+from contextlib import ExitStack
 from datetime import UTC, datetime
 from http.client import HTTPSConnection
 from pathlib import Path
@@ -256,7 +258,7 @@ def probe(execute: bool = False) -> dict:
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,8192}", token):
             raise ValueError()
         invoker_token = os.getenv("ASSISTANT_INVOKER_TOKEN", "")
-        if invoker_token and not re.fullmatch(r"[A-Za-z0-9_.-]{1,8192}", invoker_token):
+        if invoker_token == token or not re.fullmatch(r"[A-Za-z0-9_.-]{1,8192}", invoker_token):
             raise ValueError()
         limit = int(os.environ["MONITORING_P95_LATENCY_MS"])
         if not 0 < limit <= 5000:
@@ -304,18 +306,63 @@ def probe(execute: bool = False) -> dict:
     return result
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--execute", action="store_true")
+def _destination(path: Path, default_name: str) -> Path:
+    """Only the ignored default for this probe may be created in the checkout."""
+    if (
+        ".." in path.parts or path.suffix != ".json" or path.name.startswith(".")
+        or ":" in path.name or str(path).startswith(("//", "\\\\"))
+    ):
+        raise ValueError()
+    path = path.absolute()
+    if (
+        path.parent.resolve(strict=True) != path.parent
+        or not path.parent.is_dir() or not os.access(path.parent, os.W_OK)
+        or (path.is_relative_to(ROOT) and path != ROOT / default_name)
+        or os.path.lexists(path)
+    ):
+        raise ValueError()
+    return path
+
+
+def probe_cli(run: Callable[[bool], dict], default_name: str, description: str | None) -> None:
+    """Preflight and reserve a fresh evidence file before any provider operation."""
+    parser = argparse.ArgumentParser(description=description, allow_abbrev=False)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--execute", action="store_true")
+    modes.add_argument("--check-evidence", action="store_true", help="Check output path only")
     parser.add_argument("--evidence", type=Path)
     args = parser.parse_args()
-    result = probe(args.execute)
-    output = json.dumps(result, sort_keys=True, indent=2) + "\n"
-    if args.evidence:
-        args.evidence.write_text(output, encoding="utf-8")
+    if args.check_evidence and not args.evidence:
+        parser.error("--check-evidence requires --evidence")
+    with ExitStack() as stack:
+        stream = None
+        if args.evidence:
+            try:
+                path = _destination(args.evidence, default_name)
+                if args.check_evidence:
+                    return
+                # Keep the exclusive handle for the whole run. Never reopen a
+                # path that another process could have claimed after preflight.
+                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+                stream = stack.enter_context(os.fdopen(os.open(path, flags, 0o600), "w",
+                                                       encoding="utf-8", newline="\n"))
+            except (OSError, ValueError, RuntimeError):
+                parser.error("Expected a fresh JSON evidence file outside the checkout "
+                             f"or the default {default_name}")
+        result = run(args.execute)
+        output = json.dumps(result, sort_keys=True, indent=2) + "\n"
+        if stream is not None:
+            stream.write(output)
+            stream.flush()
+            if not os.path.samestat(os.fstat(stream.fileno()), path.lstat()):
+                parser.error("Probe evidence destination changed during the run")
     print(output, end="")
     if args.execute and not result["passed"]:
         raise SystemExit(1)
+
+
+def main() -> None:
+    probe_cli(probe, "runtime-probe.json", __doc__)
 
 
 if __name__ == "__main__":

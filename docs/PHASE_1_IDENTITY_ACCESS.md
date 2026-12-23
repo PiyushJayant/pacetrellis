@@ -9,15 +9,17 @@ and [identity flow](IDENTITY.md).
 
 ## 1.1 · Credential and endpoint separation
 
-Separate browser, service-invoker and end-user credentials on every route:
+The proposed private browser ingress requires a trusted same-origin reverse proxy behind the external HTTPS load balancer. Its dedicated service identity receives assistant invocation permission for browser requests. Strip any client-supplied invoker header, obtain a short-lived OIDC token for the canonical service URL, and inject it in `X-Serverless-Authorization` on the fixed upstream. Preserve the user `Authorization` header. Keep the invoker credential out of JavaScript and refuse redirects. Keep the browser route closed until proxy and direct-access denial are verified. The operator verifier uses the same audience while sending requests to the candidate tag.
+
+The following routes require separate browser, service-invoker and end-user credentials.
 
 | Route / flow | Browser / caller input | Private Cloud Run invoker header | Application bearer header | Provider credential (server-side) |
 |---|---|---|---|---|
-| `GET /console`, `/console.css`, `/console.js` | Unauthenticated static shell (no user data) | External HTTPS LB + Serverless NEG (private ingress) | None | None |
-| `POST /auth/sign-in` | Same-origin JSON (`email`, `password`, optional `invitation_id`), `Sec-Fetch-Site: same-origin` | External HTTPS LB + Serverless NEG + Cloud Armor rate limit | None (returns tokens with `Cache-Control: no-store`) | `X-Goog-Api-Key` (`IDENTITY_PLATFORM_WEB_API_KEY` from pinned secret version) + ADC for lookup/claim sync |
-| `POST /auth/refresh` | Same-origin JSON (`refresh_token`), `Sec-Fetch-Site: same-origin` | External HTTPS LB + Serverless NEG + Cloud Armor rate limit | None (never syncs claims; checks active DB grant) | `X-Goog-Api-Key` + ADC for account lookup |
-| `POST /run`, `POST /run_sse` (streaming) | User turn payload (no client-authored events/state/role) + optional UUID `Idempotency-Key` | External HTTPS LB + Serverless NEG | `Authorization: Bearer <Identity Platform ID token>` | ADC for `accounts:lookup`; per-call OIDC token for private Toolbox |
-| `GET /api/*` (tasks, goals, bookings, approvals, tenant admin) | Authenticated JSON | External HTTPS LB + Serverless NEG | `Authorization: Bearer <Identity Platform ID token>` | ADC for `accounts:lookup`; per-call OIDC token for private Toolbox |
+| `GET /console`, `/console.css`, `/console.js` | Unauthenticated static shell (no user data) | External HTTPS LB + trusted proxy (private ingress) | None | None |
+| `POST /auth/sign-in` | Same-origin JSON (`email`, `password`, optional `invitation_id`), `Sec-Fetch-Site: same-origin` | External HTTPS LB + trusted proxy + Cloud Armor rate limit | None (returns tokens with `Cache-Control: no-store`) | `X-Goog-Api-Key` (`IDENTITY_PLATFORM_WEB_API_KEY` from pinned secret version) + ADC for lookup/claim sync |
+| `POST /auth/refresh` | Same-origin JSON (`refresh_token`), `Sec-Fetch-Site: same-origin` | External HTTPS LB + trusted proxy + Cloud Armor rate limit | None (never syncs claims; checks active DB grant) | `X-Goog-Api-Key` + ADC for account lookup |
+| `POST /run`, `POST /run_sse` (streaming) | User turn payload (no client-authored events/state/role) + optional UUID `Idempotency-Key` | External HTTPS LB + trusted proxy | `Authorization: Bearer <Identity Platform ID token>` | ADC for `accounts:lookup`; per-call OIDC token for private Toolbox |
+| `GET /api/*` (tasks, goals, bookings, approvals, tenant admin) | Authenticated JSON | External HTTPS LB + trusted proxy | `Authorization: Bearer <Identity Platform ID token>` | ADC for `accounts:lookup`; per-call OIDC token for private Toolbox |
 | `GET /healthz`, `/health`, `/readyz` | Operator / candidate verifier | `X-Serverless-Authorization: Bearer <invoker OIDC token>` (via stdin `-H @-` in [deploy.sh](../setup/deploy.sh)) | None | None |
 | Candidate probes & smoke (`setup/runtime_probe.py`, `setup/smoke_test.py`) | Operator / approved workflow | Optional `X-Serverless-Authorization: Bearer <ASSISTANT_INVOKER_TOKEN>` (stripped from `gcloud` env, never on argv or redirects) | `Authorization: Bearer <SMOKE_ID_TOKEN>` (end-user JWT preserved intact) | Smoke Toolbox checks separately mint `Authorization: Bearer <toolbox OIDC>` |
 

@@ -119,6 +119,7 @@ jobs:
           ROLLOUT_CHANGE_JSON: ${{ secrets.ROLLOUT_CHANGE_JSON }}
           ROLLOUT_PROBE_JSON: ${{ secrets.ROLLOUT_PROBE_JSON }}
           ROLLOUT_RESTORE_JSON: ${{ secrets.ROLLOUT_RESTORE_JSON }}
+          ROLLOUT_CLEANUP_JSON: ${{ secrets.ROLLOUT_CLEANUP_JSON }}
           ROLLOUT_LOAD_JSON: ${{ secrets.ROLLOUT_LOAD_JSON }}
           ROLLOUT_BASELINE_SHA256: ${{ secrets.ROLLOUT_BASELINE_SHA256 }}
           ROLLOUT_CHANGE_SHA256: ${{ secrets.ROLLOUT_CHANGE_SHA256 }}
@@ -127,9 +128,9 @@ jobs:
           set -euo pipefail
           umask 077
           export -n ROLLOUT_BASELINE_JSON ROLLOUT_CHANGE_JSON ROLLOUT_PROBE_JSON
-          export -n ROLLOUT_RESTORE_JSON ROLLOUT_LOAD_JSON ROLLOUT_BASELINE_SHA256 ROLLOUT_CHANGE_SHA256
+          export -n ROLLOUT_RESTORE_JSON ROLLOUT_LOAD_JSON ROLLOUT_CLEANUP_JSON ROLLOUT_BASELINE_SHA256 ROLLOUT_CHANGE_SHA256
           [[ -n "$ROLLOUT_BASELINE_JSON" && -n "$ROLLOUT_CHANGE_JSON" && -n "$ROLLOUT_PROBE_JSON" ]]
-          [[ -n "$ROLLOUT_RESTORE_JSON" && -n "$ROLLOUT_LOAD_JSON" ]]
+          [[ -n "$ROLLOUT_RESTORE_JSON" && -n "$ROLLOUT_LOAD_JSON" && -n "$ROLLOUT_CLEANUP_JSON" ]]
           [[ "$ROLLOUT_BASELINE_SHA256" =~ ^[0-9a-f]{64}$ && "$ROLLOUT_CHANGE_SHA256" =~ ^[0-9a-f]{64}$ ]]
           bundle="$RUNNER_TEMP/approved-rollout"
           mkdir -m 700 "$bundle"
@@ -138,15 +139,11 @@ jobs:
           printf '%s' "$ROLLOUT_PROBE_JSON" > "$bundle/probe.json"
           printf '%s' "$ROLLOUT_RESTORE_JSON" > "$bundle/restore.json"
           printf '%s' "$ROLLOUT_LOAD_JSON" > "$bundle/load.json"
-          unset ROLLOUT_BASELINE_JSON ROLLOUT_CHANGE_JSON ROLLOUT_PROBE_JSON ROLLOUT_RESTORE_JSON ROLLOUT_LOAD_JSON
+          printf '%s' "$ROLLOUT_CLEANUP_JSON" > "$bundle/cleanup.json"
+          unset ROLLOUT_BASELINE_JSON ROLLOUT_CHANGE_JSON ROLLOUT_PROBE_JSON ROLLOUT_RESTORE_JSON ROLLOUT_LOAD_JSON ROLLOUT_CLEANUP_JSON
           cd "$bundle"
           printf '%s  baseline.json\n%s  change.json\n' "$ROLLOUT_BASELINE_SHA256" "$ROLLOUT_CHANGE_SHA256" |
             sha256sum --check --status
-      - uses: google-github-actions/auth@v2
-        with:
-          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          service_account: ${{ secrets.GCP_DEPLOY_SERVICE_ACCOUNT }}
-      - uses: google-github-actions/setup-gcloud@v2
       - name: Materialize protected deployment configuration
         shell: bash
         env:
@@ -154,6 +151,75 @@ jobs:
         run: |
           umask 077
           printf '%s' "${PHASE5_ENV_FILE}" > .env
+      - name: Check reviewer-installed scope before cloud authentication
+        if: ${{ !contains(inputs.action, '-plan') }}
+        shell: bash
+        env:
+          PRIVATE_PROBE_READY: ${{ secrets.SMOKE_ID_TOKEN != '' && secrets.ASSISTANT_INVOKER_TOKEN != '' }}
+          APPROVAL: ${{ secrets.PHASE5_APPROVAL_JSON }}
+          PHASE5_APPROVAL_SHA256: ${{ secrets.PHASE5_APPROVAL_SHA256 }}
+          ACTION: ${{ inputs.action }}
+          REVISION: ${{ inputs.revision }}
+          BUILD_RUN_ID: ${{ inputs.build_run_id }}
+          PERCENT: ${{ inputs.percent }}
+          LOAD_INVENTORY: ${{ contains(fromJSON('["load","runtime-promote"]'), inputs.action) && secrets.LOAD_INVENTORY_JSON || '' }}
+          LOAD_INVENTORY_SHA256: ${{ contains(fromJSON('["load","runtime-promote"]'), inputs.action) && secrets.LOAD_INVENTORY_SHA256 || '' }}
+          PRIOR_SQL: ${{ contains(fromJSON('["deploy","full"]'), inputs.action) && secrets.ANALYTICS_PRIOR_SQL || '' }}
+          PRIOR: ${{ contains(fromJSON('["deploy","full"]'), inputs.action) && secrets.ANALYTICS_PRIOR_JSON || '' }}
+          ANALYTICS_APPROVAL_SHA256: ${{ contains(fromJSON('["deploy","full"]'), inputs.action) && secrets.ANALYTICS_APPROVAL_SHA256 || '' }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export -n APPROVAL PRIOR PRIOR_SQL LOAD_INVENTORY
+          [[ "$ACTION" != runtime-probe || "$PRIVATE_PROBE_READY" == true ]]
+          [[ "$PHASE5_APPROVAL_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          store=/etc/productivity-intelligence/approvals
+          sudo install -d -o root -g root -m 755 "$store"
+          printf %s "$APPROVAL" | sudo install -o root -g "$(id -gn)" -m 440 /dev/stdin "$store/$PHASE5_APPROVAL_SHA256.json"
+          unset APPROVAL
+          echo "PHASE5_APPROVAL_SHA256=$PHASE5_APPROVAL_SHA256" >> "$GITHUB_ENV"
+          case "$ACTION" in
+            rollback) export PHASE5_TARGET="$REVISION" ;;
+            runtime-promote)
+              export PHASE5_TARGET="$BUILD_RUN_ID/$PERCENT"
+              export ROLLOUT_BASELINE_SHA256="$(sha256sum "$RUNNER_TEMP/approved-rollout/baseline.json" | cut -d' ' -f1)"
+              export ROLLOUT_CHANGE_SHA256="$(sha256sum "$RUNNER_TEMP/approved-rollout/change.json" | cut -d' ' -f1)"
+              ;;
+            deploy|full)
+              [[ "$ANALYTICS_APPROVAL_SHA256" =~ ^[0-9a-f]{64}$ ]]
+              export ANALYTICS_SNAPSHOT_DIR=/tmp/reviewed-analytics ANALYTICS_OPERATION=promote
+              mkdir -m 700 "$ANALYTICS_SNAPSHOT_DIR"
+              echo "ANALYTICS_SNAPSHOT_DIR=$ANALYTICS_SNAPSHOT_DIR" >> "$GITHUB_ENV"
+              printf %s "$PRIOR" > "$ANALYTICS_SNAPSHOT_DIR/prior.json"
+              if [[ -n "$PRIOR_SQL" ]]; then
+                printf %s "$PRIOR_SQL" > "$ANALYTICS_SNAPSHOT_DIR/prior.sql"
+              fi
+              printf 'ANALYTICS_OPERATION=promote\nANALYTICS_APPROVAL_SHA256=%s\n' "$ANALYTICS_APPROVAL_SHA256" >> "$GITHUB_ENV"
+              ;;
+          esac
+          if [[ "$ACTION" == load || "$ACTION" == runtime-promote ]]; then
+            [[ "$LOAD_INVENTORY_SHA256" =~ ^[0-9a-f]{64}$ ]]
+            export LOAD_INVENTORY_PATH=/tmp/reviewed-load/seed.json
+            mkdir -m 700 /tmp/reviewed-load
+            echo "LOAD_INVENTORY_PATH=$LOAD_INVENTORY_PATH" >> "$GITHUB_ENV"
+            printf %s "$LOAD_INVENTORY" > "$LOAD_INVENTORY_PATH"
+            printf 'LOAD_INVENTORY_SHA256=%s\n' "$LOAD_INVENTORY_SHA256" >> "$GITHUB_ENV"
+          fi
+          unset PRIOR PRIOR_SQL LOAD_INVENTORY
+          source setup/common.sh
+          validate_config
+          [[ "$ENABLE_BILLABLE_PHASE" == true && "$BILLING_ACK" == I_ACKNOWLEDGE_GCP_CHARGES ]]
+          verify_operation "$ACTION"
+          if [[ "$ACTION" == deploy || "$ACTION" == full ]]; then
+            "$PYTHON_BIN" setup/bigquery_setup.py --preflight-promotion
+          fi
+      - uses: google-github-actions/auth@v2
+        if: ${{ !contains(inputs.action, '-plan') }}
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOY_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+        if: ${{ !contains(inputs.action, '-plan') }}
       - name: Execute approved billing-gated action
         if: inputs.action != 'runtime-promote' && inputs.action != 'runtime-probe'
         shell: bash
@@ -171,6 +237,7 @@ jobs:
         if: inputs.action == 'runtime-probe' && github.event.repository.private
         shell: bash
         env:
+          ASSISTANT_INVOKER_TOKEN: ${{ secrets.ASSISTANT_INVOKER_TOKEN }}
           SMOKE_ID_TOKEN: ${{ secrets.SMOKE_ID_TOKEN }}
         run: |
           umask 077
@@ -204,7 +271,19 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       - name: Remove temporary approval evidence
-        if: always() && (inputs.action == 'runtime-promote' || inputs.action == 'runtime-probe')
+        if: always()
         shell: bash
         run: |
-          rm -f -- "$RUNNER_TEMP/probe.json" "$RUNNER_TEMP/approved-rollout/"{baseline,change,probe,restore,load}.json
+          rm -f -- .env
+          if [[ "${ANALYTICS_SNAPSHOT_DIR:-}" == /tmp/reviewed-analytics ]]; then
+            rm -f -- "$ANALYTICS_SNAPSHOT_DIR"/prior.{sql,json}
+            rmdir "$ANALYTICS_SNAPSHOT_DIR"
+          fi
+          if [[ "${LOAD_INVENTORY_PATH:-}" == /tmp/reviewed-load/seed.json ]]; then
+            rm -f -- "$LOAD_INVENTORY_PATH"
+            rmdir /tmp/reviewed-load
+          fi
+          if [[ "${PHASE5_APPROVAL_SHA256:-}" =~ ^[0-9a-f]{64}$ ]]; then
+            sudo rm -f -- "/etc/productivity-intelligence/approvals/$PHASE5_APPROVAL_SHA256.json"
+          fi
+          rm -f -- "$RUNNER_TEMP/probe.json" "$RUNNER_TEMP/approved-rollout/"{baseline,change,probe,restore,load,cleanup}.json

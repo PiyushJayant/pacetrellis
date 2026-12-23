@@ -27,7 +27,7 @@ def response(data, status=200):
 
 
 @pytest.fixture
-def provider(monkeypatch):
+def provider(approved_operation, monkeypatch):
     for name, value in {
         "IDENTITY_PLATFORM_PROJECT_ID": "example-project",
         "IDENTITY_PLATFORM_TENANT_ID": "",

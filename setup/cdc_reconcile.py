@@ -96,6 +96,8 @@ def reconcile(start: date, end: date) -> dict[str, object]:
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", os.environ[name]):
             raise ValueError(f"Invalid identifier for {name}")
     require_phase5(project, "cdc-reconcile")
+    if os.getenv("PHASE5_TARGET") != f"{start}/{end}":
+        raise RuntimeError("Phase 5 reconciliation dates differ from approval")
     if os.getenv("ENABLE_DATASTREAM") != "true":
         raise RuntimeError("CDC reconciliation requires Phase 5 and an enabled stream")
     client = bigquery.Client(project=project)

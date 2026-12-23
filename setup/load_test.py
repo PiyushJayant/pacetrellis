@@ -30,6 +30,7 @@ from productivity_intelligence.analytics_contract import (  # noqa: E402
     validate_rows,
 )
 from setup.cloud_guard import require_phase5  # noqa: E402
+from setup.load_inventory import seed_inventory  # noqa: E402
 
 IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,1023}$")
 PROJECT_ID = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
@@ -123,7 +124,7 @@ def run_query(
     timeout: int,
     start: date,
     end: date,
-) -> tuple[float, int]:
+) -> tuple[float, tuple[int, ...]]:
     started = time.perf_counter()
     result = client.query(sql, job_config=config, location=region, job_retry=None).result(
         timeout=timeout, max_results=(end - start).days + 2
@@ -135,7 +136,7 @@ def run_query(
         raise ValueError("No personal activity observed for the load fixture")
     # A task cohort is another view of the same facts. Counting it again
     # would allow an undersized fixture to pass.
-    observed = sum(int(row[field]) for row in rows for field in EVENT_COUNTS)
+    observed = tuple(sum(int(row[field]) for row in rows) for field in EVENT_COUNTS)
     return time.perf_counter() - started, observed
 
 
@@ -198,6 +199,11 @@ def main() -> None:
         write_evidence(plan, args.evidence)
         return
     require_phase5(args.project, "load")
+    if (args.region != os.environ["REGION"] or args.dataset != os.environ["BIGQUERY_DATASET"]
+            or args.procedure != os.environ["BIGQUERY_ANALYTICS_PROCEDURE"]
+            or args.tenant_id != os.environ["LOAD_TEST_TENANT_ID"]
+            or args.subject_id != os.environ["LOAD_TEST_SUBJECT_ID"]):
+        raise ValueError("Load target differs from approved configuration")
     if not args.project or not args.tenant_id or not args.subject_id:
         raise ValueError("project and backend-injected test identities are required")
 
@@ -216,6 +222,10 @@ def main() -> None:
         or os.getenv("GITHUB_SHA", release) != release
     ):
         raise ValueError("Invalid load release binding")
+    digest, inventory, _ = seed_inventory(
+        args.project, args.region, args.tenant_id, args.subject_id, release,
+        start, end, timezone, contract.fixture_events,
+    )
     sql = (
         f"CALL `{args.project}.{args.dataset}.{args.procedure}`"
         "(@start,@end,'day',@tenant,@subject)"
@@ -233,11 +243,11 @@ def main() -> None:
     config.job_timeout_ms = contract.query_timeout_seconds * 1000
     client = bigquery.Client(project=args.project)
     latencies: list[float] = []
-    sizes: set[int] = set()
+    sizes: set[tuple[int, ...]] = set()
     failures = active = peak = 0
     lock = threading.Lock()
 
-    def sample() -> tuple[float, int]:
+    def sample() -> tuple[float, tuple[int, ...]]:
         nonlocal active, peak
         with lock:
             active += 1
@@ -265,7 +275,7 @@ def main() -> None:
     finally:
         client.close()
     result = evaluate(latencies, failures, contract)
-    verified = sizes == {contract.fixture_events}
+    verified = sizes == {tuple(inventory[key] for key in EVENT_COUNTS)}
     if not verified:
         result["status"] = "fail"
         violations = result["violations"]
@@ -276,8 +286,9 @@ def main() -> None:
         "project": args.project, "region": args.region, "reporting_timezone": timezone,
         "start_date": start.isoformat(), "end_date": end.isoformat(),
         "release_sha": release, "dataset": args.dataset, "procedure": args.procedure,
+        "inventory_sha256": digest, "observed_counts": inventory,
         "fixture_size_verified": verified, "fixture_events_observed": (
-            next(iter(sizes)) if len(sizes) == 1 else None
+            sum(next(iter(sizes))) if len(sizes) == 1 else None
         ),
         "elapsed_seconds": duration, "peak_concurrency": peak,
     })

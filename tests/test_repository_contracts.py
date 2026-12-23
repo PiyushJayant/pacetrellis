@@ -244,7 +244,8 @@ def test_deployment_requires_an_explicit_project_and_installs_monitoring():
     assert '"${SCRIPT_DIR}/monitoring.sh"' in full_block
     build_tag_actions = (
         '"${ACTION}" =~ '
-        "^(toolbox|migrate|assistant|lifecycle|privacy|deploy|verify|promote|runtime-promote)$"
+        "^(toolbox|migrate|assistant|bootstrap-assistant|lifecycle|privacy|deploy|verify|promote|"
+        "runtime-promote)$"
     )
     assert build_tag_actions + " ]]; then\n  verify_release" in deploy
 

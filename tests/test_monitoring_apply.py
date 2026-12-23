@@ -48,7 +48,7 @@ def configure(monkeypatch, **overrides):
 
 
 @pytest.fixture
-def offline(monkeypatch):
+def offline(approved_operation, monkeypatch):
     # A missing or unexpectedly repeated mock must never reach a command-line client.
     host = Mock(return_value=HOST)
     fetch = Mock(side_effect=AssertionError("unexpected inventory read"))

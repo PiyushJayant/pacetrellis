@@ -27,6 +27,7 @@ if str(REPO_ROOT) not in sys.path:
 from productivity_intelligence.response_validation import validate_visible_response  # noqa: E402
 from productivity_intelligence.tokenization import subject_token, tenant_token  # noqa: E402
 from setup.cloud_guard import require_phase5  # noqa: E402
+from setup.runtime_probe import _command  # noqa: E402
 
 
 def create_bindings(identity: dict[str, str]) -> dict[str, str]:
@@ -54,18 +55,46 @@ def _sanitize_error(exc: BaseException, secrets: tuple[str, ...] = ()) -> str:
     return text[:300]
 
 
+def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    row = dict(pairs)
+    _require(len(row) == len(pairs), "ambiguous Toolbox response fields")
+    return row
+
+
 def decode_rows(value: str) -> list[dict[str, Any]]:
-    decoded = json.loads(value)
+    decoded = json.loads(value, object_pairs_hook=_unique_fields)
     if decoded is None:
         return []
     if isinstance(decoded, dict):
         for key in ("rows", "result", "data"):
             if isinstance(decoded.get(key), list):
+                _require(len(decoded) == 1, "ambiguous Toolbox result envelope")
                 return decoded[key]
         return [decoded]
     if isinstance(decoded, list):
         return decoded
     raise RuntimeError(f"unexpected Toolbox response type: {type(decoded).__name__}")
+
+
+def _receipt_id(
+    rows: list[dict[str, Any]], tool: str, *, title: str | None = None,
+) -> int:
+    _require(len(rows) == 1 and isinstance(rows[0], dict), f"{tool} expected one receipt")
+    row = rows[0]
+    _require(title is None or row.get("title") == title, f"{tool} returned a different title")
+    value = row.get("id")
+    if isinstance(value, str) and value.isascii() and value.isdecimal():
+        value = int(value)
+    if type(value) is not int or not 0 < value < 2**63:
+        raise RuntimeError(f"{tool} returned an invalid ID")
+    return value
+
+
+def _verify_deleted(reply: str, tool: str, expected: int) -> None:
+    rows = decode_rows(reply)
+    deleted = _receipt_id(rows, tool)
+    _require(set(rows[0]) <= {"id", "title"}, f"{tool} returned a mixed receipt")
+    _require(deleted == expected, f"{tool} returned a different deleted ID")
 
 
 def identity_token(service_account: str, audience: str) -> str:
@@ -153,16 +182,23 @@ def verify_chat_tool_completion(
         if marker
         else "Show my productivity trends for last month."
     )
-    session_id = f"session-{uuid.uuid4().hex[:10]}"
+    session_id = f"session-{uuid.uuid4().hex}"
     session_url = (
         f"{assistant_url.rstrip('/')}/apps/productivity_intelligence/users/"
         f"{user_id}/sessions/{session_id}"
     )
     invoker_kwargs = {"invoker_token": invoker_token} if invoker_token else {}
-    request_json(session_url, method="POST", payload={}, token=token, **invoker_kwargs)
     primary_error: BaseException | None = None
     cleanup_error: BaseException | None = None
+    cleanup_session = True
     try:
+        # A lost response can leave a committed session at our run-specific URL.
+        try:
+            request_json(session_url, method="POST", payload={}, token=token, **invoker_kwargs)
+        except urllib.error.HTTPError as exc:
+            # An explicit create conflict identifies a pre-existing session.
+            cleanup_session = exc.code != 409
+            raise
         events = request_json(
             f"{assistant_url.rstrip('/')}/run",
             method="POST",
@@ -202,10 +238,11 @@ def verify_chat_tool_completion(
     except BaseException as exc:
         primary_error = exc
     finally:
-        try:
-            request_json(session_url, method="DELETE", token=token, **invoker_kwargs)
-        except Exception as exc:
-            cleanup_error = exc
+        if cleanup_session:
+            try:
+                request_json(session_url, method="DELETE", token=token, **invoker_kwargs)
+            except Exception as exc:
+                cleanup_error = exc
     secrets = (token, invoker_token)
     if primary_error is not None and cleanup_error is not None:
         raise RuntimeError(
@@ -222,6 +259,38 @@ def verify_chat_tool_completion(
         raise RuntimeError(
             f"Chat smoke session cleanup failed ({type(cleanup_error).__name__})"
         ) from None
+
+
+def _check_private_targets(args: argparse.Namespace) -> None:
+    """Bind private smoke arguments to the approved services before forwarding either token."""
+    if not any(os.getenv(k, "").lower() in {"production", "staging"}
+               for k in ("ENVIRONMENT", "COST_PROFILE")):
+        return
+    user = os.getenv("SMOKE_ID_TOKEN", "")
+    invoker = os.getenv("ASSISTANT_INVOKER_TOKEN", "")
+    _require(bool(user and invoker and user != invoker)
+             and not any(c.isspace() for c in user + invoker),
+             "Private smoke requires separate user and invoker credentials")
+    scope = {
+        "region": "REGION", "dataset": "BIGQUERY_DATASET", "connection": "BIGQUERY_CONNECTION_ID",
+        "timezone": "DEFAULT_TIMEZONE", "tenant_id": "DEFAULT_TENANT_ID",
+        "demo_subject_id": "DEMO_SUBJECT_ID", "bootstrap_subject": "BOOTSTRAP_IDP_SUBJECT",
+    }
+    _require(args.auth_mode == "identity_platform" and args.auth_mode == os.getenv("AUTH_MODE")
+             and args.analytics_only == (os.getenv("APP_MODE") == "prototype")
+             and all(getattr(args, key) == os.getenv(var) for key, var in scope.items())
+             and args.service_account == (
+                 f"{os.environ['ASSISTANT_SA_NAME']}@{args.project}.iam.gserviceaccount.com"
+             ), "Private smoke arguments differ from approved configuration")
+    flags = (f"--project={args.project}", f"--region={args.region}")
+    assistant = _command("gcloud", "run", "services", "describe",
+                         os.environ["ASSISTANT_SERVICE_NAME"], *flags, "--format=json")
+    candidate, = (item for item in json.loads(assistant)["status"]["traffic"]
+                  if item.get("tag") == "candidate")
+    toolbox = _command("gcloud", "run", "services", "describe",
+                       os.environ["TOOLBOX_SERVICE_NAME"], *flags, "--format=value(status.url)")
+    _require(candidate["url"] == args.assistant_url and toolbox == args.toolbox_url,
+             "Private smoke endpoints differ from approved services")
 
 
 def main() -> None:
@@ -247,7 +316,8 @@ def main() -> None:
         raise RuntimeError("Phase 5 identity project differs from approved project")
     if not args.assistant_url and (args.analytics_only or args.auth_mode == "identity_platform"):
         raise ValueError("A candidate assistant URL is required for this smoke test")
-    marker = f"smoke-{uuid.uuid4().hex[:10]}"
+    _check_private_targets(args)
+    marker = f"smoke-{uuid.uuid4().hex}"
     timezone = ZoneInfo(args.timezone)
     deadline_local = (datetime.now(timezone) + timedelta(days=1)).replace(
         hour=16, minute=0, second=0, microsecond=0
@@ -282,7 +352,10 @@ def main() -> None:
     token = identity_token(args.service_account, args.toolbox_url)
     headers = {"Authorization": f"Bearer {token}"}
     client = ToolboxSyncClient(args.toolbox_url, client_headers=headers)
-    task_id = note_id = event_id = None
+    event_date = deadline_local.date().isoformat()
+    # Register ownership before each write. A missing receipt requires a
+    # caller-scoped lookup by the full run-specific title before any delete.
+    pending: dict[str, tuple[str, int | None]] = {}
     primary_error: BaseException | None = None
     cleanup_errors: list[str] = []
     secrets = (
@@ -302,17 +375,19 @@ def main() -> None:
         create_event = client.load_tool("create_event", bound_params=bound_create)
         list_events = client.load_tool("list_events", bound_params=bound_identity)
 
+        task_title = f"{marker} deployment task"
+        pending["task"] = (task_title, None)
         task_rows = decode_rows(
             create_task(
-                title=f"{marker} deployment task",
+                title=task_title,
                 description="Synthetic deployment verification record",
                 priority="high",
                 due_date=deadline_local.date().isoformat(),
                 due_at=deadline_utc,
             )
         )
-        _require(bool(task_rows), "create_task returned no rows")
-        task_id = int(task_rows[0]["id"])
+        task_id = _receipt_id(task_rows, "create_task", title=task_title)
+        pending["task"] = (task_title, task_id)
         _require(
             str(task_rows[0].get("due_at_local", "")).endswith("16:00"),
             "task due_at_local did not match expected 16:00 local time",
@@ -327,15 +402,17 @@ def main() -> None:
             "update_task_status did not persist status=done",
         )
 
+        note_title = f"{marker} launch note"
+        pending["note"] = (note_title, None)
         note_rows = decode_rows(
             create_note(
-                title=f"{marker} launch note",
+                title=note_title,
                 content="Synthetic note about nebula launch readiness and observability",
                 tags="smoke,synthetic",
             )
         )
-        _require(bool(note_rows), "create_note returned no rows")
-        note_id = int(note_rows[0]["id"])
+        note_id = _receipt_id(note_rows, "create_note", title=note_title)
+        pending["note"] = (note_title, note_id)
         search_result = decode_rows(search_notes(query="nebula launch monitoring"))
         _require(
             any(int(row["id"]) == note_id for row in search_result),
@@ -347,18 +424,19 @@ def main() -> None:
                 token=user_token, **invoker_kwargs,
             )
 
-        event_date = deadline_local.date().isoformat()
+        event_title = f"{marker} verification event"
+        pending["event"] = (event_title, None)
         event_rows = decode_rows(
             create_event(
-                title=f"{marker} verification event",
+                title=event_title,
                 date=event_date,
                 time="10:00",
                 duration_minutes=30,
                 description="Synthetic deployment verification record",
             )
         )
-        _require(bool(event_rows), "create_event returned no rows")
-        event_id = int(event_rows[0]["id"])
+        event_id = _receipt_id(event_rows, "create_event", title=event_title)
+        pending["event"] = (event_title, event_id)
         listed_events = decode_rows(list_events(date=event_date))
         _require(
             any(int(row["id"]) == event_id for row in listed_events),
@@ -366,12 +444,8 @@ def main() -> None:
         )
 
         deleted_task_id = task_id
-        deleted_task = decode_rows(delete_task(task_id=deleted_task_id))
-        _require(
-            bool(deleted_task) and int(deleted_task[0]["id"]) == deleted_task_id,
-            "delete_task did not return the deleted smoke task ID",
-        )
-        task_id = None
+        _verify_deleted(delete_task(task_id=deleted_task_id), "delete_task", deleted_task_id)
+        del pending["task"]
 
         bq = bigquery.Client(project=args.project)
         connection = f"{args.project}.{args.region}.{args.connection}"
@@ -411,19 +485,21 @@ def main() -> None:
     except BaseException as exc:
         primary_error = exc
     finally:
-        for tool_name, record_id in (
-            ("delete_event", event_id),
-            ("delete_note", note_id),
-            ("delete_task", task_id),
-        ):
-            if record_id is not None:
-                try:
-                    id_parameter = tool_name.removeprefix("delete_") + "_id"
-                    client.load_tool(
-                        tool_name, bound_params=bound_identity
-                    )(**{id_parameter: record_id})
-                except Exception as exc:
-                    cleanup_errors.append(f"{tool_name}:{record_id}:{type(exc).__name__}")
+        lookups = {"task": {"status": "all"}, "note": {"tag": ""}, "event": {"date": event_date}}
+        for kind, (title, record_id) in reversed(pending.items()):
+            tool_name = f"delete_{kind}"
+            try:
+                if record_id is None:
+                    lookup = f"list_{kind}s"
+                    read = client.load_tool(lookup, bound_params=bound_identity)
+                    rows = decode_rows(read(**lookups[kind]))
+                    # A paginated or unauthorized empty list cannot prove absence.
+                    matches = [row for row in rows if row.get("title") == title]
+                    record_id = _receipt_id(matches, lookup, title=title)
+                delete = client.load_tool(tool_name, bound_params=bound_identity)
+                _verify_deleted(delete(**{f"{kind}_id": record_id}), tool_name, record_id)
+            except Exception as exc:
+                cleanup_errors.append(f"{tool_name}:{record_id or 'unknown'}:{type(exc).__name__}")
         try:
             client.close()
         except Exception as exc:

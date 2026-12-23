@@ -8,7 +8,9 @@ import json
 import os
 import re
 import sys
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from google.api_core.exceptions import NotFound
@@ -63,6 +65,12 @@ def render_procedure_sql(
         raise ValueError("DEFAULT_TIMEZONE must be a valid IANA timezone") from error
     if "'" in timezone:
         raise ValueError("DEFAULT_TIMEZONE contains unsupported characters")
+    if (
+        not re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", project_id)
+        or not re.fullmatch(r"(?:[a-z0-9-]+\.)?[A-Za-z0-9_]+", connection_id)
+        or not re.fullmatch(r"[A-Za-z0-9_]+", dataset_id)
+    ):
+        raise ValueError("invalid reporting resource identifier")
     if not _IDENTIFIER_RE.fullmatch(procedure_id):
         raise ValueError("BIGQUERY_ANALYTICS_PROCEDURE must be a SQL identifier")
     if max_range_days < 1:
@@ -250,105 +258,146 @@ def render_procedure_sql(
     '''
 
 
-def snapshot_routine(
-    client: bigquery.Client,
-    project_id: str,
-    dataset_id: str,
-    procedure_id: str,
-    snapshot_dir: Path,
-) -> Path | None:
-    """Persist the existing procedure definition and SHA-256 before replacement."""
-    target = f"{project_id}.{dataset_id}.{procedure_id}"
-    try:
-        routine = client.get_routine(target)
-    except NotFound:
-        return None
-    body = str(routine.body or "")
-    if not body.strip():
-        raise ValueError("existing routine body is empty; refusing unrecoverable replace")
-    def _type_name(kind: object) -> str:
-        return str(getattr(kind, "name", kind))
+_SIGNATURE = (
+    ("p_start_date", "DATE"), ("p_end_date", "DATE"), ("p_grain", "STRING"),
+    ("p_tenant_id", "STRING"), ("p_subject_id", "STRING"),
+)
 
-    sql = (
-        f"CREATE OR REPLACE PROCEDURE `{target}`(\n"
-        + ",\n".join(
-            f"  {arg.name} {_type_name(arg.data_type.type_kind)}"
-            for arg in (routine.arguments or [])
+
+@dataclass(frozen=True)
+class Release:
+    target: str
+    region: str
+    live_sql: str
+    directory: Path
+    run_id: str = field(default_factory=lambda: uuid4().hex)
+
+    @property
+    def shadow(self) -> str:
+        return f"{self.target}_shadow_{self.run_id}"
+
+    @property
+    def header(self) -> str:
+        return self.live_sql[:self.live_sql.index("BEGIN")]
+
+    @property
+    def shadow_sql(self) -> str:
+        return self.live_sql.replace(self.target, self.shadow, 1).replace(
+            "CREATE OR REPLACE PROCEDURE", "CREATE PROCEDURE", 1
         )
-        + f"\n)\n{body.strip()}\n"
-    )
-    snapshot_dir.mkdir(parents=True, exist_ok=True)
-    prior_sql = snapshot_dir / "prior.sql"
-    prior_sql.write_text(sql, encoding="utf-8")
-    metadata = {
-        "target": target,
-        "ddl_sha256": routine_checksum(sql),
-    }
-    (snapshot_dir / "prior.json").write_text(
-        json.dumps(metadata, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
-    return prior_sql
+
+    def manifest(self, prior: str | None) -> str:
+        # Bind both directions, the intended target, and the isolated shadow to one review.
+        metadata = {
+            "run_id": self.run_id,
+            "target": self.target,
+            "region": self.region,
+            "ddl_sha256": routine_checksum(prior) if prior else None,
+            "shadow": self.shadow,
+            "candidate_ddl_sha256": routine_checksum(self.live_sql),
+        }
+        return json.dumps(metadata, indent=2, sort_keys=True) + "\n"
+
+    def validate_prior(self, sql: str) -> None:
+        if _UNSCOPED_VIEW_RE.search(sql):
+            raise ValueError("refusing to restore an unscoped view")
+        if not sql.startswith(self.header + "BEGIN") or not sql.rstrip().endswith("END"):
+            raise ValueError("prior routine target, signature or body does not match")
+        if not all(check in sql for check in (
+            "p_tenant_id", "p_subject_id", "e.tenant_id = '%s'::uuid",
+            "e.subject_id = '%s'::uuid", "public.reporting_actor_active(",
+        )):
+            raise ValueError("unsupported prior reporting scope")
+
+    def read(self, client: bigquery.Client, *, shadow: bool = False) -> str | None:
+        target = self.shadow if shadow else self.target
+        try:
+            routine = client.get_routine(target)
+        except NotFound:
+            return None
+        if (routine.type_ != "PROCEDURE" or
+                f"{routine.project}.{routine.dataset_id}.{routine.routine_id}" != target):
+            raise ValueError("reporting routine identity mismatch")
+        signature = []
+        for arg in routine.arguments or []:
+            if arg.mode not in (None, "IN"):
+                raise ValueError("unsupported reporting argument mode")
+            kind = arg.data_type.type_kind
+            signature.append((arg.name, getattr(kind, "name", str(kind))))
+        if tuple(signature) != _SIGNATURE:
+            raise ValueError("incompatible reporting client signature")
+        # Compare both routines under the same canonical live header.
+        sql = self.header + (routine.body or "").strip() + "\n"
+        self.validate_prior(sql)
+        return sql
+
+    def approved_prior(self) -> tuple[Release, str | None]:
+        approval = required_env("ANALYTICS_APPROVAL_SHA256")
+        metadata_path = self.directory / "prior.json"
+        sql_path = self.directory / "prior.sql"
+        for path in (metadata_path, sql_path):
+            if path.is_symlink() or (path.exists() and not path.is_file()):
+                raise ValueError("snapshot files must be regular files without symlinks")
+        metadata = metadata_path.read_bytes()
+        if hashlib.sha256(metadata).hexdigest() != approval:
+            raise ValueError("analytics approval checksum mismatch")
+        # The reviewed identity travels with the bundle across protected runners.
+        fields = json.loads(metadata)
+        run_id = fields.get("run_id") if isinstance(fields, dict) else None
+        if not isinstance(run_id, str) or not re.fullmatch("[0-9a-f]{32}", run_id):
+            raise ValueError("invalid reporting run ID")
+        release = replace(self, run_id=run_id)
+        prior = sql_path.read_bytes().decode("utf-8") if sql_path.exists() else None
+        if prior is not None:
+            self.validate_prior(prior)
+        if metadata != release.manifest(prior).encode("utf-8"):
+            raise ValueError("prior or candidate checksum, target or region mismatch")
+        return release, prior
+
+    def install_shadow(self, client: bigquery.Client) -> None:
+        prior = self.read(client)
+        if self.read(client, shadow=True) is not None:
+            raise ValueError("refusing to replace an existing shadow")
+        self.directory.mkdir(mode=0o700, exist_ok=False)
+        if prior is not None:
+            (self.directory / "prior.sql").write_bytes(prior.encode("utf-8"))
+        # Keep the prior DDL even if candidate installation or verification is interrupted.
+        client.query(self.shadow_sql, location=self.region).result()
+        if self.read(client, shadow=True) != self.live_sql or self.read(client) != prior:
+            raise ValueError("shadow readback failed or live routine drifted")
+        manifest = self.manifest(prior)
+        (self.directory / "prior.json").write_bytes(manifest.encode("utf-8"))
+        print(f"[OK] Shadow {self.shadow} verified. Review SHA-256 {routine_checksum(manifest)}")
+
+    def switch(self, client: bigquery.Client, prior: str | None, operation: str) -> None:
+        after: str | None
+        if operation == "promote":
+            if self.read(client, shadow=True) != self.live_sql:
+                raise ValueError("reviewed shadow is missing or changed")
+            before, after = prior, self.live_sql
+        else:
+            before, after = self.live_sql, prior
+        current = self.read(client)
+        if current not in (before, after):
+            raise ValueError("live routine drifted from the approved versions")
+        if operation == "promote":
+            project_dataset = self.target.rsplit(".", 1)[0]
+            client.query(
+                f"DROP VIEW IF EXISTS `{project_dataset}.task_summary`;\n"
+                f"DROP VIEW IF EXISTS `{project_dataset}.daily_activity`;",
+                location=self.region,
+            ).result()
+        if current != after:
+            sql = after or f"DROP PROCEDURE `{self.target}`"
+            if before is None:
+                sql = sql.replace("CREATE OR REPLACE PROCEDURE", "CREATE PROCEDURE", 1)
+            client.query(sql, location=self.region).result()
+        if self.read(client) != after:
+            raise ValueError("live routine readback failed. Retain the reviewed rollback bundle")
+        print(f"[OK] Verified reporting {operation} for {self.target}")
 
 
-def rollback_routine(
-    project_id: str,
-    region: str,
-    dataset_id: str,
-    procedure_id: str,
-    prior_sql_path: Path,
-    expected_sha256: str,
-) -> None:
-    """Restore a checksummed prior procedure definition. Never restore unscoped views."""
-    require_phase5(project_id, "analytics", "deploy", "full")
-    if not _IDENTIFIER_RE.fullmatch(procedure_id):
-        raise ValueError("BIGQUERY_ANALYTICS_PROCEDURE must be a SQL identifier")
-    if not re.fullmatch(r"[0-9a-f]{64}", expected_sha256.lower()):
-        raise ValueError("expected SHA-256 must be a 64-character hex digest")
-    sql = prior_sql_path.read_text(encoding="utf-8")
-    if routine_checksum(sql) != expected_sha256.lower():
-        raise ValueError("prior routine DDL checksum mismatch")
-    if _UNSCOPED_VIEW_RE.search(sql):
-        raise ValueError("refusing to restore an unscoped view definition")
-    target = f"{project_id}.{dataset_id}.{procedure_id}"
-    pattern = r"\s*CREATE\s+OR\s+REPLACE\s+PROCEDURE\s+`" + re.escape(target) + r"`\s*\("
-    if not re.match(pattern, sql):
-        raise ValueError("prior routine DDL does not match target procedure")
-    client = bigquery.Client(project=project_id)
-    client.query(sql, location=region).result()
-    print(f"[OK] Restored verified prior procedure {target}")
-
-
-def create_analytics_contracts(
-    project_id: str,
-    region: str,
-    dataset_id: str,
-    connection_id: str,
-    procedure_id: str,
-    timezone: str,
-    max_range_days: int,
-    *,
-    candidate_procedure_id: str | None = None,
-    snapshot_dir: Path | None = None,
-) -> None:
-    target_procedure = candidate_procedure_id or procedure_id
-    if candidate_procedure_id is not None:
-        if not _IDENTIFIER_RE.fullmatch(candidate_procedure_id):
-            raise ValueError("candidate procedure must be a SQL identifier")
-        if candidate_procedure_id == procedure_id:
-            raise ValueError("candidate procedure must differ from live procedure")
-    retention_days = positive_int_env("PRIVACY_RETENTION_DAYS")
-    procedure_sql = render_procedure_sql(
-        project_id,
-        dataset_id,
-        f"{region}.{connection_id}",
-        target_procedure,
-        timezone,
-        max_range_days,
-        retention_days,
-    )
-
-    require_phase5(project_id, "analytics", "deploy", "full")
-    client = bigquery.Client(project=project_id)
+def _ensure_dataset(client: bigquery.Client, project_id: str, dataset_id: str, region: str) -> None:
     dataset_ref = bigquery.Dataset(f"{project_id}.{dataset_id}")
     dataset_ref.location = region
     dataset_ref.description = "Live federated productivity analytics"
@@ -369,73 +418,87 @@ def create_analytics_contracts(
         if existing_dataset.location.lower() != region.lower():
             raise ValueError("existing BigQuery dataset is in a different region")
         if dataset_ref.default_encryption_configuration is not None:
-            existing_dataset.default_encryption_configuration = (
+            if existing_dataset.default_encryption_configuration != (
                 dataset_ref.default_encryption_configuration
-            )
-            client.update_dataset(
-                existing_dataset,
-                ["default_encryption_configuration"],
-            )
+            ):
+                raise ValueError("reconcile dataset CMEK separately before installing a shadow")
 
-    if candidate_procedure_id is not None:
-        # Candidate shadow installs leave the live procedure and views untouched.
-        client.query(procedure_sql, location=region).result()
-        print(
-            "[OK] Isolated candidate analytics procedure created in "
-            f"{project_id}.{dataset_id}.{candidate_procedure_id}"
-        )
-        return
 
-    if snapshot_dir is not None:
-        snapshot_routine(client, project_id, dataset_id, procedure_id, snapshot_dir)
+def _release(
+    project_id: str,
+    region: str,
+    dataset_id: str,
+    connection_id: str,
+    procedure_id: str,
+    timezone: str,
+    max_range_days: int,
+) -> Release:
+    sql = render_procedure_sql(
+        project_id, dataset_id, f"{region}.{connection_id}", procedure_id,
+        timezone, max_range_days, positive_int_env("PRIVACY_RETENTION_DAYS"),
+    ).rstrip() + "\n"
+    directory = Path(required_env("ANALYTICS_SNAPSHOT_DIR"))
+    if (
+        not directory.is_absolute()
+        or any(path.is_symlink() for path in (directory, *directory.parents))
+        or directory.resolve().is_relative_to(Path(__file__).resolve().parents[1])
+    ):
+        raise ValueError("analytics snapshot requires an absolute path outside the repository")
+    return Release(f"{project_id}.{dataset_id}.{procedure_id}", region, sql, directory.resolve())
 
-    # Unparameterized compatibility views cannot enforce request tenant
-    # ownership. Remove them before installing the trusted routine contract.
-    client.query(
-        f"""
-        DROP VIEW IF EXISTS `{project_id}.{dataset_id}.task_summary`;
-        DROP VIEW IF EXISTS `{project_id}.{dataset_id}.daily_activity`;
-        """,
-        location=region,
-    ).result()
-    client.query(procedure_sql, location=region).result()
-    print(
-        "[OK] Private activity and task cohort procedure created in "
-        f"{project_id}.{dataset_id}"
+
+def create_analytics_contracts(
+    project_id: str,
+    region: str,
+    dataset_id: str,
+    connection_id: str,
+    procedure_id: str,
+    timezone: str,
+    max_range_days: int,
+) -> None:
+    require_phase5(project_id, "analytics", "deploy", "full")
+    release = _release(
+        project_id, region, dataset_id, connection_id, procedure_id, timezone, max_range_days,
     )
+    operation = required_env("ANALYTICS_OPERATION")
+    if operation not in ("shadow", "promote", "rollback"):
+        raise ValueError("unsupported analytics operation")
+    if os.getenv("PHASE5_APPROVED_ACTION") != "analytics" and operation != "promote":
+        raise ValueError("deploy and full require promotion of a reviewed shadow")
+    if operation == "shadow":
+        if release.directory.exists():
+            raise ValueError("a fresh snapshot directory is required")
+        client = bigquery.Client(project=project_id)
+        _ensure_dataset(client, project_id, dataset_id, region)
+        release.install_shadow(client)
+    else:
+        release, prior = release.approved_prior()
+        client = bigquery.Client(project=project_id)
+        release.switch(client, prior, operation)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--candidate-procedure")
-    parser.add_argument("--snapshot-dir", type=Path)
-    parser.add_argument("--rollback-sql", type=Path)
-    parser.add_argument("--expected-sha256")
+    parser.add_argument("--preflight-promotion", action="store_true")
     args = parser.parse_args()
     project_id = required_env("GOOGLE_CLOUD_PROJECT")
-    region = required_env("REGION")
-    dataset_id = required_env("BIGQUERY_DATASET")
-    procedure_id = required_env("BIGQUERY_ANALYTICS_PROCEDURE")
-    require_phase5(project_id, "analytics", "deploy", "full")
-    if args.rollback_sql is not None:
-        if not args.expected_sha256:
-            parser.error("--expected-sha256 is required with --rollback-sql")
-        rollback_routine(
-            project_id, region, dataset_id, procedure_id,
-            args.rollback_sql, args.expected_sha256,
-        )
-        return
-    create_analytics_contracts(
+    if not args.preflight_promotion:
+        require_phase5(project_id, "analytics", "deploy", "full")
+    parameters = (
         project_id,
-        region,
-        dataset_id,
+        required_env("REGION"),
+        required_env("BIGQUERY_DATASET"),
         required_env("BIGQUERY_CONNECTION_ID"),
-        procedure_id,
+        required_env("BIGQUERY_ANALYTICS_PROCEDURE"),
         required_env("DEFAULT_TIMEZONE"),
         positive_int_env("ANALYTICS_MAX_RANGE_DAYS"),
-        candidate_procedure_id=args.candidate_procedure,
-        snapshot_dir=args.snapshot_dir,
     )
+    if args.preflight_promotion:
+        if required_env("ANALYTICS_OPERATION") != "promote":
+            raise ValueError("deploy and full require promotion of a reviewed shadow")
+        _release(*parameters).approved_prior()
+        return
+    create_analytics_contracts(*parameters)
 
 
 if __name__ == "__main__":

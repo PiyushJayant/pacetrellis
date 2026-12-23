@@ -93,6 +93,10 @@ def test_only_emit_verified_evidence_after_postchecks(
         assert not any("ALTER ROLE" in call.args[0] for call in cursor.execute.call_args_list)
     elif dimensions == 768:
         migrate.main()
+        assert any(
+            'ALTER ROLE "analytics" LOGIN PASSWORD' in call.args[0]
+            for call in cursor.execute.call_args_list
+        )
         result = json.loads(evidence.read_text(encoding="utf-8"))
         assert result["verified"] and result["postchecks_passed"]
     else:
@@ -106,6 +110,22 @@ def test_only_emit_verified_evidence_after_postchecks(
     assert not any('ALTER ROLE "productivity_dispatch"' in sql for sql in statements)
     connection.close.assert_called_once()
     connector.close.assert_called_once()
+
+
+def test_upgrade_preserves_existing_reporting_credential(monkeypatch, migration_settings):
+    connector = MagicMock()
+    cursor = connector.connect.return_value.cursor.return_value
+    cursor.fetchone.side_effect = [[1]] * 5 + [None, [768]]
+    monkeypatch.setattr(migrate, "Connector", lambda: connector)
+    monkeypatch.setattr(migrate, "discover_migrations", lambda _: [])
+    monkeypatch.setattr(migrate, "plan_migrations", lambda *_: MigrationPlan((), (), (), "test"))
+    monkeypatch.setattr(migrate, "apply_migrations", lambda *_: [])
+    migrate.main()
+    reporting_changes = [
+        call.args[0] for call in cursor.execute.call_args_list if '"analytics"' in call.args[0]
+    ]
+    assert reporting_changes
+    assert all("PASSWORD" not in sql and "LOGIN" not in sql for sql in reporting_changes)
 
 
 @pytest.mark.parametrize(

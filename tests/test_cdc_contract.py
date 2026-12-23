@@ -296,7 +296,9 @@ def test_native_tvf_uses_local_boundaries_and_counts_supported_events_only(monke
 
 
 @pytest.fixture
-def comparison(monkeypatch):
+def comparison(monkeypatch, approved_operation):
+    start = datetime.now(UTC).date() - timedelta(days=4)
+    end = start + timedelta(days=1)
     for key, value in {
         "PHASE5_ACTIVE": "true", "ENABLE_BILLABLE_PHASE": "true",
         "BILLING_ACK": "I_ACKNOWLEDGE_GCP_CHARGES",
@@ -306,8 +308,6 @@ def comparison(monkeypatch):
         "BIGQUERY_NATIVE_TABLE": "events", "CDC_ACCEPT_COUNTS_ONLY": "true",
     }.items():
         monkeypatch.setenv(key, value)
-    start = datetime.now(UTC).date() - timedelta(days=4)
-    end = start + timedelta(days=1)
     event = {
         "reporting_contract": "personal_v1:Asia/Kolkata",
         "period": start.isoformat(), "tasks_created": 1, "tasks_completed": 3,
@@ -407,3 +407,4 @@ def test_changed_scan_allowance_invalidates_old_reconciliation(monkeypatch, comp
     monkeypatch.setenv("ANALYTICS_SCAN_BYTES_PER_DAY", "100")
     with pytest.raises(ValueError, match="scope"):
         verify_reconciliation(payload, reconciliation_sha256(payload))
+        "PHASE5_TARGET": f"{start}/{end}",
