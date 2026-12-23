@@ -56,11 +56,24 @@ def test_cdc_contract_rejects_broader_source_scope():
         build_contract(values)
 
 
+def _approved_evidence(metrics: Metrics, *, now: datetime, **overrides):
+    defaults = {
+        "source": "test-project/us-central1/primary",
+        "window_start": now - timedelta(days=max(metrics.sustained_days, 1)),
+        "window_end": now,
+        "producer": "metrics-runner@test-project.iam.gserviceaccount.com",
+        "reviewer": "sre-reviewer@example.org",
+        "reviewed_at": now,
+        "measured_at": now,
+    }
+    return build_evidence(metrics, **(defaults | overrides))
+
+
 def test_cdc_evidence_is_threshold_bound_current_and_tamper_evident():
     now = datetime.now(UTC)
-    evidence = build_evidence(Metrics(6, 8, 50, 3, 8, 7), measured_at=now)
+    evidence = _approved_evidence(Metrics(6, 8, 50, 3, 8, 7, sample_count=100), now=now)
     digest = evidence_sha256(evidence)
-    verify_evidence(evidence, digest, now=now)
+    verify_evidence(evidence, digest, now=now, expected_source=evidence["source"])
     evidence["metrics"]["p95_seconds"] = 1
     with pytest.raises(ValueError, match="checksum"):
         verify_evidence(evidence, digest, now=now)
@@ -68,12 +81,202 @@ def test_cdc_evidence_is_threshold_bound_current_and_tamper_evident():
 
 def test_cdc_evidence_rejects_stale_or_healthy_measurements():
     now = datetime.now(UTC)
-    stale = build_evidence(Metrics(6, 8, 50, 3, 8, 7), measured_at=now - timedelta(days=2))
+    stale = _approved_evidence(
+        Metrics(6, 8, 50, 3, 8, 7, sample_count=100), now=now - timedelta(days=2)
+    )
     with pytest.raises(ValueError, match="stale"):
         verify_evidence(stale, evidence_sha256(stale), now=now)
-    healthy = build_evidence(Metrics(1, 2, 20, 0, 2, 7), measured_at=now)
+    healthy = _approved_evidence(Metrics(1, 2, 20, 0, 2, 7, sample_count=100), now=now)
     with pytest.raises(ValueError, match="do not justify"):
         verify_evidence(healthy, evidence_sha256(healthy), now=now)
+
+
+@pytest.mark.parametrize("metrics_args", [
+    (6, 12, 50, 3, 8, 6, 100),   # p99 > 10s transient spike (6 days)
+    (6, 8, 50, 3, 8, 6, 100),    # p95 > 5s transient spike (6 days)
+    (2, 3, 75, 3, 2, 6, 100),    # CPU > 70% transient spike (6 days)
+    (2, 3, 20, 12, 2, 6, 100),   # CRUD > 10% transient spike (6 days)
+    (2, 3, 20, 3, 12, 6, 100),   # concurrency >= 10 transient spike (6 days)
+])
+def test_every_hard_trigger_requires_seven_sustained_days(metrics_args):
+    from setup.evaluate_cdc_trigger import decision
+
+    result = decision(Metrics(*metrics_args))
+    assert result["recommendation"] == "investigate"
+    assert not any(result["hard_triggers"].values())
+    assert result["automatic_change_performed"] is False
+
+
+@pytest.mark.parametrize("bad_kwargs", [
+    {"sample_count": 99},
+    {"sample_count": True},
+    {"sustained_days": False},
+    {"concurrent_users": 1.5},
+    {"p95_seconds": float("nan")},
+    {"p99_seconds": float("inf")},
+    {"read_pool_cpu_percent": 101},
+    {"crud_degradation_percent": -1},
+    {"p95_seconds": 8, "p99_seconds": 7},  # unordered percentiles
+])
+def test_cdc_metrics_reject_sparse_non_finite_untyped_and_unordered(bad_kwargs):
+    base = {
+        "p95_seconds": 6, "p99_seconds": 11, "read_pool_cpu_percent": 50,
+        "crud_degradation_percent": 3, "concurrent_users": 8,
+        "sustained_days": 7, "sample_count": 100,
+    }
+    with pytest.raises(ValueError):
+        Metrics(**(base | bad_kwargs)).validate()
+
+
+def test_cdc_evidence_requires_window_binding_source_and_independent_review():
+    from setup.evaluate_cdc_trigger import _parse_strict_json
+
+    now = datetime.now(UTC)
+    metrics = Metrics(6, 11, 50, 3, 8, 7, sample_count=100)
+    with pytest.raises(ValueError, match="shorter"):
+        _approved_evidence(metrics, now=now, window_start=now - timedelta(days=6))
+    with pytest.raises(ValueError, match="independent reviewer"):
+        _approved_evidence(metrics, now=now, reviewer="runner@example.org",
+                           producer="runner@example.org")
+    pending = _approved_evidence(metrics, now=now, reviewer=None, reviewed_at=None)
+    with pytest.raises(ValueError, match="invalid or placeholder"):
+        verify_evidence(pending, evidence_sha256(pending), now=now)
+    approved = _approved_evidence(metrics, now=now)
+    with pytest.raises(ValueError, match="source mismatch"):
+        verify_evidence(approved, evidence_sha256(approved), now=now,
+                        expected_source="other-project/us-central1/primary")
+    with pytest.raises(ValueError, match="non-finite"):
+        _parse_strict_json('{"p95_seconds": NaN}')
+    with pytest.raises(ValueError, match="duplicate"):
+        _parse_strict_json('{"p95_seconds": 1, "p95_seconds": 2}')
+    stale_review = _approved_evidence(
+        metrics,
+        now=now,
+        window_start=now - timedelta(days=9),
+        window_end=now - timedelta(hours=30),
+        reviewed_at=now - timedelta(hours=25),
+        measured_at=now,
+    )
+    with pytest.raises(ValueError, match="review is stale"):
+        verify_evidence(stale_review, evidence_sha256(stale_review), now=now)
+    bad_review = dict(approved)
+    bad_review["review"] = {
+        **approved["review"], "reviewed_at": (now - timedelta(days=2)).isoformat()
+    }
+    with pytest.raises(ValueError, match="review timestamp is invalid"):
+        verify_evidence(bad_review, evidence_sha256(bad_review), now=now)
+
+
+def test_datastream_setup_distinguishes_absence_and_protects_unowned_resources(tmp_path):
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    bash = shutil.which("bash")
+    assert bash is not None
+    source = (Path(__file__).resolve().parents[1] / "setup/datastream_setup.sh").read_text(
+        encoding="utf-8"
+    )
+    body = source.split('common.sh"\n', 1)[1]
+    preamble = r"""
+set -euo pipefail
+SCRIPT_DIR=fixture
+PROJECT_ID=test-project REGION=us-central1 VPC_NETWORK=vpc
+DATASTREAM_LOCATION=us-central1 DATASTREAM_DB_HOST=10.0.0.5 DATASTREAM_DB_PORT=5432
+DATASTREAM_PEERING_CIDR=10.30.0.0/29 ALLOYDB_DATABASE=app
+DATASTREAM_PRIVATE_CONNECTION=pc DATASTREAM_SOURCE_PROFILE=src
+DATASTREAM_DESTINATION_PROFILE=dst DATASTREAM_STREAM=stream
+CDC_DB_SECRET=cdc-secret CDC_DB_PASSWORD=synthetic CDC_DB_USER=cdc_user
+MIGRATION_JOB_NAME=migrate ENABLE_DATASTREAM=true
+CDC_PROVISION_ACK=I_ACKNOWLEDGE_CDC_PROVISIONING_COST
+CDC_START_ACK=I_ACKNOWLEDGE_CDC_ACTIVATION_COST
+CDC_TRIGGER_EVIDENCE_PATH=ev.json
+CDC_TRIGGER_EVIDENCE_SHA256=0000000000000000000000000000000000000000000000000000000000000000
+PYTHON_BIN=python_stub
+require_phase5() { :; }
+ensure_secret_from_env() { :; }
+secret_version() { echo 1; }
+python_stub() { echo "python $*" >>calls; }
+gcloud() {
+  echo "gcloud $*" >>calls
+  case "$1 $2 $3" in
+    "services enable datastream.googleapis.com"|"secrets add-iam-policy-binding "*) return 0 ;;
+    "projects describe test-project") echo 12345 ;;
+    "run jobs execute") return 0 ;;
+    "datastream streams describe")
+      if [[ "${DESC_MODE:-absent}" == "perm" ]]; then
+        echo "PERMISSION_DENIED: caller lacks datastream.streams.get" >&2; return 1
+      elif [[ "${DESC_MODE:-absent}" == "exists" ]]; then
+        if [[ "$*" == *"--format=value(state)"* ]]; then echo "${STREAM_STATE:-CREATED}"; fi
+        return 0
+      elif [[ "${DESC_MODE:-absent}" == "absent_then_fail_readback" ]]; then
+        if [[ -e created_flag ]]; then
+          echo "UNAVAILABLE: backend timeout" >&2; return 1
+        fi
+        echo "NOT_FOUND: stream was not found" >&2; return 1
+      elif [[ "${DESC_MODE:-absent}" == "absent_then_exists" ]]; then
+        if [[ -e created_flag ]]; then
+          if [[ "$*" == *"--format=value(state)"* ]]; then echo "CREATED"; fi
+          return 0
+        fi
+        echo "NOT_FOUND: stream was not found" >&2; return 1
+      fi
+      echo "NOT_FOUND: stream was not found" >&2; return 1 ;;
+    "datastream streams create")
+      if [[ "${CREATE_FAIL:-false}" == "true" ]]; then
+        echo "DEADLINE_EXCEEDED: interrupted" >&2; return 1
+      fi
+      : >created_flag; return 0 ;;
+    "datastream streams update")
+      if [[ "${UPDATE_FAIL:-false}" == "true" ]]; then return 1; fi
+      return 0 ;;
+    "datastream streams delete") return 0 ;;
+    "datastream private-connections describe"|"datastream connection-profiles describe")
+      if [[ "${PROV_FAIL:-false}" == "true" ]]; then
+        echo "UNAVAILABLE: inspection failed" >&2; return 1
+      fi
+      echo "NOT_FOUND: resource was not found" >&2; return 1 ;;
+    "datastream private-connections create"|"datastream connection-profiles create")
+      return 0 ;;
+    *) return 99 ;;
+  esac
+}
+"""
+
+    def run_case(subdir: str, action: str, **env_extra: str):
+        work = tmp_path / subdir
+        work.mkdir()
+        proc = subprocess.run(
+            [bash, "--noprofile", "--norc", "-s", "--", action],
+            input=preamble + "\n" + body,
+            cwd=work, text=True, capture_output=True, timeout=30,
+            env={"PATH": "/usr/bin:/bin", **env_extra},
+        )
+        log = (work / "calls").read_text() if (work / "calls").exists() else ""
+        return proc, log
+
+    # 1. Failed inspection never triggers create or delete in provision or start.
+    p, log = run_case("prov_fail", "provision", PROV_FAIL="true")
+    assert p.returncode != 0 and "create" not in log
+    p, log = run_case("start_perm", "start", DESC_MODE="perm")
+    assert p.returncode != 0 and "streams create" not in log and "streams delete" not in log
+
+    # 2. Interrupted creation never deletes unknown/shared stream or runs cdc-cleanup.
+    p, log = run_case("interrupted", "start", DESC_MODE="absent", CREATE_FAIL="true")
+    assert p.returncode != 0 and "streams delete" not in log and "cdc-cleanup" not in log
+    assert "uncertain" in p.stderr
+
+    # 3. Readback failure refuses ownership and does not delete.
+    p, log = run_case("readback_fail", "start", DESC_MODE="absent_then_fail_readback")
+    assert p.returncode != 0 and "streams delete" not in log and "cdc-cleanup" not in log
+
+    # 4. Pre-existing stream failure never deletes shared stream.
+    p, log = run_case("preexisting", "start", DESC_MODE="exists", UPDATE_FAIL="true")
+    assert p.returncode != 0 and "streams create" not in log and "streams delete" not in log
+
+    # 5. Confirmed owned stream rolls back stream delete on update failure without blind cleanup.
+    p, log = run_case("owned_rollback", "start", DESC_MODE="absent_then_exists", UPDATE_FAIL="true")
+    assert p.returncode != 0 and "streams delete stream" in log and "cdc-cleanup" not in log
 
 
 def test_native_tvf_uses_local_boundaries_and_counts_supported_events_only(monkeypatch):

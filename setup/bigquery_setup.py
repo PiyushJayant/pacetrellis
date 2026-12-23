@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import os
 import re
 import sys
@@ -16,6 +18,12 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from setup.cloud_guard import require_phase5  # noqa: E402
+
+_IDENTIFIER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_UNSCOPED_VIEW_RE = re.compile(
+    r"\bCREATE\s+(?:OR\s+REPLACE\s+)?VIEW\b|\btask_summary\b|\bdaily_activity\b",
+    re.IGNORECASE,
+)
 
 
 def required_env(name: str) -> str:
@@ -36,61 +44,35 @@ def positive_int_env(name: str) -> int:
     return value
 
 
-def create_analytics_contracts(
+def routine_checksum(sql: str) -> str:
+    return hashlib.sha256(sql.encode("utf-8")).hexdigest()
+
+
+def render_procedure_sql(
     project_id: str,
-    region: str,
     dataset_id: str,
     connection_id: str,
     procedure_id: str,
     timezone: str,
     max_range_days: int,
-) -> None:
+    retention_days: int,
+) -> str:
     try:
         ZoneInfo(timezone)
     except ZoneInfoNotFoundError as error:
         raise ValueError("DEFAULT_TIMEZONE must be a valid IANA timezone") from error
     if "'" in timezone:
         raise ValueError("DEFAULT_TIMEZONE contains unsupported characters")
-    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", procedure_id):
+    if not _IDENTIFIER_RE.fullmatch(procedure_id):
         raise ValueError("BIGQUERY_ANALYTICS_PROCEDURE must be a SQL identifier")
     if max_range_days < 1:
         raise ValueError("ANALYTICS_MAX_RANGE_DAYS must be greater than zero")
-    retention_days = positive_int_env("PRIVACY_RETENTION_DAYS")
-
-    require_phase5(project_id, "analytics", "deploy", "full")
-    client = bigquery.Client(project=project_id)
-    dataset_ref = bigquery.Dataset(f"{project_id}.{dataset_id}")
-    dataset_ref.location = region
-    dataset_ref.description = "Live federated productivity analytics"
-    if os.getenv("ENABLE_CMEK", "false").lower() == "true":
-        key = (
-            f"projects/{project_id}/locations/{region}/keyRings/"
-            f"{required_env('KMS_KEYRING')}/cryptoKeys/"
-            f"{required_env('KMS_BIGQUERY_KEY')}"
-        )
-        dataset_ref.default_encryption_configuration = (
-            bigquery.EncryptionConfiguration(kms_key_name=key)
-        )
-    try:
-        existing_dataset = client.get_dataset(dataset_ref.reference)
-    except NotFound:
-        client.create_dataset(dataset_ref)
-    else:
-        if existing_dataset.location.lower() != region.lower():
-            raise ValueError("existing BigQuery dataset is in a different region")
-        if dataset_ref.default_encryption_configuration is not None:
-            existing_dataset.default_encryption_configuration = (
-                dataset_ref.default_encryption_configuration
-            )
-            client.update_dataset(
-                existing_dataset,
-                ["default_encryption_configuration"],
-            )
-
-    connection = f"{project_id}.{region}.{connection_id}"
+    if retention_days < 1:
+        raise ValueError("PRIVACY_RETENTION_DAYS must be greater than zero")
+    connection = f"{project_id}.{connection_id}"
     # Restrict the ledger to the requesting subject before both the creation
     # cohort and event counts are calculated. Never query anonymous rollups here.
-    procedure_sql = f'''
+    return f'''
     CREATE OR REPLACE PROCEDURE
       `{project_id}.{dataset_id}.{procedure_id}`(
         p_start_date DATE,
@@ -267,6 +249,146 @@ def create_analytics_contracts(
     END
     '''
 
+
+def snapshot_routine(
+    client: bigquery.Client,
+    project_id: str,
+    dataset_id: str,
+    procedure_id: str,
+    snapshot_dir: Path,
+) -> Path | None:
+    """Persist the existing procedure definition and SHA-256 before replacement."""
+    target = f"{project_id}.{dataset_id}.{procedure_id}"
+    try:
+        routine = client.get_routine(target)
+    except NotFound:
+        return None
+    body = str(routine.body or "")
+    if not body.strip():
+        raise ValueError("existing routine body is empty; refusing unrecoverable replace")
+    def _type_name(kind: object) -> str:
+        return str(getattr(kind, "name", kind))
+
+    sql = (
+        f"CREATE OR REPLACE PROCEDURE `{target}`(\n"
+        + ",\n".join(
+            f"  {arg.name} {_type_name(arg.data_type.type_kind)}"
+            for arg in (routine.arguments or [])
+        )
+        + f"\n)\n{body.strip()}\n"
+    )
+    snapshot_dir.mkdir(parents=True, exist_ok=True)
+    prior_sql = snapshot_dir / "prior.sql"
+    prior_sql.write_text(sql, encoding="utf-8")
+    metadata = {
+        "target": target,
+        "ddl_sha256": routine_checksum(sql),
+    }
+    (snapshot_dir / "prior.json").write_text(
+        json.dumps(metadata, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    return prior_sql
+
+
+def rollback_routine(
+    project_id: str,
+    region: str,
+    dataset_id: str,
+    procedure_id: str,
+    prior_sql_path: Path,
+    expected_sha256: str,
+) -> None:
+    """Restore a checksummed prior procedure definition. Never restore unscoped views."""
+    require_phase5(project_id, "analytics", "deploy", "full")
+    if not _IDENTIFIER_RE.fullmatch(procedure_id):
+        raise ValueError("BIGQUERY_ANALYTICS_PROCEDURE must be a SQL identifier")
+    if not re.fullmatch(r"[0-9a-f]{64}", expected_sha256.lower()):
+        raise ValueError("expected SHA-256 must be a 64-character hex digest")
+    sql = prior_sql_path.read_text(encoding="utf-8")
+    if routine_checksum(sql) != expected_sha256.lower():
+        raise ValueError("prior routine DDL checksum mismatch")
+    if _UNSCOPED_VIEW_RE.search(sql):
+        raise ValueError("refusing to restore an unscoped view definition")
+    target = f"{project_id}.{dataset_id}.{procedure_id}"
+    pattern = r"\s*CREATE\s+OR\s+REPLACE\s+PROCEDURE\s+`" + re.escape(target) + r"`\s*\("
+    if not re.match(pattern, sql):
+        raise ValueError("prior routine DDL does not match target procedure")
+    client = bigquery.Client(project=project_id)
+    client.query(sql, location=region).result()
+    print(f"[OK] Restored verified prior procedure {target}")
+
+
+def create_analytics_contracts(
+    project_id: str,
+    region: str,
+    dataset_id: str,
+    connection_id: str,
+    procedure_id: str,
+    timezone: str,
+    max_range_days: int,
+    *,
+    candidate_procedure_id: str | None = None,
+    snapshot_dir: Path | None = None,
+) -> None:
+    target_procedure = candidate_procedure_id or procedure_id
+    if candidate_procedure_id is not None:
+        if not _IDENTIFIER_RE.fullmatch(candidate_procedure_id):
+            raise ValueError("candidate procedure must be a SQL identifier")
+        if candidate_procedure_id == procedure_id:
+            raise ValueError("candidate procedure must differ from live procedure")
+    retention_days = positive_int_env("PRIVACY_RETENTION_DAYS")
+    procedure_sql = render_procedure_sql(
+        project_id,
+        dataset_id,
+        f"{region}.{connection_id}",
+        target_procedure,
+        timezone,
+        max_range_days,
+        retention_days,
+    )
+
+    require_phase5(project_id, "analytics", "deploy", "full")
+    client = bigquery.Client(project=project_id)
+    dataset_ref = bigquery.Dataset(f"{project_id}.{dataset_id}")
+    dataset_ref.location = region
+    dataset_ref.description = "Live federated productivity analytics"
+    if os.getenv("ENABLE_CMEK", "false").lower() == "true":
+        key = (
+            f"projects/{project_id}/locations/{region}/keyRings/"
+            f"{required_env('KMS_KEYRING')}/cryptoKeys/"
+            f"{required_env('KMS_BIGQUERY_KEY')}"
+        )
+        dataset_ref.default_encryption_configuration = (
+            bigquery.EncryptionConfiguration(kms_key_name=key)
+        )
+    try:
+        existing_dataset = client.get_dataset(dataset_ref.reference)
+    except NotFound:
+        client.create_dataset(dataset_ref)
+    else:
+        if existing_dataset.location.lower() != region.lower():
+            raise ValueError("existing BigQuery dataset is in a different region")
+        if dataset_ref.default_encryption_configuration is not None:
+            existing_dataset.default_encryption_configuration = (
+                dataset_ref.default_encryption_configuration
+            )
+            client.update_dataset(
+                existing_dataset,
+                ["default_encryption_configuration"],
+            )
+
+    if candidate_procedure_id is not None:
+        # Candidate shadow installs leave the live procedure and views untouched.
+        client.query(procedure_sql, location=region).result()
+        print(
+            "[OK] Isolated candidate analytics procedure created in "
+            f"{project_id}.{dataset_id}.{candidate_procedure_id}"
+        )
+        return
+
+    if snapshot_dir is not None:
+        snapshot_routine(client, project_id, dataset_id, procedure_id, snapshot_dir)
+
     # Unparameterized compatibility views cannot enforce request tenant
     # ownership. Remove them before installing the trusted routine contract.
     client.query(
@@ -285,16 +407,34 @@ def create_analytics_contracts(
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.parse_args()
-    require_phase5(os.getenv("GOOGLE_CLOUD_PROJECT", ""), "analytics", "deploy", "full")
+    parser.add_argument("--candidate-procedure")
+    parser.add_argument("--snapshot-dir", type=Path)
+    parser.add_argument("--rollback-sql", type=Path)
+    parser.add_argument("--expected-sha256")
+    args = parser.parse_args()
+    project_id = required_env("GOOGLE_CLOUD_PROJECT")
+    region = required_env("REGION")
+    dataset_id = required_env("BIGQUERY_DATASET")
+    procedure_id = required_env("BIGQUERY_ANALYTICS_PROCEDURE")
+    require_phase5(project_id, "analytics", "deploy", "full")
+    if args.rollback_sql is not None:
+        if not args.expected_sha256:
+            parser.error("--expected-sha256 is required with --rollback-sql")
+        rollback_routine(
+            project_id, region, dataset_id, procedure_id,
+            args.rollback_sql, args.expected_sha256,
+        )
+        return
     create_analytics_contracts(
-        required_env("GOOGLE_CLOUD_PROJECT"),
-        required_env("REGION"),
-        required_env("BIGQUERY_DATASET"),
+        project_id,
+        region,
+        dataset_id,
         required_env("BIGQUERY_CONNECTION_ID"),
-        required_env("BIGQUERY_ANALYTICS_PROCEDURE"),
+        procedure_id,
         required_env("DEFAULT_TIMEZONE"),
         positive_int_env("ANALYTICS_MAX_RANGE_DAYS"),
+        candidate_procedure_id=args.candidate_procedure,
+        snapshot_dir=args.snapshot_dir,
     )
 
 

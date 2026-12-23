@@ -116,7 +116,7 @@ def test_privacy_operations_are_least_privilege_and_ingestion_time():
 
 
 def test_cdc_evaluator_never_changes_infrastructure():
-    result = decision(Metrics(6, 11, 71, 11, 12, 7))
+    result = decision(Metrics(6, 11, 71, 11, 12, 7, sample_count=100))
     assert result["recommendation"] == "migrate_to_native"
     assert result["automatic_change_performed"] is False
 
@@ -134,7 +134,7 @@ def test_cdc_contract_contains_no_direct_identifiers_or_text():
 
 
 def test_cdc_evaluator_keeps_healthy_federation():
-    result = decision(Metrics(1, 2, 20, 0, 2, 30))
+    result = decision(Metrics(1, 2, 20, 0, 2, 30, sample_count=100))
     assert result["recommendation"] == "remain_federated"
 
 
@@ -179,7 +179,11 @@ def test_trigger_cli_input_contract(tmp_path):
     }
     path = tmp_path / "metrics.json"
     path.write_text(json.dumps(payload))
-    assert Metrics(**json.loads(path.read_text())).p95_seconds == 1
+    with pytest.raises(TypeError, match="sample_count"):
+        Metrics(**json.loads(path.read_text()))
+    payload["sample_count"] = 100
+    path.write_text(json.dumps(payload))
+    assert Metrics(**json.loads(path.read_text())).sample_count == 100
 
 
 @pytest.mark.parametrize("placeholder", ["", "replace-with-identity-platform-uid"])

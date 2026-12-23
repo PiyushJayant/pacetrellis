@@ -232,3 +232,113 @@ def test_bounded_procedure_configuration_is_validated(
             timezone,
             max_days,
         )
+
+
+def test_candidate_shadow_install_leaves_live_routine_and_views_untouched(monkeypatch):
+    FakeClient.queries.clear()
+    monkeypatch.setattr(bigquery_setup.bigquery, "Client", FakeClient)
+    bigquery_setup.create_analytics_contracts(
+        "test-project", "us-central1", "productivity_analytics", "productivity_alloydb",
+        "get_productivity_trends_v2", "Asia/Kolkata", 730,
+        candidate_procedure_id="get_productivity_trends_v2_cand",
+    )
+    assert len(FakeClient.queries) == 1
+    ddl, location = FakeClient.queries[0]
+    assert location == "us-central1"
+    assert "DROP VIEW" not in ddl
+    assert "get_productivity_trends_v2_cand" in ddl
+    with pytest.raises(ValueError, match="differ"):
+        bigquery_setup.create_analytics_contracts(
+            "test-project", "us-central1", "productivity_analytics", "productivity_alloydb",
+            "get_productivity_trends_v2", "Asia/Kolkata", 730,
+            candidate_procedure_id="get_productivity_trends_v2",
+        )
+
+
+def test_snapshot_and_verified_rollback_refuse_tampering_and_views(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    class SnapshotClient(FakeClient):
+        def get_routine(self, target):
+            return SimpleNamespace(
+                arguments=[SimpleNamespace(
+                    name="p_start_date",
+                    data_type=SimpleNamespace(type_kind=SimpleNamespace(name="DATE")),
+                )],
+                body="BEGIN SELECT 1; END",
+            )
+
+    SnapshotClient.queries.clear()
+    monkeypatch.setattr(bigquery_setup.bigquery, "Client", SnapshotClient)
+    bigquery_setup.create_analytics_contracts(
+        "test-project", "us-central1", "productivity_analytics", "productivity_alloydb",
+        "get_productivity_trends_v2", "Asia/Kolkata", 730, snapshot_dir=tmp_path,
+    )
+    prior_sql = tmp_path / "prior.sql"
+    import json
+    meta = json.loads((tmp_path / "prior.json").read_text(encoding="utf-8"))
+    assert meta["target"] == "test-project.productivity_analytics.get_productivity_trends_v2"
+    assert "p_start_date DATE" in prior_sql.read_text(encoding="utf-8")
+
+    SnapshotClient.queries.clear()
+    bigquery_setup.rollback_routine(
+        "test-project", "us-central1", "productivity_analytics",
+        "get_productivity_trends_v2", prior_sql, meta["ddl_sha256"],
+    )
+    assert len(SnapshotClient.queries) == 1
+
+    with pytest.raises(ValueError, match="checksum"):
+        bigquery_setup.rollback_routine(
+            "test-project", "us-central1", "productivity_analytics",
+            "get_productivity_trends_v2", prior_sql, "0" * 64,
+        )
+
+    bad_view = tmp_path / "view.sql"
+    view_sql = (
+        "CREATE OR REPLACE VIEW `test-project.productivity_analytics.task_summary` AS SELECT 1"
+    )
+    bad_view.write_text(view_sql, encoding="utf-8")
+    with pytest.raises(ValueError, match="unscoped view"):
+        bigquery_setup.rollback_routine(
+            "test-project", "us-central1", "productivity_analytics",
+            "get_productivity_trends_v2", bad_view, bigquery_setup.routine_checksum(view_sql),
+        )
+
+
+@pytest.mark.skipif(not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL")
+def test_federated_monthly_grain_and_empty_future_window(monkeypatch):
+    FakeClient.queries.clear()
+    monkeypatch.setattr(bigquery_setup.bigquery, "Client", FakeClient)
+    bigquery_setup.create_analytics_contracts(
+        "test-project", "us-central1", "analytics", "alloydb", "report", "Asia/Kolkata", 730
+    )
+    procedure = FakeClient.queries[-1][0]
+    template = procedure.split('SET remote_sql = FORMAT("""')[1].split('"""')[0]
+    month_expr = "date_trunc('month', e.occurred_at AT TIME ZONE 'Asia/Kolkata')::date"
+    assert "date_trunc('month', e.occurred_at AT TIME ZONE " in procedure
+    with operational_database() as connection:
+        cursor = connection.cursor()
+        for task_id, kind, instant in (
+            (10, "task_created", "2026-06-30 18:00Z"),    # 2026-06-30 23:30 IST -> June
+            (10, "task_completed", "2026-07-02 04:00Z"),  # July completion of older task
+            (11, "task_created", "2026-07-05 04:00Z"),    # July task completed
+            (11, "task_completed", "2026-07-06 04:00Z"),
+            (12, "task_created", "2026-07-10 04:00Z"),    # July task still pending
+        ):
+            cursor.execute(
+                "INSERT INTO activity_events(entity_type,entity_id,event_type,occurred_at,"
+                "tenant_id,subject_id,is_synthetic,topic_id) "
+                "VALUES('task', %s, %s, %s, %s, %s, false, 'uncategorized')",
+                (task_id, kind, instant, TENANT, OWNER),
+            )
+        cursor.execute("SET LOCAL ROLE productivity_analytics")
+        query = template % ("2026-07-01", "2026-08-01", month_expr, TENANT, OWNER, "YYYY-MM")
+        cursor.execute(query)
+        rows = cursor.fetchall()
+        assert len(rows) == 1
+        assert tuple(rows[0]) == (
+            "2026-07", 2, 1, 1, 0, 0.5, 2, 2, 0, 0, "personal_v1:Asia/Kolkata"
+        )
+        empty = template % ("2026-08-01", "2026-09-01", month_expr, TENANT, OWNER, "YYYY-MM")
+        cursor.execute(empty)
+        assert not cursor.fetchall()
