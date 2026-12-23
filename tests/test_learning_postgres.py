@@ -93,3 +93,24 @@ def test_only_confirmed_current_preferences_and_no_truncation(db):
     assert len(fallback["busy"]) == 500
     events(db, wall, 30)
     assert inputs(db, goal) == {"error": "conflict"}
+
+
+def test_unresolved_legacy_event_flags_only_overlapping_window_read_only(db):
+    now = scalar(db, "SELECT clock_timestamp()").astimezone(UTC).replace(tzinfo=None)
+    deadline = (now + timedelta(days=5)).replace(tzinfo=UTC)
+    goal = call(db, "create", dict(plan(task(db)), key=key(), deadline=deadline.isoformat()))
+
+    # Legacy event far outside the conservative +/-24h window does not block preview.
+    events(db, now + timedelta(days=10), 30)
+    clear = inputs(db, goal)
+    assert clear.get("unresolved_calendar") is not True
+    assert scalar(db, "SELECT count(*) FROM calendar_bookings") == 0
+    assert scalar(db, "SELECT checks_used FROM task_goals") == 0
+
+    # Legacy event inside the window flags unresolved_calendar without mutating state.
+    events(db, now + timedelta(days=2), 30)
+    flagged = inputs(db, goal)
+    assert flagged["unresolved_calendar"] is True
+    assert scalar(db, "SELECT count(*) FROM calendar_bookings") == 0
+    assert scalar(db, "SELECT checks_used FROM task_goals") == 0
+    assert scalar(db, "SELECT count(*) FROM events WHERE starts_at IS NOT NULL") == 0

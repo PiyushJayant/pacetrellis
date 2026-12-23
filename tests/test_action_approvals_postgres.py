@@ -171,3 +171,54 @@ def test_concurrent_retries_commit_only_one_effect(db):
         assert [result.result() for result in results] == [dict(proposal, state="approved")] * 2
     assert scalar(db, "SELECT count(*) FROM activity_events WHERE event_type='task_completed'") == 1
     assert scalar(db, "SELECT count(*) FROM action_approvals WHERE state='approved'") == 1
+
+
+def test_five_minute_expiry_edit_then_undo_and_competing_approve_decline(db):
+    from datetime import datetime, timedelta
+
+    database = scalar(db, "SELECT current_database()")
+    ident = task(db)
+    original_title = scalar(db, "SELECT title FROM tasks WHERE id=%s", (ident,))
+    before = scalar(db, "SELECT clock_timestamp()")
+    proposal = invoke(
+        db, "propose", {"operation": "update_task_status", "ids": [ident], "status": "done"}
+    )
+    after = scalar(db, "SELECT clock_timestamp()")
+    expiry = datetime.fromisoformat(proposal["expires_at"])
+
+    assert before <= expiry - timedelta(minutes=5) <= after
+
+    # Edit followed by undo changes the physical row version and invalidates pending consent.
+    db.cursor().execute("UPDATE tasks SET title='Temp edit' WHERE id=%s", (ident,))
+    db.cursor().execute("UPDATE tasks SET title=%s WHERE id=%s", (original_title, ident))
+    db.commit()
+    assert invoke(db, "approve", decide(proposal)) == {"error": "conflict"}
+    assert scalar(db, "SELECT status FROM tasks WHERE id=%s", (ident,)) == "pending"
+
+    # Fresh proposal: race approve vs decline across two independent connections.
+    fresh = invoke(
+        db, "propose", {"operation": "delete_task", "ids": [ident]}
+    )
+    approve_payload = decide(fresh, "APPROVE")
+    decline_payload = decide(fresh, "DECLINE")
+    barrier = Barrier(2, timeout=20)
+
+    def submit(verb, data):
+        with closing(connect(database)) as worker:
+            worker.cursor().execute("SET LOCAL statement_timeout='10s'")
+            barrier.wait()
+            return invoke(worker, verb, data)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_yes = pool.submit(submit, "approve", approve_payload)
+        f_no = pool.submit(submit, "decline", decline_payload)
+        yes_res, no_res = f_yes.result(), f_no.result()
+
+    outcomes = [yes_res, no_res]
+    assert outcomes.count({"error": "conflict"}) == 1
+    winner, = [r for r in outcomes if "state" in r]
+    if winner["state"] == "approved":
+        assert scalar(db, "SELECT count(*) FROM tasks WHERE id=%s", (ident,)) == 0
+    else:
+        assert winner["state"] == "declined"
+        assert scalar(db, "SELECT count(*) FROM tasks WHERE id=%s", (ident,)) == 1
