@@ -59,7 +59,7 @@ Completion and cancellation separately stop future dispatch. A changed task, cal
 
 ## Reproduction and evidence boundaries
 
-Use the [PowerShell sequence](IMPLEMENTATION_PHASES.md#local-acceptance-sequence). The development interpreter was a verified isolated Python 3.12.16 installation. The original checkout environment was left intact. An independent fresh virtual environment passed installation of `requirements-dev.txt`, direct pin validation and `pip check`. Only disposable PowerShell processes received test settings. The five `TEST_POSTGRES_*` variables pointed to a private loopback PostgreSQL 18 cluster. Use one database suite at a time. Credentials and private deployment files do not belong in this record.
+The [current release sequence](IMPLEMENTATION_PHASES.md#local-acceptance-sequence) requires CPython 3.15. The results here are historical. The development interpreter was a verified isolated Python 3.12.16 installation. The original checkout environment was left intact. An independent fresh virtual environment passed installation of `requirements-dev.txt`, direct pin validation and `pip check`. Only disposable PowerShell processes received test settings. The five `TEST_POSTGRES_*` variables pointed to a private loopback PostgreSQL 18 cluster. Use one database suite at a time. Credentials and private deployment files do not belong in this record.
 
 The following commands describe the local checks. Resolve `$python` to the verified interpreter, use a fresh disposable database and set `TEST_CHROMIUM` to an installed browser in that process. Stop on any nonzero exit code. The Windows suite used Chromium headless shell 1243. The standalone browser check also ran with installed Chrome.
 
@@ -70,7 +70,7 @@ function New-PytestScratchPath {
     return $base
 }
 & $python -m pip check
-& $python -m setup.verify_environment
+& $python -m setup.verify_environment --expected 3.12
 & $python -B -m pytest -p no:cacheprovider -o 'addopts=-q' --tb=short -ra --basetemp (New-PytestScratchPath) tests/test_console_browser.py
 & $python -m ruff check .
 & $python -m mypy main.py productivity_intelligence setup

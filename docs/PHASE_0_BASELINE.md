@@ -1,5 +1,7 @@
 # Phase 0 release baseline
 
+**Current target** · [Item 0.3](IMPLEMENTATION_PHASES.md#phase-0--fix-the-release-baseline) uses CPython 3.15 and separate 3.11–3.14 compatibility checks. The 3.11 results and image tags below describe earlier revisions. See the [ledger](RELEASE_READINESS.md) for the new qualification status.
+
 **HOLD (pending independent review and sign-off) · Offline only · 22 December 2026.**
 Release engineering owns 0.1 and 0.2. The
 [completion plan](IMPLEMENTATION_PHASES.md#local-acceptance-sequence) requires

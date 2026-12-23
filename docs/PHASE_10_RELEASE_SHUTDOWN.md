@@ -52,10 +52,10 @@ Verified across [stage_gate.py](../setup/stage_gate.py), [rollout.py](../setup/r
 
 | Area | CI coverage | Gap / Phase 11.1 flag |
 |---|---|---|
-| Python pins, lint, types, tests | Python 3.11, `pip check`, `verify_environment`, Ruff, mypy, full pytest with PG 16 + headless Chrome. | Matches offline suite. |
-| Dependency advisories | `pip-audit -r requirements.txt` only ([ci.yml:63](../.github/workflows/ci.yml#L63)). | Does **not** audit `requirements-migrate.txt` or `requirements-setup.txt`; flagged for Phase 11.1. |
+| Python pins, lint, types, tests | CPython 3.15 for release and 3.11–3.14 for compatibility. Each checks the interpreter, pins, Ruff, mypy, full pytest with PG 16 and headless Chrome. | Record results for each interpreter independently. Keep missing wheels or interpreters blocked. |
+| Dependency advisories | CI specifies `pip-audit -r requirements-dev.txt`, including runtime, setup and migration pins. | Local qualification requires a complete offline advisory database. |
 | Secret, shell, YAML checks | ShellCheck (`./setup ./cleanup`), Gitleaks, 8 YAML files. | Matches offline suite. |
-| Local container images (4) | Builds all 4 Dockerfiles, but inspects **only** `productivity-intelligence:test` and `productivity-migrate:test` ([ci.yml:82-97](../.github/workflows/ci.yml#L82-L97)). | Does **not** inspect `productivity-toolbox:test` or `productivity-dispatch-toolbox:test` manifests or `.env` exclusion; flagged for Phase 11.1. |
+| Local container images (4) | The release job specifies all four builds and [inspections](../setup/image_contract.py), including both Toolbox manifests. Both Python builds target `python:3.15-slim`. | Require actual local builds and inspections before sign-off. |
 | External assurance | None (unsigned local builds, no hosted provenance/SBOM). | Flagged for Phase 11.1 / 11.2. |
 
 ### Offline verification record · 23 December 2026

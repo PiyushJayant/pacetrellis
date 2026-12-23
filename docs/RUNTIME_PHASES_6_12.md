@@ -26,9 +26,10 @@ Use full mode with Identity Platform authentication and an active owner, admin o
 
 ## Validate offline
 
-Use an isolated local PostgreSQL instance as described in the [task runbook](PERSISTENT_TASKS.md). The integration fixtures create and drop temporary databases and roles. Run from the repository root with Python 3.11 or later and the development dependencies.
+Follow the [offline acceptance sequence](IMPLEMENTATION_PHASES.md#local-acceptance-sequence) with CPython 3.15 and the development dependencies. Use an isolated local PostgreSQL instance as described in the [task runbook](PERSISTENT_TASKS.md). The integration fixtures create and drop temporary databases and roles. Use explicit version checks in separate 3.11–3.14 compatibility runs.
 
 ```bash
+python -I -B setup/check_python.py
 python -m ruff check .
 python -m mypy main.py productivity_intelligence setup
 python -m pip check

@@ -74,8 +74,10 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.11'
+          python-version: '3.15'
           cache: pip
+      - name: Check release interpreter before installing deployment dependencies
+        run: python -I -B setup/check_python.py
       - name: Install deployment dependencies
         run: python -m pip install -r requirements-setup.txt
       - name: Require the approved build ID

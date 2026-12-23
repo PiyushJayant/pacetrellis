@@ -10,6 +10,11 @@ permissions:
 
 jobs:
   test:
+    name: Python ${{ matrix.python-version }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.15', '3.14', '3.13', '3.12', '3.11']
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -36,13 +41,14 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.11'
+          python-version: ${{ matrix.python-version }}
           cache: pip
-      - run: pip install -r requirements-dev.txt
+      - run: python -I -B setup/check_python.py --expected "${{ matrix.python-version }}"
+      - run: python -m pip install -r requirements-dev.txt
       - run: python -m pip check
-      - run: python -m setup.verify_environment
+      - run: python -m setup.verify_environment --expected "${{ matrix.python-version }}"
       - run: ruff check .
-      - run: mypy main.py productivity_intelligence setup
+      - run: mypy --python-version "${{ matrix.python-version }}" main.py productivity_intelligence setup
       - name: Run regression suite with headless Chrome
         run: |
           TEST_CHROMIUM="$(command -v google-chrome)"
@@ -51,6 +57,7 @@ jobs:
       - name: Build offline Phase 3 delivery evidence
         run: python -m setup.phase3_validate --evidence phase3-evidence.json
       - name: Publish Phase 3 delivery evidence
+        if: matrix.python-version == '3.15'
         uses: actions/upload-artifact@v6
         with:
           name: phase3-delivery-evidence
@@ -63,26 +70,35 @@ jobs:
         # The development requirements include all three deployment requirement sets.
         run: pip-audit -r requirements-dev.txt
       - name: ShellCheck
+        if: matrix.python-version == '3.15'
         uses: ludeeus/action-shellcheck@2.0.0
         with:
           scandir: './setup ./cleanup'
       - name: Secret scan
+        if: matrix.python-version == '3.15'
         uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ github.token }}
       - name: Parse deployment YAML
+        if: matrix.python-version == '3.15'
         run: >-
           python -c "from pathlib import Path; import yaml;
           files=list(Path('.').glob('*.yaml'))+list(Path('.github/workflows').glob('*.yml'))+list(Path('mcp_toolbox').glob('*.yaml'));
           [yaml.safe_load(p.read_text()) for p in files];
           print(f'validated {len(files)} YAML files')"
       - run: docker build -t productivity-intelligence:test .
+        if: matrix.python-version == '3.15'
       - run: docker build -f Dockerfile.toolbox -t productivity-toolbox:test .
+        if: matrix.python-version == '3.15'
       - run: docker build -f Dockerfile.dispatch-toolbox -t productivity-dispatch-toolbox:test .
+        if: matrix.python-version == '3.15'
       - run: docker build -f Dockerfile.migrate -t productivity-migrate:test .
+        if: matrix.python-version == '3.15'
       - name: Inspect all four local images without running them
+        if: matrix.python-version == '3.15'
         run: python -m setup.image_contract
       - name: Check migration imports and the runtime migration manifest without network access
+        if: matrix.python-version == '3.15'
         run: |
           expected="$(python -c 'from pathlib import Path; from setup.migration_runner import discover_migrations, migration_manifest_sha256; print(migration_manifest_sha256(discover_migrations(Path("setup"))))')"
           docker run --rm --pull=never --network none productivity-migrate:test -B -c '
@@ -92,3 +108,12 @@ jobs:
           from setup.migration_runner import discover_migrations, migration_manifest_sha256
           if migration_manifest_sha256(discover_migrations(Path("setup"))) != sys.argv[1]:
               raise SystemExit("Migration manifest mismatch")' "$expected"
+
+  # Keep the existing required check tied to the complete matrix.
+  all-python-versions:
+    name: test
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.test.result }}" = "success"

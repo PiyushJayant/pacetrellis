@@ -6,10 +6,13 @@ import argparse
 import ast
 import hashlib
 import json
+import platform
 import re
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+from setup.check_python import check_runtime
 from setup.dr_contract import DrPlan
 from setup.load_test import LoadTestContract
 from setup.migration_runner import discover_migrations, migration_manifest_sha256
@@ -71,6 +74,8 @@ def build_evidence(root: Path) -> dict[str, object]:
         "schema_version": 1,
         "evidence_type": "phase3_offline_release_contract",
         "generated_at": datetime.now(UTC).isoformat(),
+        "python_version": platform.python_version(),
+        "python_role": check_runtime(f"{sys.version_info.major}.{sys.version_info.minor}"),
         "cloud_accessed": False,
         "cloud_change_performed": False,
         "status": "pass",

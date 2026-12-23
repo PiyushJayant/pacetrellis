@@ -34,7 +34,7 @@ Development and CI do not need a cloud project for the offline suite. See [local
 - A billing-enabled Google Cloud project.
 - Permissions to administer IAM, AlloyDB, Cloud Run, networking, Secret Manager,
   BigQuery, Artifact Registry, Cloud Build, Monitoring, and billing budgets.
-- `gcloud`, `bq`, `curl`, Git, Bash, and Python 3.11.
+- `gcloud`, `bq`, `curl`, Git, Bash, and stable CPython 3.15.
 - The active gcloud project must exactly match `GOOGLE_CLOUD_PROJECT`.
 
 Create the one local environment file:
@@ -72,24 +72,28 @@ in `.env`.
 
 ## Local validation
 
-```bash
-python3.11 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements-dev.txt
+The release target is CPython 3.15. Use the [offline acceptance sequence](docs/IMPLEMENTATION_PHASES.md#local-acceptance-sequence) for isolation, fixture ownership and cleanup. The compatibility checks cover 3.11 through 3.14 independently. A passing compatibility run cannot qualify a release.
 
+Select an installed interpreter explicitly. On Windows, use the full path to the installed 3.15 executable if `python` selects another version. Use the new environment's `Scripts\python.exe` for each command. The operator scripts prefer a checkout's existing `.venv`, so verify that interpreter separately before any future authorized operation.
+
+In a disposable Bash session with a new environment path and a local wheel directory, start with these checks.
+
+```bash
+set -eu
+python3.15 -m venv "${VENV_DIR:?set a fresh temporary path}"
+source "$VENV_DIR/bin/activate"
+python -I -B setup/check_python.py
+python -m unittest discover -s tests -p test_python_baseline.py
+python -m pip install --no-index --find-links "${WHEEL_DIR:?set the local wheel directory}" --only-binary=:all: -r requirements-dev.txt
 python -m pip check
 python -m setup.verify_environment
 python -m ruff check .
 python -m mypy main.py productivity_intelligence setup
-python -m pytest -ra
-python setup/evaluate_contracts.py
-python -m setup.phase3_validate
-pip-audit -r requirements.txt
 ```
 
-During the freeze use the [offline acceptance sequence](docs/IMPLEMENTATION_PHASES.md#local-acceptance-sequence) with cached dependencies and a disposable PostgreSQL database. Set `TEST_CHROMIUM` to a headless Chrome executable to include the browser suite. Unit tests disable dotenv loading. Provider transports and embedding functions are simulated locally.
+Continue with checkpoints 2–5 of the plan for PostgreSQL, headless Chrome, pytest, evaluation, contract checks, offline audit and cleanup. The [interpreter check](setup/check_python.py) defaults to the release version. In a compatibility environment, use the same explicit minor for both checks, for example `python -I -B setup/check_python.py --expected 3.13` and `python -m setup.verify_environment --expected 3.13`.
 
-Container validation
+Container build references for a separately authorized build environment. During the freeze use only local cached images and dependencies with network access disabled.
 
 ```bash
 docker build -t productivity-intelligence:test .

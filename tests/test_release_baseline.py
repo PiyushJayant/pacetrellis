@@ -1,16 +1,67 @@
+import platform
 import shutil
 from pathlib import Path
 
 import pytest
+import yaml
 from migration_fixtures import MERGED_BASELINES, FakeCursor
 
-from setup import verify_environment
+from setup import check_python, verify_environment
 from setup.migration_runner import (
     apply_migrations,
     discover_migrations,
     migration_manifest_sha256,
     plan_migrations,
 )
+
+
+def test_ci_requires_every_python_lane_and_only_publishes_baseline_evidence():
+    workflows = Path(".github/workflows")
+    jobs = yaml.safe_load((workflows / "ci.yml").read_text(encoding="utf-8"))["jobs"]
+    ci = jobs["test"]
+    gate = jobs["all-python-versions"]
+    assert gate["name"] == gate["needs"] == "test"
+    assert gate["if"] == "always()"
+    assert gate["steps"] == [{"run": 'test "${{ needs.test.result }}" = "success"'}]
+    baseline = check_python.BASELINE
+    assert ci["strategy"]["matrix"]["python-version"] == [baseline, *check_python.COMPATIBILITY]
+    assert ci["strategy"]["fail-fast"] is False
+    assert not ci.get("continue-on-error")
+    steps = ci["steps"]
+    selected = "${{ matrix.python-version }}"
+    setup, = [s for s in steps if s.get("uses", "").startswith("actions/setup-python@")]
+    assert setup["with"]["python-version"] == selected
+    commands = [
+        s.get("run", "") for s in steps if not s.get("if") and not s.get("continue-on-error")
+    ]
+    check = f'python -I -B setup/check_python.py --expected "{selected}"'
+    assert commands.index(check) < commands.index("python -m pip install -r requirements-dev.txt")
+    assert "python -m pip check" in commands
+    assert f'python -m setup.verify_environment --expected "{selected}"' in commands
+    assert any("python -m pytest" in cmd for cmd in commands)
+    upload, = [s for s in steps if s.get("uses", "").startswith("actions/upload-artifact@")]
+    assert upload["if"] == f"matrix.python-version == '{baseline}'"
+
+
+def test_protected_workflow_checks_baseline_before_installation():
+    path = Path(".github/workflows/phase5-cloud-validation.yml")
+    jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+    steps = jobs["approved-cloud-change"]["steps"]
+    setup, = [s for s in steps if s.get("uses", "").startswith("actions/setup-python@")]
+    assert setup["with"]["python-version"] == check_python.BASELINE
+    commands = [s.get("run") for s in steps if not s.get("if")]
+    assert commands.index("python -I -B setup/check_python.py") < commands.index(
+        "python -m pip install -r requirements-setup.txt"
+    )
+
+
+def test_offline_contract_records_runtime_and_role():
+    from setup.phase3_validate import build_evidence
+
+    payload = build_evidence(Path("."))
+    minor = platform.python_version().rsplit(".", 1)[0]
+    assert payload["python_version"] == platform.python_version()
+    assert payload["python_role"] == check_python.check_runtime(minor)
 
 
 def test_merged_runtime_history_is_immutable():
