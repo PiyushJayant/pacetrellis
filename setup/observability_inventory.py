@@ -139,7 +139,10 @@ def gcloud_json(arguments: list[str]) -> Any:
         result = subprocess.run(
             [shutil.which("gcloud.cmd") or "gcloud", *arguments, "--format=json"],
             check=True, capture_output=True, text=True, timeout=60,
-            env={k: v for k, v in os.environ.items() if k != "SMOKE_ID_TOKEN"},
+            env={
+                k: v for k, v in os.environ.items()
+                if k not in {"SMOKE_ID_TOKEN", "ASSISTANT_INVOKER_TOKEN"}
+            },
         )
         return json.loads(result.stdout)
     except (ValueError, OSError, subprocess.SubprocessError):

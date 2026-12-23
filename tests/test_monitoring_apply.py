@@ -104,6 +104,7 @@ def test_matching_controls_need_no_writes_and_are_reread(monkeypatch, offline, a
 def test_create_missing_resources_from_full_spec_in_dependency_order(monkeypatch, offline):
     expected = configure(monkeypatch)
     monkeypatch.setenv("SMOKE_ID_TOKEN", "private")
+    monkeypatch.setenv("ASSISTANT_INVOKER_TOKEN", "private-invoker")
     _, fetch, run = offline
     existing = {kind: [] for kind in expected}
     existing["channels"] = [dict(name=CHANNEL, enabled=True, verificationStatus="VERIFIED")]
@@ -114,6 +115,7 @@ def test_create_missing_resources_from_full_spec_in_dependency_order(monkeypatch
         assert args[1:4] and f"--project={PROJECT}" in args and "--quiet" in args
         assert kwargs["check"] and kwargs["capture_output"] and kwargs["timeout"] > 0
         assert "SMOKE_ID_TOKEN" not in kwargs["env"]
+        assert "ASSISTANT_INVOKER_TOKEN" not in kwargs["env"]
         operations.append(args[2])
         if args[2] == "metrics":
             row = config_file(args)

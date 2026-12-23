@@ -130,3 +130,28 @@ def test_disabled_channel_prevents_any_initial_install(expected):
     actual["channels"] = [{"name": CHANNEL, "enabled": False}]
     with pytest.raises(RuntimeError, match="channels:0:drift"):
         plan_changes("test-project", actual, expected)
+
+
+def test_gcloud_json_strips_tokens_and_redacts_errors(monkeypatch):
+    import subprocess
+
+    monkeypatch.setenv("SMOKE_ID_TOKEN", "secret-smoke")
+    monkeypatch.setenv("ASSISTANT_INVOKER_TOKEN", "secret-invoker")
+    seen = {}
+
+    def run(args, **kwargs):
+        seen["env"] = kwargs["env"]
+        return Mock(stdout='{"ok": true}')
+
+    monkeypatch.setattr(inventory.subprocess, "run", run)
+    assert inventory.gcloud_json(["logging", "metrics", "list"]) == {"ok": True}
+    assert "SMOKE_ID_TOKEN" not in seen["env"]
+    assert "ASSISTANT_INVOKER_TOKEN" not in seen["env"]
+
+    monkeypatch.setattr(
+        inventory.subprocess, "run",
+        Mock(side_effect=subprocess.CalledProcessError(1, ["cli"], stderr="secret-invoker")),
+    )
+    with pytest.raises(RuntimeError, match="Failed to read deployed monitoring inventory") as stop:
+        inventory.gcloud_json(["logging", "metrics", "list"])
+    assert "secret-invoker" not in str(stop.value) and stop.value.__cause__ is None

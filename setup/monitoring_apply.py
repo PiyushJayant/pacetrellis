@@ -38,7 +38,10 @@ def _execute(project: str, change: Change, directory: Path) -> None:
     try:
         subprocess.run(
             args, check=True, capture_output=True, timeout=90,
-            env={k: v for k, v in os.environ.items() if k != "SMOKE_ID_TOKEN"},
+            env={
+                k: v for k, v in os.environ.items()
+                if k not in {"SMOKE_ID_TOKEN", "ASSISTANT_INVOKER_TOKEN"}
+            },
         )
     except (OSError, subprocess.SubprocessError):
         operation = " ".join(change.args[:3])
