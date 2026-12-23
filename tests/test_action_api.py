@@ -74,6 +74,8 @@ def test_authenticated_chat_can_only_propose(service, name, field):
     ("delete_notes", {"note_ids": ",".join(str(i) for i in range(1, 34))}),
     ("delete_note", {"note_id": 9, "owner_id": str(uuid4())}),
     ("update_task_status", {"task_id": 9, "status": "done and delete"}),
+    ("update_task_status", {"task_id": 9, "status": "done", "confirmation": "APPROVE"}),
+    ("delete_task", {"task_id": 9, "confirmation": "APPROVE"}),
     ("update_tasks_status", {"task_ids": "1, 2", "status": "done", "key": KEY}),
 ])
 def test_invalid_targets_never_execute(service, name, args):

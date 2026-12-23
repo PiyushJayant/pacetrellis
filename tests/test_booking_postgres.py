@@ -402,3 +402,47 @@ def test_competing_legacy_decisions_choose_only_one_occurrence(db):
     winner, = [request for request, reply in outcomes if reply.get("resolved") is True]
     assert booking(db, "resolve", winner)["resolved"]
     assert scalar(db, "SELECT starts_at FROM events") == datetime.fromisoformat(winner["start"])
+
+
+def test_competing_booking_approve_vs_decline_and_cross_tenant_legacy_isolation(db, start):
+    database = scalar(db, "SELECT current_database()")
+    proposal = booking(db, "propose", slot(start))
+    yes_payload = approval(proposal)
+    no_payload = {"booking_id": proposal["booking_id"], "key": key(), "confirmation": "DECLINE"}
+    race = Barrier(2, timeout=20)
+
+    def decide(verb, data):
+        with closing(connect(database)) as worker:
+            worker.cursor().execute("SET LOCAL statement_timeout='10s'")
+            race.wait()
+            return booking(worker, verb, data)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_yes = pool.submit(decide, "approve", yes_payload)
+        f_no = pool.submit(decide, "decline", no_payload)
+        outcomes = [f_yes.result(), f_no.result()]
+    assert outcomes.count(CONFLICT) == 1
+    winner, = [item for item in outcomes if "state" in item]
+    expected_events = 1 if winner["state"] == "approved" else 0
+    assert scalar(db, "SELECT count(*) FROM events") == expected_events
+
+    # Same OWNER subject in a second tenant cannot see or resolve TENANT's legacy events.
+    events(db, start + timedelta(hours=3), 30)
+    legacy_row, = booking(db, "legacy", {})["events"]
+    other_tenant = key()
+    db.cursor().execute("INSERT INTO tenants(id,name) VALUES (%s,'second')", (other_tenant,))
+    db.cursor().execute(
+        "INSERT INTO tenant_memberships(tenant_id,subject_id,role) VALUES (%s,%s,'owner')",
+        (other_tenant, OWNER),
+    )
+    db.commit()
+    assert booking(db, "legacy", {}, tenant=other_tenant)["events"] == []
+    resolve_req = {
+        "event_id": legacy_row["event_id"],
+        "version": legacy_row["version"],
+        "start": legacy_row["wall_time"] + "Z",
+        "timezone": "UTC",
+        "confirmation": "CONFIRM_TIMEZONE",
+    }
+    assert booking(db, "resolve", resolve_req, tenant=other_tenant) == ABSENT
+    assert booking(db, "legacy", {})["events"][0]["event_id"] == legacy_row["event_id"]
