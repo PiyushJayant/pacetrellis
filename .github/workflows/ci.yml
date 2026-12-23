@@ -20,16 +20,18 @@ jobs:
       postgres:
         image: postgres:16-alpine
         env:
+          POSTGRES_DB: postgres
+          POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
         ports:
-          - 5432:5432
+          - '127.0.0.1:5432:5432'
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
     env:
-      TEST_POSTGRES_HOST: localhost
+      TEST_POSTGRES_HOST: 127.0.0.1
       TEST_POSTGRES_PORT: 5432
       TEST_POSTGRES_DATABASE: postgres
       TEST_POSTGRES_USER: postgres
@@ -50,10 +52,24 @@ jobs:
       - run: ruff check .
       - run: mypy --python-version "${{ matrix.python-version }}" main.py productivity_intelligence setup
       - name: Run regression suite with headless Chrome
+        shell: bash
+        env:
+          POSTGRES_ID: ${{ job.services.postgres.id }}
+          PYTHON_DOTENV_DISABLED: '1'
         run: |
+          set -euo pipefail
           TEST_CHROMIUM="$(command -v google-chrome)"
+          [[ -f "$TEST_CHROMIUM" && -x "$TEST_CHROMIUM" ]]
           export TEST_CHROMIUM
-          python -m pytest
+          # The SQL tests create databases and roles. Require this job's service on loopback.
+          [[ "$TEST_POSTGRES_HOST" == 127.0.0.1 && "$TEST_POSTGRES_PORT" == 5432 ]]
+          [[ "$TEST_POSTGRES_DATABASE" == postgres && "$TEST_POSTGRES_USER" == postgres ]]
+          [[ "$TEST_POSTGRES_PASSWORD" == postgres ]]
+          [[ "$(docker inspect --format '{{.State.Health.Status}}' "${POSTGRES_ID:?}")" == healthy ]]
+          [[ "$(docker port "$POSTGRES_ID" 5432/tcp)" == "$TEST_POSTGRES_HOST:$TEST_POSTGRES_PORT" ]]
+          scratch="$(mktemp -d "${RUNNER_TEMP:?}/pytest.XXXXXXXX")"
+          trap 'rm -rf -- "$scratch"' EXIT
+          python -m pytest -ra --basetemp "$scratch/tests" -p setup.ci_pytest
       - name: Build offline Phase 3 delivery evidence
         run: python -m setup.phase3_validate --evidence phase3-evidence.json
       - name: Publish Phase 3 delivery evidence
@@ -69,11 +85,14 @@ jobs:
       - name: Audit development, runtime, setup and migration dependencies
         # The development requirements include all three deployment requirement sets.
         run: pip-audit -r requirements-dev.txt
-      - name: ShellCheck
+      - name: Validate shell scripts and console JavaScript
         if: matrix.python-version == '3.15'
-        uses: ludeeus/action-shellcheck@2.0.0
-        with:
-          scandir: './setup ./cleanup'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for script in setup/*.sh cleanup/*.sh; do bash -n "$script"; done
+          shellcheck -x setup/*.sh cleanup/*.sh
+          node --check productivity_intelligence/console/console.js
       - name: Secret scan
         if: matrix.python-version == '3.15'
         uses: gitleaks/gitleaks-action@v3

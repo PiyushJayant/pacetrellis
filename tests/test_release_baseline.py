@@ -1,12 +1,13 @@
 import platform
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
 from migration_fixtures import MERGED_BASELINES, FakeCursor
 
-from setup import check_python, verify_environment
+from setup import check_python, ci_pytest, verify_environment
 from setup.migration_runner import (
     apply_migrations,
     discover_migrations,
@@ -38,9 +39,74 @@ def test_ci_requires_every_python_lane_and_only_publishes_baseline_evidence():
     assert commands.index(check) < commands.index("python -m pip install -r requirements-dev.txt")
     assert "python -m pip check" in commands
     assert f'python -m setup.verify_environment --expected "{selected}"' in commands
-    assert any("python -m pytest" in cmd for cmd in commands)
+    regression, = [s for s in steps if "python -m pytest" in s.get("run", "")]
+    run = regression["run"]
+    assert run in commands and regression["shell"] == "bash"
+    assert regression["env"]["POSTGRES_ID"] == "${{ job.services.postgres.id }}"
+    assert ci["services"]["postgres"]["ports"] == ["127.0.0.1:5432:5432"]
+    checks = [
+        '[[ -f "$TEST_CHROMIUM" && -x "$TEST_CHROMIUM" ]]',
+        'docker port "$POSTGRES_ID" 5432/tcp',
+        'scratch="$(mktemp -d "${RUNNER_TEMP:?}/pytest.XXXXXXXX")"',
+        """trap 'rm -rf -- "$scratch"' EXIT""",
+        'python -m pytest -ra --basetemp "$scratch/tests" -p setup.ci_pytest',
+    ]
+    assert [run.index(check) for check in checks] == sorted(run.index(check) for check in checks)
     upload, = [s for s in steps if s.get("uses", "").startswith("actions/upload-artifact@")]
     assert upload["if"] == f"matrix.python-version == '{baseline}'"
+    syntax, = [s for s in steps if "shellcheck" in s.get("run", "")]
+    assert syntax["if"] == upload["if"]
+    assert 'for script in setup/*.sh cleanup/*.sh; do bash -n "$script"' in syntax["run"]
+    assert "shellcheck -x setup/*.sh cleanup/*.sh" in syntax["run"]
+    assert "node --check productivity_intelligence/console/console.js" in syntax["run"]
+
+
+@pytest.mark.parametrize("case", [
+    "complete", "empty", "no_browser", "no_sql", "collection_skip", "deselected",
+    "skipped", "missing_report", "duplicate_report", "failed",
+])
+def test_ci_requires_complete_successful_reports(tmp_path, case):
+    suite = ci_pytest.RequiredSuite()
+    session = SimpleNamespace(
+        items=[], config=SimpleNamespace(rootpath=tmp_path), exitstatus=pytest.ExitCode.OK
+    )
+    for name, missing in (("console_browser", "no_browser"), ("release_postgres", "no_sql")):
+        if case in ("empty", missing):
+            continue
+        path = tmp_path / "tests" / f"test_{name}.py"
+        item = SimpleNamespace(path=path, nodeid=f"{name}::test_example")
+        session.items.append(item)
+        for phase in ("setup", "call", "teardown"):
+            if case == "missing_report" and phase == "call":
+                continue
+            report = SimpleNamespace(
+                nodeid=item.nodeid, when=phase, passed=case != "skipped" or phase != "setup"
+            )
+            suite.pytest_runtest_logreport(report)
+            if case == "duplicate_report" and phase == "call":
+                suite.pytest_runtest_logreport(report)
+    if case == "failed":
+        session.exitstatus = pytest.ExitCode.INTERRUPTED
+    suite.pytest_collectreport(SimpleNamespace(passed=case != "collection_skip"))
+    suite.pytest_deselected(session.items if case == "deselected" else [])
+    suite.pytest_sessionfinish(session, session.exitstatus)
+    assert session.exitstatus == {
+        "complete": pytest.ExitCode.OK,
+        "failed": pytest.ExitCode.INTERRUPTED,
+    }.get(case, pytest.ExitCode.TESTS_FAILED)
+
+
+def test_ci_counts_parent_call_once_and_still_rejects_skipped_subtests(monkeypatch):
+    class Subtest(SimpleNamespace):
+        pass
+
+    suite = ci_pytest.RequiredSuite()
+    with monkeypatch.context() as patch:
+        patch.setattr(pytest, "SubtestReport", Subtest, raising=False)
+        suite.pytest_runtest_logreport(Subtest(nodeid="parent", when="call", passed=True))
+        assert not suite.passed and not suite.incomplete
+        suite.pytest_runtest_logreport(Subtest(nodeid="parent", when="call", passed=False))
+        assert suite.incomplete
 
 
 def test_protected_workflow_checks_baseline_before_installation():
