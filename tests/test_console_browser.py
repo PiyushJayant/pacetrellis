@@ -703,3 +703,29 @@ def test_legacy_time_requires_explicit_zone_offset_and_confirmation(tmp_path):
     check(!list.childElementCount && list.hidden && !el('description').textContent,
       'retained calendar data on sign-out');
     """)
+
+
+def test_error_focus_and_live_status_announcements(tmp_path):
+    run_console(tmp_path, """
+    check(el('notice').getAttribute('role') === 'status'
+      && el('notice').getAttribute('aria-live') === 'polite', 'missing notice live region');
+    check(el('reply').getAttribute('aria-live') === 'polite'
+      && el('reply').getAttribute('aria-atomic') === 'true', 'missing reply live region');
+    await signIn();
+    await click('new');
+    el('outcome').value = 'Focus check';
+    el('ids').value = '1, 1';
+    el('deadline').value = '2030-02-12T12:30';
+    el('new-goal').requestSubmit();
+    check(el('create').open && el('create').querySelector('[role=alert]').textContent,
+      'missing duplicate-ID error alert inside create dialog');
+    check(el('ids').value === '1, 1', 'lost user input on validation error');
+    el('create').querySelector('[data-dismiss]').click();
+    routes['/api/console/overview'] = new Response('internal detail', {status: 503});
+    el('refresh').focus();
+    await click('refresh');
+    check(el('notice').classList.contains('error')
+      && el('notice').textContent.includes('unavailable')
+      && !el('notice').textContent.includes('internal detail'), 'unsanitized 503 notice');
+    check(document.activeElement === el('refresh'), 'lost keyboard focus after refresh error');
+    """)

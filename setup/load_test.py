@@ -269,7 +269,8 @@ def main() -> None:
     if not verified:
         result["status"] = "fail"
         violations = result["violations"]
-        assert isinstance(violations, list)
+        if not isinstance(violations, list):
+            raise RuntimeError("Invalid load test violations structure")
         violations.append("fixture_size")
     result.update({
         "project": args.project, "region": args.region, "reporting_timezone": timezone,

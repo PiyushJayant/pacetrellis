@@ -41,6 +41,19 @@ def create_bindings(identity: dict[str, str]) -> dict[str, str]:
     }
 
 
+def _require(condition: bool, message: str) -> None:
+    if not condition:
+        raise RuntimeError(message)
+
+
+def _sanitize_error(exc: BaseException, secrets: tuple[str, ...] = ()) -> str:
+    text = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+    for secret in secrets:
+        if secret:
+            text = text.replace(secret, "[REDACTED]")
+    return text[:300]
+
+
 def decode_rows(value: str) -> list[dict[str, Any]]:
     decoded = json.loads(value)
     if decoded is None:
@@ -52,7 +65,7 @@ def decode_rows(value: str) -> list[dict[str, Any]]:
         return [decoded]
     if isinstance(decoded, list):
         return decoded
-    raise AssertionError(f"unexpected Toolbox response type: {type(decoded).__name__}")
+    raise RuntimeError(f"unexpected Toolbox response type: {type(decoded).__name__}")
 
 
 def identity_token(service_account: str, audience: str) -> str:
@@ -147,6 +160,8 @@ def verify_chat_tool_completion(
     )
     invoker_kwargs = {"invoker_token": invoker_token} if invoker_token else {}
     request_json(session_url, method="POST", payload={}, token=token, **invoker_kwargs)
+    primary_error: BaseException | None = None
+    cleanup_error: BaseException | None = None
     try:
         events = request_json(
             f"{assistant_url.rstrip('/')}/run",
@@ -184,8 +199,29 @@ def verify_chat_tool_completion(
         violations = validate_visible_response(agent, final_text)
         if violations:
             raise RuntimeError(f"Chat response contract violations: {violations}")
+    except BaseException as exc:
+        primary_error = exc
     finally:
-        request_json(session_url, method="DELETE", token=token, **invoker_kwargs)
+        try:
+            request_json(session_url, method="DELETE", token=token, **invoker_kwargs)
+        except Exception as exc:
+            cleanup_error = exc
+    secrets = (token, invoker_token)
+    if primary_error is not None and cleanup_error is not None:
+        raise RuntimeError(
+            f"Chat smoke failed ({_sanitize_error(primary_error, secrets)}) "
+            f"and session cleanup failed ({type(cleanup_error).__name__})"
+        ) from None
+    if primary_error is not None:
+        if isinstance(primary_error, (KeyboardInterrupt, SystemExit)):
+            raise primary_error
+        raise RuntimeError(
+            f"Chat smoke failed ({_sanitize_error(primary_error, secrets)})"
+        ) from None
+    if cleanup_error is not None:
+        raise RuntimeError(
+            f"Chat smoke session cleanup failed ({type(cleanup_error).__name__})"
+        ) from None
 
 
 def main() -> None:
@@ -247,6 +283,12 @@ def main() -> None:
     headers = {"Authorization": f"Bearer {token}"}
     client = ToolboxSyncClient(args.toolbox_url, client_headers=headers)
     task_id = note_id = event_id = None
+    primary_error: BaseException | None = None
+    cleanup_errors: list[str] = []
+    secrets = (
+        user_token, invoker_token, token, os.environ.get("PSEUDONYMIZATION_KEY", ""),
+    )
+    checks = "Task CRUD, deletion-safe live analytics, semantic notes, and calendar"
     try:
         create_task = client.load_tool("create_task", bound_params=bound_create)
         update_task = client.load_tool(
@@ -269,11 +311,21 @@ def main() -> None:
                 due_at=deadline_utc,
             )
         )
+        _require(bool(task_rows), "create_task returned no rows")
         task_id = int(task_rows[0]["id"])
-        assert task_rows[0]["due_at_local"].endswith("16:00")
-        assert task_rows[0]["due_timezone"] == args.timezone
+        _require(
+            str(task_rows[0].get("due_at_local", "")).endswith("16:00"),
+            "task due_at_local did not match expected 16:00 local time",
+        )
+        _require(
+            task_rows[0].get("due_timezone") == args.timezone,
+            "task due_timezone did not match configured timezone",
+        )
         updated = decode_rows(update_task(task_id=task_id, status="done"))
-        assert updated and updated[0]["status"] == "done"
+        _require(
+            bool(updated) and updated[0].get("status") == "done",
+            "update_task_status did not persist status=done",
+        )
 
         note_rows = decode_rows(
             create_note(
@@ -282,12 +334,17 @@ def main() -> None:
                 tags="smoke,synthetic",
             )
         )
+        _require(bool(note_rows), "create_note returned no rows")
         note_id = int(note_rows[0]["id"])
         search_result = decode_rows(search_notes(query="nebula launch monitoring"))
-        assert any(int(row["id"]) == note_id for row in search_result)
+        _require(
+            any(int(row["id"]) == note_id for row in search_result),
+            "semantic note search did not return the created smoke note",
+        )
         if args.assistant_url:
             verify_chat_tool_completion(
-                args.assistant_url, marker, user_id=str(subject_id), token=user_token
+                args.assistant_url, marker, user_id=str(subject_id),
+                token=user_token, **invoker_kwargs,
             )
 
         event_date = deadline_local.date().isoformat()
@@ -300,13 +357,20 @@ def main() -> None:
                 description="Synthetic deployment verification record",
             )
         )
+        _require(bool(event_rows), "create_event returned no rows")
         event_id = int(event_rows[0]["id"])
         listed_events = decode_rows(list_events(date=event_date))
-        assert any(int(row["id"]) == event_id for row in listed_events)
+        _require(
+            any(int(row["id"]) == event_id for row in listed_events),
+            "list_events did not return the created smoke event",
+        )
 
         deleted_task_id = task_id
         deleted_task = decode_rows(delete_task(task_id=deleted_task_id))
-        assert deleted_task and int(deleted_task[0]["id"]) == deleted_task_id
+        _require(
+            bool(deleted_task) and int(deleted_task[0]["id"]) == deleted_task_id,
+            "delete_task did not return the deleted smoke task ID",
+        )
         task_id = None
 
         bq = bigquery.Client(project=args.project)
@@ -336,18 +400,16 @@ def main() -> None:
             if rows and (rows[0].event_count or 0) >= 2:
                 break
             if attempt == 5:
-                raise AssertionError(
+                raise RuntimeError(
                     "deleted task activity was not preserved through federation"
                 )
             time.sleep(5)
         missing = decode_rows(delete_task(task_id=deleted_task_id))
-        assert not missing, "deleting a nonexistent task must return an empty/not-found result"
-        checks = (
-            "Task CRUD, deletion-safe live analytics, semantic notes, and calendar"
-        )
+        _require(not missing, "deleting a nonexistent task must return an empty/not-found result")
         if args.assistant_url:
             checks += ", ADK tool execution, and final chat response"
-        print(f"[OK] {checks} smoke tests passed")
+    except BaseException as exc:
+        primary_error = exc
     finally:
         for tool_name, record_id in (
             ("delete_event", event_id),
@@ -360,9 +422,29 @@ def main() -> None:
                     client.load_tool(
                         tool_name, bound_params=bound_identity
                     )(**{id_parameter: record_id})
-                except Exception as exc:  # cleanup should not mask the primary result
-                    print(f"[WARN] Could not clean synthetic {tool_name}: {type(exc).__name__}")
-        client.close()
+                except Exception as exc:
+                    cleanup_errors.append(f"{tool_name}:{record_id}:{type(exc).__name__}")
+        try:
+            client.close()
+        except Exception as exc:
+            cleanup_errors.append(f"close:{type(exc).__name__}")
+
+    if primary_error is not None and cleanup_errors:
+        raise RuntimeError(
+            f"Smoke test failed ({_sanitize_error(primary_error, secrets)}) "
+            f"and cleanup failed ({', '.join(cleanup_errors)})"
+        ) from None
+    if primary_error is not None:
+        if isinstance(primary_error, (KeyboardInterrupt, SystemExit)):
+            raise primary_error
+        raise RuntimeError(
+            f"Smoke test failed ({_sanitize_error(primary_error, secrets)})"
+        ) from None
+    if cleanup_errors:
+        raise RuntimeError(
+            f"Smoke test checks ran, but cleanup failed ({', '.join(cleanup_errors)})"
+        )
+    print(f"[OK] {checks} smoke tests passed")
 
 
 if __name__ == "__main__":

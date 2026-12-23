@@ -29,23 +29,27 @@ pytestmark = pytest.mark.skipif(
 
 def bind_tools(monkeypatch, db):
     """Keep actual SQL and parameter ordering. Substitute only the private transport."""
+    import threading
+
     tools = yaml.safe_load(Path("mcp_toolbox/tools.yaml").read_text(encoding="utf-8"))["tools"]
+    lock = threading.Lock()
 
     def query(name, **params):
         names = [p["name"] for p in tools[name]["parameters"]]
         sql = tools[name]["statement"]
         for i in range(1, len(names) + 1):
             sql = sql.replace(f"${i}", "%s")
-        cursor = db.cursor()
-        cursor.execute("SET LOCAL ROLE productivity_app")
-        cursor.execute(sql, tuple(params[n] for n in names))
-        fields = [column[0] for column in cursor.description]
-        rows = [dict(zip(fields, row, strict=True)) for row in cursor.fetchall()]
-        for row in rows:
-            if isinstance(row.get("claim_id"), UUID):
-                row["claim_id"] = str(row["claim_id"])
-        db.commit()
-        return rows
+        with lock:
+            cursor = db.cursor()
+            cursor.execute("SET LOCAL ROLE productivity_app")
+            cursor.execute(sql, tuple(params[n] for n in names))
+            fields = [column[0] for column in cursor.description]
+            rows = [dict(zip(fields, row, strict=True)) for row in cursor.fetchall()]
+            for row in rows:
+                if isinstance(row.get("claim_id"), UUID):
+                    row["claim_id"] = str(row["claim_id"])
+            db.commit()
+            return rows
 
     def tool(name):
         def invoke(**params):
@@ -155,4 +159,199 @@ def test_three_exercises_by_friday(monkeypatch):
         assert denied.status_code == 403
         assert scalar(db, "SELECT count(*) FROM events") == 1
         assert scan(db) == []
+        client.close()
+
+
+def test_complete_authenticated_journey_and_report_separation(monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from productivity_intelligence import action_api, review_api
+    from setup import bigquery_setup
+
+    with operational_database() as db:
+        learner, other = key(), key()
+        cursor = db.cursor()
+        cursor.execute(
+            "SELECT * FROM provision_tenant_member(%s,%s,%s,'test','learner','member')",
+            (TENANT, OWNER, learner),
+        )
+        cursor.execute("INSERT INTO tenants(id,name) VALUES(%s,'Other')", (other,))
+        cursor.execute(
+            "INSERT INTO tenant_memberships(tenant_id,subject_id,role) VALUES(%s,%s,'owner')",
+            (other, learner),
+        )
+        command(db, "memory_save", dict(SAVE, topic="timezone", value="Asia/Kolkata"),
+                user=learner)
+        db.commit()
+
+        client = http_client(monkeypatch, scalar(db, "SELECT current_database()"),
+                             fake_membership=False)
+        for module in (action_api, review_api, context_api, learning_api, booking_api, workflows):
+            monkeypatch.setattr(module, "settings", identity.settings)
+        bind_tools(monkeypatch, db)
+
+        def signed(tenant, user, uid, role):
+            grant = identity.membership_store.session_grant(
+                tenant_id=UUID(tenant), subject_id=UUID(user), issuer="test", external_subject=uid,
+            )
+            return identity.RequestIdentity(
+                UUID(tenant), UUID(user), uid, "test", role, claimed_role=role,
+                claim_id=grant.claim_id, authenticated_at=grant.valid_since,
+            )
+
+        principals = {
+            "test": signed(TENANT, learner, "learner", "member"),
+            "peer": signed(TENANT, OWNER, "owner", "owner"),
+            "other": signed(other, learner, "learner", "owner"),
+        }
+        monkeypatch.setattr(identity._verifier, "verify", principals.__getitem__)
+
+        # 1. Sign-in verification through /auth/me.
+        me = client.get("/auth/me")
+        assert me.status_code == 200 and me.json()["subject_id"] == learner
+
+        # 2. Task + note creation via /api/creations with lost-response retry.
+        create_key = key()
+        batch_body = {"items": [
+            {"operation": "create_task", "args": {
+                "title": "Partitioning", "description": "Study hash vs range",
+                "priority": "high", "due_date": "2030-01-11", "due_at": "",
+            }},
+            {"operation": "create_note", "args": {
+                "title": "Partition notes", "content": "Consistent hashing ring",
+                "tags": "systems",
+            }},
+        ]}
+        created = client.post(
+            "/api/creations", json=batch_body, headers={"Idempotency-Key": create_key},
+        )
+        assert created.status_code == 200, created.text
+        replayed = client.post(
+            "/api/creations", json=batch_body, headers={"Idempotency-Key": create_key},
+        )
+        assert replayed.status_code == 200 and replayed.json()["replayed"] is True
+        assert replayed.json()["items"] == created.json()["items"]
+        task_id = created.json()["items"][0]["id"]
+
+        # 3. Context retrieval.
+        found = client.post("/api/context/search", json={"query": "Consistent hashing"})
+        assert found.status_code == 200 and len(found.json()["matches"]) == 1
+
+        # 4. Goal launch + review (start + advance).
+        goal = client.post(
+            "/api/task-goals",
+            json=dict(plan(task_id), deadline="2030-01-11T18:00:00+05:30"),
+            headers={"Idempotency-Key": key()},
+        ).json()
+        scope = {"goal_id": goal["goal_id"]}
+        rev_key = key()
+        rev = client.post("/api/reviews", json=scope, headers={"Idempotency-Key": rev_key})
+        assert rev.status_code == 201, rev.text
+        rev_id = rev.json()["review_id"]
+        done_rev = client.post(f"/api/reviews/{rev_id}/advance")
+        assert done_rev.status_code == 200 and done_rev.json()["state"] == "completed"
+
+        # 5. Read-only schedule preview, study booking proposal & approve + retry.
+        preview = client.post("/api/learning/plan", json=scope).json()
+        assert scalar(db, "SELECT count(*) FROM events") == 0
+        slot = preview["slots"][0]
+        proposal = client.post("/api/bookings/study", json={
+            **scope, "version": preview["version"], "timezone": preview["timezone"],
+            "task_id": slot["task_id"], "title": slot["title"], "start": slot["start"],
+        })
+        assert proposal.status_code == 200, proposal.text
+        book_url = f"/api/bookings/{proposal.json()['booking_id']}/approve"
+        book_key = key()
+        booked = client.post(
+            book_url, json={"confirmation": "BOOK_EVENT"}, headers={"Idempotency-Key": book_key},
+        )
+        assert booked.status_code == 200 and booked.json()["state"] == "approved"
+        assert client.post(
+            book_url, json={"confirmation": "BOOK_EVENT"}, headers={"Idempotency-Key": book_key},
+        ).json() == booked.json()
+
+        # 6. Task completion via approval contract (no direct SQL mutation).
+        cursor.execute("SET LOCAL ROLE productivity_app")
+        approval = scalar(
+            db,
+            "SELECT action_command(%s,%s,'action_propose',%s::jsonb)",
+            (TENANT, learner, json.dumps({
+                "operation": "update_task_status", "ids": [task_id], "status": "done",
+            })),
+        )
+        db.commit()
+        approve_url = f"/api/approvals/{approval['approval_id']}/approve"
+        app_key = key()
+        completed = client.post(
+            approve_url, json={"confirmation": "APPROVE"}, headers={"Idempotency-Key": app_key},
+        )
+        assert completed.status_code == 200 and completed.json()["state"] == "approved"
+        assert scalar(db, "SELECT status FROM tasks WHERE id=%s", (task_id,)) == "done"
+
+        # 7. Personal report distinguishes excluded smoke records from learner records.
+        today = datetime.now(UTC).date()
+        cursor.execute(
+            "INSERT INTO activity_events(entity_type,entity_id,event_type,occurred_at,"
+            "tenant_id,subject_id,is_synthetic,topic_id) "
+            "VALUES('task', 999999, 'task_completed', now(), %s, %s, true, 'uncategorized')",
+            (TENANT, learner),
+        )
+        db.commit()
+        procedure = bigquery_setup.render_procedure_sql(
+            "test-project", "analytics", "alloydb", "report", "Asia/Kolkata", 730, 730
+        )
+        template = procedure.split('SET remote_sql = FORMAT("""')[1].split('"""')[0]
+        period = procedure.split("SET period_expression =", 1)[1].split('"')[1]
+        cursor.execute("SET LOCAL ROLE productivity_analytics")
+        report_sql = template % (
+            (today - timedelta(days=1)).isoformat(),
+            (today + timedelta(days=2)).isoformat(),
+            period, TENANT, learner, "YYYY-MM-DD",
+        )
+        cursor.execute(report_sql)
+        rows = cursor.fetchall()
+        assert len(rows) == 1
+        # Smoke completion (is_synthetic=true) excluded; counts reflect only learner activity.
+        # (period, total_tasks, completed, pending, in_progress, rate,
+        #  tasks_created, tasks_completed, notes_created, events_scheduled, contract)
+        assert tuple(rows[0][1:]) == (
+            1, 1, 0, 0, 1.0, 1, 1, 1, 1, "personal_v1:Asia/Kolkata",
+        )
+
+        # 8. Peer and other tenant denied on every scoped endpoint.
+        for bearer in ("peer", "other"):
+            auth = {"Authorization": f"Bearer {bearer}"}
+            assert client.post(
+                "/api/context/search", json={"query": "Consistent hashing"}, headers=auth,
+            ).json() == {"matches": []}
+            assert client.get(f"/api/task-goals/{goal['goal_id']}", headers=auth).status_code == 404
+            assert client.get(f"/api/reviews/{rev_id}", headers=auth).status_code == 404
+            assert client.get("/api/bookings", headers=auth).json() == {"bookings": []}
+            assert client.post(
+                approve_url, json={"confirmation": "APPROVE"},
+                headers=auth | {"Idempotency-Key": key()},
+            ).status_code == 404
+            assert client.post(
+                book_url, json={"confirmation": "BOOK_EVENT"},
+                headers=auth | {"Idempotency-Key": key()},
+            ).status_code == 404
+
+        # 9. Revoked learner denied on every endpoint and excluded from personal report.
+        cursor.execute("RESET ROLE")
+        cursor.execute("SELECT * FROM revoke_tenant_member(%s,%s,%s)", (TENANT, OWNER, learner))
+        db.commit()
+        assert client.post(
+            "/api/creations", json=batch_body, headers={"Idempotency-Key": create_key},
+        ).status_code == 403
+        assert client.get(f"/api/task-goals/{goal['goal_id']}").status_code == 403
+        assert client.get(f"/api/reviews/{rev_id}").status_code == 403
+        assert client.post(
+            approve_url, json={"confirmation": "APPROVE"}, headers={"Idempotency-Key": app_key},
+        ).status_code == 403
+        assert client.post(
+            book_url, json={"confirmation": "BOOK_EVENT"}, headers={"Idempotency-Key": book_key},
+        ).status_code == 403
+        cursor.execute("SET LOCAL ROLE productivity_analytics")
+        cursor.execute(report_sql)
+        assert not cursor.fetchall()
         client.close()
