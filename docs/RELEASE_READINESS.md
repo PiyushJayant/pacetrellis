@@ -1,5 +1,39 @@
 # Release readiness
 
+## Post-review corrections for Phases 0–10 · 23 December 2026
+
+**HOLD. Phase 11 remains locked.** Offline engineering work on `codex/offline-review-fixes` started from merged master `096d89460dd961472e9f53edec87ef13ae40ffcd`. The development regression candidate is `44de52da09d6795dab88251258731f4d03b2f72a`. This entry records evidence after that commit. No push, workflow dispatch, live probe, provider credential, billing change, deployment or cloud readback occurred. Suspension remains the operating instruction. This record makes no claim about live service state or cost.
+
+### Corrections and expected outcomes
+
+The owners below identify the teams responsible for review. Independent approval is **pending for every row**. Local code review and automated checks cannot supply that approval.
+
+| Review and phase | Owner | Change and expected result | Commit |
+|---|---|---|---|
+| 1 · 5.1 and 10.3 | Release engineering and FinOps | [Reviewed teardown](TEARDOWN_INVENTORY.md) checks resource identity, project ownership, both diagnostic channels and post-delete readback. Ambiguous or partial cleanup fails. | `6edd2c6` |
+| 2, 3, 6 and 8 · 1, 5 and 9.3 | Platform security, identity and SRE | [Independent operation records](PHASE_5_AUTH_CONTROLS.md#post-review-operation-records) precede provider lookups. Reject stale, mismatched and self-issued approvals. Keep emergency suspension separate. Require private staging inventory, credential isolation, fresh probe destinations and canonical invoker audience. Reject invalid configuration under ordinary and optimized Python. | `f44d68d` |
+| 4 and 5 · 4B | Data engineering and DBA | [CDC and reporting](PHASE_4B_REPORTING_CDC_LOCK.md) require fresh same-source daily evidence, inspect before creation, preserve unowned objects, disclose unresolved rollback and verify checksummed shadow promotion or recovery. Retain prior credentials on upgrade. | `5a26f51`, `f44d68d` |
+| 7 and 9 · 2 and 8 | Application QA and AI engineering | Verify smoke ownership and exact deletion receipts. Filter ordinary, streamed and stored responses, including unsafe split text. Fingerprint evaluation inputs. | `9d7638a`, `f44d68d` |
+| 3.2, 6.2, 7.1 and 8.1–8.2 | Workflow, application and UX teams | Reconcile leases before attestation. Preserve the documented 720-hour receipt horizon. Exercise independent consent mutations, fake-provider sign-in, reporting caller binding and console accessibility. | `6edd2c6`, `2257532` |
+| 9.1–9.2 and 10.1–10.2 | SRE and release engineering | Check [alert contracts and independent owner inventory](PHASE_9_MONITORING_EVIDENCE.md), reject inventory and cleanup drift at each stage, and rehearse private bootstrap, interrupted changes and credential switchback. | `6edd2c6`, `f44d68d` |
+| 0 and 10 · CI and release controls | Build engineering | Verify all four image payloads and both Toolbox entry manifests using synthetic archives. Include runtime, setup and migration dependency sets in the hosted development audit definition. | `44de52d` |
+
+### Offline development evidence
+
+- The source copy contained 299 files. SHA-256 of sorted filenames, a NUL separator per name and each file's binary SHA-256 was `5ce68ea08ee9735991f1fdaf5c5700e1b3314ef6d09c3c581b9b3168636660ad`. The Git tree was `f55cb03404dab997d3fcc5002b54c152981a5b16`. The local Windows development harness outside the repository had SHA-256 `6507322230ca0a18425ee89ebe1f39fdfb57c5db307835ff83d40547ac097dc2`.
+- The development harness used the installed Python 3.12.16 environment, allowlisted processes and settings, isolated home and credential locations, provider network restrictions, disabled dotenv and billing, AlloyDB policy `NEVER`, federated analytics, synthetic identities and local doubles. It verified an exclusive disposable PostgreSQL 18.3 process, data directory and all five loopback fixture settings. Chromium headless shell build 1243 ran sandboxed against local fixtures. These checks exercise local substitutes for cloud behavior.
+- The first broad run passed 1,919 tests. Two cross-process quota tests failed when Windows workers tried to acquire their parent's fixture mutex. The harness now lets workers use the parent's verified fixture without initializing a second cluster. Both failed tests passed separately after that correction. The original fixture was removed.
+- The fresh repeat on `44de52d` passed **1,967 tests, zero failures, zero skips, 21 warnings, 93% statement coverage** in 467.81 seconds. Coverage spans `main` and `productivity_intelligence`. Warnings involved the Starlette test transport, local HTTP Toolbox doubles and experimental ADK credential services. The harness verified removal of test roles and databases, PostgreSQL shutdown and deletion of fixture `pip-dev-app-m8zkqr9g` and its browser profiles.
+- The installed environment passed `pip check` and direct-pin verification. Ruff, mypy (85 source files), 22 deterministic evaluation cases, Phase 3 contracts, YAML parsing (8 files), ShellCheck and Bash syntax (9 scripts), Node syntax and whitespace checks passed. Gitleaks found no leaks in the candidate snapshot or 99 commits. The 38-migration manifest is unchanged at `8dab73cb2d8d1f7b1718bc0a86fc2f3f3feafbca68ce60dfbbff69f9e791b428`.
+- Both runtime and staging plans reported `cloud_accessed=false`, `cloud_change_performed=false` and `passed=false`. Staging reported `promotion_eligible=false`. The local dispatch plan used synthetic origins and confirmed both triggers paused and dispatch disabled. Monitoring plan generation reported no provider access.
+
+### Remaining gates
+
+1. [Ordered release acceptance](IMPLEMENTATION_PHASES.md#local-acceptance-sequence) is blocked at isolation. No approved local Python 3.11 interpreter or complete matching wheelhouse was available. The cached pinned PyYAML and mypy Windows wheels target CPython 3.12. No download, fallback acceptance or hosted run was attempted. Repeat the entire sequence against the exact proposed release, including any subsequent changes.
+2. No active local Docker engine or verified four-image build inputs were available. Synthetic image contract tests do not establish actual image contents. The offline advisory database is missing. The [earlier advisory record](PHASE_0_BASELINE.md) reports one pytest and two setuptools findings. The installed development environment still uses pytest 8.4.1 and has no setuptools distribution. It ran with a fresh private test directory. This does not close the findings for the Python 3.11 release environment. Recheck them and migration dependency resolution against approved offline data. No dependency exclusions were added.
+3. Verify the protected approval channel and deployment assumptions independently. The current operating path uses a protected POSIX approval store. The browser ingress proxy, scheduled key destruction, real provider behavior, independent fixture collection and dispatch backlog log ingestion remain unverified. The [Phase 9 runbook](PHASE_9_MONITORING_EVIDENCE.md) describes the numeric snapshot input. The formatter makes no uploads.
+4. Independent domain review, named cleanup and billing owners, final sign-off and any change to the suspension mandate are outstanding. Do not infer Phase 11 authorization from this record.
+
 [Phase 0 release baseline](PHASE_0_BASELINE.md) records the merged inputs, warning triage, migration history and offline acceptance decision.
 
 ## Phase 10 release, rollback and shutdown rehearsal · 23 December 2026
