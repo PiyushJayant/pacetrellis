@@ -4,6 +4,17 @@ Updated 23 December 2026. **HOLD pending independent review and sign-off.** Bran
 
 See also: [architecture](ARCHITECTURE.md), [privacy maintenance](PRIVACY_MAINTENANCE.md), [Phase 4A retention & erasure](PHASE_4A_PRIVACY_MAINTENANCE.md), [Phase 5 authorization controls](PHASE_5_AUTH_CONTROLS.md) and [release readiness](RELEASE_READINESS.md).
 
+## Client contract for ambiguous creation results
+
+Record the original request, operation key, signed-in account, tenant and
+first submission time together. After a timeout or HTTP 503, a caller can
+retry the **same** creation request with the **same** key and identity during
+the 720-hour receipt window. Changing the key risks creating a second item.
+If the window has ended or the original submission time is unknown, inspect
+the stored tasks and notes before deciding whether to submit again. Escalate
+ambiguous matches for user review. Receipts can expire while the created
+items remain, so the server offers no exactly-once guarantee beyond 720 hours.
+
 ## Audit findings and changes
 
 - **Zero production defects found** in [session_store.py](../productivity_intelligence/session_store.py), [artifact_store.py](../productivity_intelligence/artifact_store.py), [0026_session_pages.sql](../setup/migrations/0026_session_pages.sql), [0028_create_receipts.sql](../setup/migrations/0028_create_receipts.sql), [0032_bulk_creates.sql](../setup/migrations/0032_bulk_creates.sql), [0035_chat_retention.sql](../setup/migrations/0035_chat_retention.sql) or [0038_session_summaries.sql](../setup/migrations/0038_session_summaries.sql).

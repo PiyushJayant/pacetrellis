@@ -222,7 +222,7 @@ def test_concurrent_consent_serializes_conflicting_proposals_and_retries(db, sta
     assert scalar(db, "SELECT count(*) FROM analytics_export_events") == 1
 
 
-def test_study_slot_binds_live_goal_task_deadline_and_confirmed_hours(db, start):
+def test_study_slot_rejects_invalid_proposals_and_rechecks_zone(db, start):
     lesson, outside = task(db), task(db)
     deadline = start + timedelta(minutes=45)
     goal = call(db, "create", dict(plan(lesson), key=key(), deadline=deadline.isoformat()))
@@ -234,23 +234,8 @@ def test_study_slot_binds_live_goal_task_deadline_and_confirmed_hours(db, start)
         dict(offer, study=dict(study, version=2)), slot(start.replace(hour=8), study=study),
     ):
         assert booking(db, "propose", bad) == CONFLICT
-    proposal = booking(db, "propose", offer)
-    assert proposal["study"] == study and proposal["state"] == "pending"
-    consent = approval(proposal)
-    for change, undo in (
-        ("UPDATE tasks SET title='Changed'", "UPDATE tasks SET title='Learn SQL'"),
-        ("UPDATE tasks SET status='done'", "UPDATE tasks SET status='pending'"),
-        ("UPDATE task_goals SET version=2", "UPDATE task_goals SET version=1"),
-        ("UPDATE task_goals SET deadline=deadline+interval '1 day'",
-         "UPDATE task_goals SET deadline=deadline-interval '1 day'"),
-    ):
-        db.cursor().execute(change)
-        assert booking(db, "approve", consent) == CONFLICT
-        db.cursor().execute(undo)
     command(db, "memory_save", dict(SAVE, value="10:00-15:00"))
-    assert booking(db, "approve", consent) == CONFLICT
     fresh = booking(db, "propose", offer)
-    assert fresh["booking_id"] != proposal["booking_id"]
     command(db, "memory_save", dict(SAVE, topic="timezone", value="Asia/Kolkata"))
     assert booking(db, "approve", approval(fresh)) == CONFLICT
     assert scalar(db, "SELECT count(*) FROM events") == 0
@@ -264,6 +249,41 @@ def test_study_slot_binds_live_goal_task_deadline_and_confirmed_hours(db, start)
     assert booking(db, "approve", approval(local))["state"] == "approved"
     assert scalar(db, "SELECT count(*) FROM events") == 1
     assert scalar(db, "SELECT count(*) FROM tasks WHERE status='done'") == 0
+
+
+@pytest.mark.parametrize("change", [
+    None, "title", "status", "version", "deadline", "work_hours", "timezone",
+])
+def test_study_slot_binds_live_goal_task_deadline_and_confirmed_hours(db, start, change):
+    # Each case starts with a new proposal. Even reverting a task edit would
+    # permanently advance its calendar revision and mask subsequent checks.
+    lesson = task(db)
+    deadline = start + timedelta(minutes=45)
+    goal = call(db, "create", dict(plan(lesson), key=key(), deadline=deadline.isoformat()))
+    study = {"goal_id": goal["goal_id"], "version": goal["version"], "task_id": lesson}
+    offer = slot(start, study=study)
+    proposal = booking(db, "propose", offer)
+    assert proposal["study"] == study and proposal["state"] == "pending"
+    if change == "work_hours":
+        command(db, "memory_save", dict(SAVE, value="10:00-15:00"))
+    elif change == "timezone":
+        command(db, "memory_save", dict(SAVE, topic="timezone", value="Asia/Kolkata"))
+    elif change:
+        db.cursor().execute({
+            "title": "UPDATE tasks SET title='Changed'",
+            "status": "UPDATE tasks SET status='done'",
+            "version": "UPDATE task_goals SET version=version+1",
+            "deadline": "UPDATE task_goals SET deadline=deadline+interval '1 day'",
+        }[change])
+    result = booking(db, "approve", approval(proposal))
+    if change is None:
+        assert result["state"] == "approved"
+        assert scalar(db, "SELECT count(*) FROM events") == 1
+    else:
+        assert result == CONFLICT
+        assert scalar(db, "SELECT count(*) FROM events") == 0
+    if change == "work_hours":
+        assert booking(db, "propose", offer)["booking_id"] != proposal["booking_id"]
 
 
 def test_legacy_zone_resolution_is_explicit_scoped_and_replayable(db, start):

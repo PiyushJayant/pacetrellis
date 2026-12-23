@@ -4,6 +4,15 @@ Updated 23 December 2026. **HOLD pending independent review and sign-off.** Bran
 
 See also: [Phase 6 sessions & write recovery](PHASE_6_SESSIONS_RECOVERY.md), [architecture](ARCHITECTURE.md), [release readiness](RELEASE_READINESS.md) and [operator checklist](OPERATOR_CHECKLIST.md).
 
+## Post-review consent regression
+
+[The booking matrix](../tests/test_booking_postgres.py) starts from a fresh
+pending study proposal for each title, status, goal version, deadline,
+work-hours or time-zone change. Each change must prevent approval and leave
+the calendar empty. A matching untouched proposal must succeed. Resetting a
+task field cannot undo the trigger's calendar revision, so reusing one
+proposal across these cases would hide missing checks.
+
 ## Audit findings and changes
 
 - **Zero production defects found** in [action_api.py](../productivity_intelligence/action_api.py), [learning_api.py](../productivity_intelligence/learning_api.py), [booking_api.py](../productivity_intelligence/booking_api.py), [0017_action_approvals.sql](../setup/migrations/0017_action_approvals.sql), [0034_calendar_provenance.sql](../setup/migrations/0034_calendar_provenance.sql) or [0037_calendar_review.sql](../setup/migrations/0037_calendar_review.sql).

@@ -18,7 +18,7 @@ See also: [Phase 7 consent & calendar accuracy](PHASE_7_CONSENT_CALENDAR.md), [a
 
 ## Phase 8.1 — Browser coverage, supported browsers and accessibility defects
 
-All 13 scenarios in [test_console_browser.py](../tests/test_console_browser.py) run offline against static console assets ([index.html](../productivity_intelligence/console/index.html), [console.js](../productivity_intelligence/console/console.js)) with synthetic routes:
+The [browser tests](../tests/test_console_browser.py) run offline against static console assets ([index.html](../productivity_intelligence/console/index.html), [console.js](../productivity_intelligence/console/console.js)) with synthetic routes. The post-review scenario passes the actual response bytes from authenticated ADK HTTP requests to Chromium and checks that unsafe text produces only a safe failure message. The original 13 scenarios covered these behaviors.
 
 - **Task selection, pagination and cleanup:** `test_task_picker_order_limits_and_data_cleanup`.
 - **Consent, competing tabs and receipts:** `test_booking_requires_confirmation_for_exact_displayed_slot`, `test_booking_lost_and_invalid_receipts_reuse_key_until_verified`, `test_two_tabs_cannot_approve_one_booking_twice`, `test_approval_decision_matches_displayed_targets_and_status`, `test_malformed_inbox_and_old_legacy_versions_cannot_authorize_changes`, `test_study_proposal_must_match_preview_and_remain_pending`, `test_legacy_time_requires_explicit_zone_offset_and_confirmation`.
@@ -33,26 +33,31 @@ All 13 scenarios in [test_console_browser.py](../tests/test_console_browser.py) 
 | Firefox (desktop) | Unverified offline | Pending Phase 11.4 |
 | Safari / WebKit (desktop and mobile) | Unverified offline | Pending Phase 11.4 |
 
-### Recorded accessibility defects on existing screens (no redesign in Phase 8)
+### Post-review accessibility corrections
 
-1. **[console.js:652-655](../productivity_intelligence/console/console.js#L652-L655) (`legacyForm`):** Displays `[role=alert]` when the timezone, offset, or DST gap is invalid without moving focus to the invalid input.
-2. **[console.js:839-842](../productivity_intelligence/console/console.js#L839-L842) (`#new-goal`):** Calls `notice(..., true)` (rendering into the open `#create` dialog `[role=alert]`) on invalid outcome or task IDs without moving focus to `#outcome` or `#ids`.
-3. **[index.html:30](../productivity_intelligence/console/index.html#L30) (`#notice`):** Uses `role="status"` (`aria-live="polite"`) even for errors rather than an assertive `role="alert"` region.
-4. **[index.html:118](../productivity_intelligence/console/index.html#L118) and [console.js:844](../productivity_intelligence/console/console.js#L844) (`#deadline`):** Uses `datetime-local` parsed in the browser's local timezone (`new Date(el('deadline').value).toISOString()`) without displaying the user's configured IANA timezone.
+1. The legacy calendar form focuses the invalid time zone or offset and announces invalid or skipped local times.
+2. The new-goal dialog focuses the outcome or task IDs after failed validation and preserves the input.
+3. Errors use an assertive alert. Normal progress and completion messages restore polite status announcements.
+4. The deadline label shows the browser's IANA zone used for conversion. A zone change requires another review and a nonexistent local time requires correction.
 
 ## Phase 8.2 — Repeatable API journey vs infrastructure smoke
 
-- **User-level API journey (`test_complete_authenticated_journey_and_report_separation`):** Exercises `/auth/me`, `POST /api/creations` with lost-response replay, `POST /api/context/search`, `POST /api/task-goals`, `POST /api/reviews` + `/advance`, read-only `POST /api/learning/plan` (zero events inserted), `POST /api/bookings/study` + `/approve` + replay, task completion via `action_propose` + `POST /api/approvals/{id}/approve` (no direct SQL task mutation), federated `personal_v1:Asia/Kolkata` report query via `render_procedure_sql(...)`, peer and cross-tenant denials across every scoped route, and revoked-user denials plus empty revoked report.
-- **Report separation:** Inserts a synthetic `task_completed` row (`is_synthetic=true`, `entity_id=999999`) alongside the learner's real API records and asserts the exact 11-column row `(total_tasks=1, completed=1, pending=0, in_progress=0, completion_rate=1.0, tasks_created=1, tasks_completed=1, notes_created=1, events_scheduled=1, reporting_contract="personal_v1:Asia/Kolkata")`, confirming smoke records are excluded while eligible artificial fixture records are counted.
+- The [authenticated journey](../tests/test_learning_journey.py) exchanges synthetic credentials through `POST /auth/sign-in`, verifies `/auth/me`, creates tasks and notes with lost-response replay, retrieves context, launches and reviews a goal, previews the schedule, then proposes and approves a study booking with a replay. A model double on the real ADK `/run` route calls the mutation callback. Task status must remain pending until the approval API confirms the change.
+- The same route calls `get_productivity_trends`. A federation double uses the tool's query parameters to execute the generated remote SQL in disposable PostgreSQL. The test checks the exact learner counts, exclusion of synthetic activity, caller binding for a peer and another tenant, rejection before transport after revocation and rejection of previously captured reporting SQL at the database.
 - **Separate infrastructure smoke ([smoke_test.py](../setup/smoke_test.py)):** Remains explicitly separated because it performs direct Toolbox writes and queries raw `is_synthetic=true` rows through BigQuery federation.
 
 ## Phase 8.3 — Optimized mode, cleanup failures and remaining `assert` triage
 
-All release-critical assertions in `setup/smoke_test.py` and `setup/load_test.py` now use explicit runtime checks. Remaining `assert` / `AssertionError` occurrences across `main.py`, `productivity_intelligence/`, and `setup/`:
-
-- **[common.sh:292,316,543](../setup/common.sh#L292):** Inline `python -c` validators guarded by shell `|| exit`. Left unchanged in Phase 8 to preserve Phase 5 shell coverage; note that setting `PYTHONOPTIMIZE` in the operator environment would strip these inline `assert` statements unless explicitly unset or converted in a follow-up.
-- **[evaluation.py:298](../productivity_intelligence/evaluation.py#L298):** `assert result.usage is not None` inside evaluation helper (non-runtime path).
-- **[resilience.py:37](../productivity_intelligence/resilience.py#L37):** Unreachable `raise AssertionError("retry loop did not return or raise")` fallback guard.
+The smoke test registers a unique title or session ID before sending each write.
+If a creation reply is lost, only one exact title match in a caller-scoped
+lookup permits deletion. Missing or ambiguous matches leave cleanup unconfirmed.
+Every task, note and event deletion must return exactly one matching positive
+ID. An empty list can indicate revoked access or pagination. It cannot prove
+absence. A lost session creation response still triggers cleanup of the
+run-specific URL. An explicit HTTP 409 conflict fails the smoke and preserves
+the pre-existing session. Unknown cleanup fails the run, retains the sanitized primary
+error and suppresses the success marker. [Receipt checks](../tests/test_smoke_optimization.py)
+exercise ordinary and optimized Python.
 
 ## Offline verification record · 23 December 2026
 
@@ -65,5 +70,4 @@ All release-critical assertions in `setup/smoke_test.py` and `setup/load_test.py
 ## Open live gates
 
 - Cross-browser verification on Firefox, Safari, and mobile WebKit, plus live Identity Platform sign-in and end-to-end Toolbox/BigQuery smoke execution, remain open under Phase 11.4.
-- Remediation of the 4 recorded accessibility defects (and the `PYTHONOPTIMIZE` note on inline `assert`s in `setup/common.sh`) remains deferred outside Phase 8's feature freeze.
-- Independent review and sign-off remain open; Phase 9 has not started.
+- Independent review, assistive-technology testing and release sign-off remain open.
