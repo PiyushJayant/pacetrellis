@@ -3,7 +3,8 @@
 Apply [migration 0033](../setup/migrations/0033_privacy_maintenance.sql)
 before updating the [privacy job](../setup/privacy_job.py). The older job can
 continue calling its existing SQL functions. Keep the scheduler disabled and
-the database suspended until a separately approved live window.
+the database suspended until a separately approved live window. See the
+[Phase 4A retention matrix, key-version policy and restore checklist](PHASE_4A_PRIVACY_MAINTENANCE.md).
 
 ## Reconfirming an erasure
 

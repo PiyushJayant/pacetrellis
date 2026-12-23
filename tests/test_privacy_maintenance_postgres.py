@@ -196,3 +196,298 @@ def test_failed_self_request_stays_auditable_and_requires_a_fresh_request():
         assert [row[0] for row in cursor.fetchall()] == ["failed", "completed"]
         assert scalar(db, "SELECT count(*) FROM tenant_memberships WHERE subject_id=%s",
                       (MEMBER,)) == 0
+
+
+def test_erasure_cascades_all_dependent_records_and_keeps_peer_and_other_tenant():
+    second_tenant = "99999999-9999-4999-8999-999999999999"
+    with operational_database() as db:
+        cursor = app_cursor(db)
+        cursor.execute("RESET ROLE")
+        cursor.execute("INSERT INTO tenants(id, name) VALUES (%s, 'second')", (second_tenant,))
+        cursor.execute(
+            "INSERT INTO tenant_memberships(tenant_id, subject_id, role) VALUES "
+            "(%s, %s, 'owner'), (%s, %s, 'member')",
+            (second_tenant, OWNER, second_tenant, MEMBER),
+        )
+        tok_t, tok_s = "a" * 64, "b" * 64
+        # Seed peer data in tenant A and member data in tenant B that must survive tenant A erasure.
+        cursor.execute(
+            "INSERT INTO tasks(title, tenant_id, created_by_subject_id) VALUES ('peer', %s, %s)",
+            (TENANT, OWNER),
+        )
+        cursor.execute(
+            "INSERT INTO notes(title, content, embedding, tenant_id, created_by_subject_id) "
+            "VALUES ('other-tenant', 'keep', 'test-vector'::vector, %s, %s)",
+            (second_tenant, MEMBER),
+        )
+        # Seed every user-scoped table for MEMBER in tenant A.
+        cursor.execute(
+            "INSERT INTO tasks(title, tenant_id, created_by_subject_id, "
+            "analytics_tenant_token, analytics_subject_token) "
+            "VALUES ('member-task', %s, %s, %s, %s) RETURNING id",
+            (TENANT, MEMBER, tok_t, tok_s),
+        )
+        task_id = cursor.fetchone()[0]
+        cursor.execute(
+            "INSERT INTO notes(title, content, embedding, tenant_id, created_by_subject_id, "
+            "analytics_tenant_token, analytics_subject_token) "
+            "VALUES ('member-note', 'secret', 'test-vector'::vector, %s, %s, %s, %s)",
+            (TENANT, MEMBER, tok_t, tok_s),
+        )
+        cursor.execute(
+            "INSERT INTO events(title, date, time, tenant_id, created_by_subject_id, "
+            "analytics_tenant_token, analytics_subject_token) "
+            "VALUES ('member-event', current_date, '10:00', %s, %s, %s, %s)",
+            (TENANT, MEMBER, tok_t, tok_s),
+        )
+        cursor.execute(
+            "INSERT INTO watch_subscriptions(tenant_id, owner_id, source, zone, muted) "
+            "VALUES (%s, %s, 'task', 'UTC', false)",
+            (TENANT, MEMBER),
+        )
+        cursor.execute("UPDATE tasks SET status='done' WHERE id=%s", (task_id,))
+        cursor.execute(
+            "INSERT INTO scoped_memories(tenant_id, owner_id, topic, value, kind, source, "
+            "expires_at) VALUES (%s, %s, 'timezone', 'UTC', 'fact', 'user_confirmed', "
+            "now()+interval '7 days')",
+            (TENANT, MEMBER),
+        )
+        cursor.execute(
+            "INSERT INTO chat_sessions(tenant_id, owner_id, session_id) VALUES (%s, %s, 's1')",
+            (TENANT, MEMBER),
+        )
+        cursor.execute(
+            "INSERT INTO chat_events(tenant_id, owner_id, session_id, version, event) "
+            "VALUES (%s, %s, 's1', 1, '{\"id\":\"e1\"}')",
+            (TENANT, MEMBER),
+        )
+        cursor.execute(
+            "INSERT INTO chat_state(tenant_id, owner_id, state) VALUES (%s, %s, '{\"k\":1}')",
+            (TENANT, MEMBER),
+        )
+        cursor.execute(
+            "INSERT INTO chat_artifacts(tenant_id, owner_id, scope, filename, version, part, "
+            "metadata) VALUES (%s, %s, 's1', 'doc', 0, '{}', '{}')",
+            (TENANT, MEMBER),
+        )
+        cursor.execute(
+            "INSERT INTO task_goals(tenant_id, owner_id, source_request, outcome, task_ids, "
+            "deadline, check_interval_seconds, max_checks) "
+            "VALUES (%s, %s, 'req', 'out', %s, now()+interval '1 day', 60, 5) RETURNING goal_id",
+            (TENANT, MEMBER, [task_id]),
+        )
+        goal_id = cursor.fetchone()[0]
+        cursor.execute(
+            "INSERT INTO task_goal_receipts(tenant_id, owner_id, request_key, goal_id, "
+            "operation, payload, result) "
+            "VALUES (%s, %s, gen_random_uuid(), %s, 'create', '{}', '{}')",
+            (TENANT, MEMBER, goal_id),
+        )
+        cursor.execute(
+            "INSERT INTO task_goal_notifications(goal_id, version, kind, done_count) "
+            "VALUES (%s, 1, 'progress', 0)",
+            (goal_id,),
+        )
+        cursor.execute(
+            "INSERT INTO workflow_runs(goal_id, tenant_id, owner_id, max_parallel, max_attempts) "
+            "VALUES (%s, %s, %s, 1, 1) RETURNING run_id",
+            (goal_id, TENANT, MEMBER),
+        )
+        run_id = cursor.fetchone()[0]
+        cursor.execute(
+            "INSERT INTO workflow_steps(run_id, task_id, position, depends_on) "
+            "VALUES (%s, %s, 1, '{}')",
+            (run_id, task_id),
+        )
+        cursor.execute(
+            "INSERT INTO workflow_receipts(run_id, request_key, operation, payload, response) "
+            "VALUES (%s, gen_random_uuid(), 'workflow_start', '{}', '{}')",
+            (run_id,),
+        )
+        cursor.execute(
+            "INSERT INTO dispatch_jobs(goal_id, generation, workflow_id) VALUES (%s, 1, %s)",
+            (goal_id, run_id),
+        )
+        cursor.execute(
+            "INSERT INTO goal_reviews(tenant_id, owner_id, goal_id, request_key, revision, "
+            "goal_version, deadline) VALUES (%s, %s, %s, gen_random_uuid(), 1, 1, "
+            "now()+interval '1 day') RETURNING review_id",
+            (TENANT, MEMBER, goal_id),
+        )
+        review_id = cursor.fetchone()[0]
+        cursor.execute(
+            "INSERT INTO review_observations(review_id, attempt, specialist, facts) "
+            "VALUES (%s, 1, 'tasks', '{}')",
+            (review_id,),
+        )
+        cursor.execute(
+            "INSERT INTO create_receipts(tenant_id, owner_id, request_key, operation, "
+            "fingerprint, resource_id) "
+            "VALUES (%s, %s, gen_random_uuid(), 'create_task', decode(repeat('00',32),'hex'), %s)",
+            (TENANT, MEMBER, task_id),
+        )
+        cursor.execute(
+            "INSERT INTO action_approvals(tenant_id, owner_id, operation, ids, revisions) "
+            "VALUES (%s, %s, 'delete_task', %s, ARRAY['1:1'])",
+            (TENANT, MEMBER, [task_id]),
+        )
+        cursor.execute(
+            "INSERT INTO calendar_revisions(tenant_id, owner_id) VALUES (%s, %s) "
+            "ON CONFLICT DO NOTHING",
+            (TENANT, MEMBER),
+        )
+        cursor.execute(
+            "INSERT INTO calendar_bookings(tenant_id, owner_id, title, description, starts_at, "
+            "zone_name, duration_minutes, preferences, calendar_revision) "
+            "VALUES (%s, %s, 'study', 'd', now()+interval '1 day', 'UTC', 30, '{}', 0)",
+            (TENANT, MEMBER),
+        )
+        cursor.execute(
+            "INSERT INTO tenant_quotas(tenant_id) VALUES (%s) ON CONFLICT DO NOTHING", (TENANT,)
+        )
+        cursor.execute(
+            "INSERT INTO quota_days(tenant_id, day_utc) VALUES (%s, current_date) "
+            "ON CONFLICT DO NOTHING",
+            (TENANT,),
+        )
+        cursor.execute(
+            "INSERT INTO quota_receipts(tenant_id, owner_id, request_key, day_utc, kind, "
+            "reserved, settled) VALUES (%s, %s, gen_random_uuid(), current_date, 'tool', 1, true)",
+            (TENANT, MEMBER),
+        )
+        cursor.execute(
+            "INSERT INTO membership_invitations(tenant_id, actor, target, role) VALUES "
+            "(%s, %s, %s, 'member'), (%s, %s, gen_random_uuid(), 'member')",
+            (TENANT, OWNER, MEMBER, TENANT, MEMBER),
+        )
+        cursor.execute("SET LOCAL ROLE productivity_app")
+        cursor.execute(REQUEST, (TENANT, OWNER, MEMBER))
+        req_a = str(cursor.fetchone()[0])
+        cursor.execute("SET ROLE productivity_privacy")
+        db.commit()
+        assert run_erasure(db, req_a)["status"] == "completed"
+        cursor.execute("RESET ROLE")
+
+        for table in (
+            "tasks", "notes", "events", "activity_events", "analytics_export_events",
+            "chat_sessions", "chat_events", "chat_state", "chat_artifacts", "scoped_memories",
+            "watch_subscriptions", "watch_inbox", "task_goals", "task_goal_receipts",
+            "task_goal_notifications", "workflow_runs", "workflow_steps", "workflow_receipts",
+            "dispatch_jobs", "task_wakeups", "goal_reviews", "review_observations",
+            "create_receipts", "action_approvals", "calendar_revisions", "calendar_bookings",
+            "quota_receipts", "membership_invitations",
+        ):
+            if table in {"workflow_steps", "workflow_receipts"}:
+                count = scalar(db, f"SELECT count(*) FROM {table} WHERE run_id=%s", (run_id,))
+            elif table in {"task_goal_notifications", "dispatch_jobs"}:
+                count = scalar(db, f"SELECT count(*) FROM {table} WHERE goal_id=%s", (goal_id,))
+            elif table == "review_observations":
+                count = scalar(db, f"SELECT count(*) FROM {table} WHERE review_id=%s", (review_id,))
+            elif table == "analytics_export_events":
+                count = scalar(
+                    db, "SELECT count(*) FROM analytics_export_events WHERE subject_token=%s",
+                    (tok_s,),
+                )
+            elif table in {"tasks", "notes", "events"}:
+                count = scalar(
+                    db,
+                    f"SELECT count(*) FROM {table} WHERE tenant_id=%s AND created_by_subject_id=%s",
+                    (TENANT, MEMBER),
+                )
+            elif table == "activity_events":
+                count = scalar(
+                    db, "SELECT count(*) FROM activity_events WHERE tenant_id=%s AND subject_id=%s",
+                    (TENANT, MEMBER),
+                )
+            elif table == "membership_invitations":
+                count = scalar(
+                    db,
+                    "SELECT count(*) FROM membership_invitations "
+                    "WHERE tenant_id=%s AND (actor=%s OR target=%s)",
+                    (TENANT, MEMBER, MEMBER),
+                )
+            else:
+                count = scalar(
+                    db, f"SELECT count(*) FROM {table} WHERE tenant_id=%s AND owner_id=%s",
+                    (TENANT, MEMBER),
+                )
+            assert count == 0, f"leftover rows in {table}"
+
+        # Tenant A peer, tenant B membership, and global subject remain intact.
+        assert scalar(db, "SELECT count(*) FROM tasks WHERE tenant_id=%s", (TENANT,)) == 1
+        assert scalar(
+            db, "SELECT count(*) FROM notes WHERE tenant_id=%s AND embedding IS NOT NULL",
+            (second_tenant,),
+        ) == 1
+        assert scalar(db, "SELECT disabled_at IS NULL FROM subjects WHERE id=%s", (MEMBER,))
+
+        # Erasing the last remaining membership anonymizes and disables the subject.
+        cursor.execute("SET LOCAL ROLE productivity_app")
+        cursor.execute(REQUEST, (second_tenant, OWNER, MEMBER))
+        req_b = str(cursor.fetchone()[0])
+        cursor.execute("SET ROLE productivity_privacy")
+        db.commit()
+        assert run_erasure(db, req_b)["status"] == "completed"
+        cursor.execute("RESET ROLE")
+        cursor.execute(
+            "SELECT issuer, disabled_at IS NOT NULL FROM subjects WHERE id=%s", (MEMBER,)
+        )
+        assert tuple(cursor.fetchone()) == ("urn:productivity-intelligence:erased", True)
+        assert scalar(db, "SELECT count(*) FROM notes WHERE tenant_id=%s", (second_tenant,)) == 0
+
+
+def test_replayed_maintenance_preserves_live_preferences_and_younger_artifacts(monkeypatch):
+    for name, value in (
+        ("PRIVACY_BATCH_SIZE", "1"), ("PRIVACY_MAX_BATCHES", "2"),
+        ("PRIVACY_RETENTION_DAYS", "90"), ("PSEUDONYMIZATION_KEY", "k" * 32),
+    ):
+        monkeypatch.setenv(name, value)
+    with operational_database() as db:
+        cursor = db.cursor()
+        cursor.execute("SET TIME ZONE 'UTC'")
+        cursor.execute(
+            "INSERT INTO scoped_memories(tenant_id, owner_id, topic, value, kind, source, "
+            "expires_at) VALUES (%s, %s, 'language', 'en', 'fact', 'user_confirmed', "
+            "now()+interval '7 days')",
+            (TENANT, OWNER),
+        )
+        cursor.execute(
+            "INSERT INTO chat_sessions(tenant_id, owner_id, session_id, updated_at) "
+            "VALUES (%s, %s, 'expired-parent', now()-interval '31 days')",
+            (TENANT, OWNER),
+        )
+        cursor.execute(
+            "INSERT INTO chat_artifacts(tenant_id, owner_id, scope, filename, version, part, "
+            "metadata, created_at) "
+            "VALUES (%s, %s, 'expired-parent', 'keep', 0, '{}', '{}', now())",
+            (TENANT, OWNER),
+        )
+        cursor.execute("INSERT INTO tenant_quotas(tenant_id) VALUES (%s)", (TENANT,))
+        cursor.execute(
+            "INSERT INTO quota_days(tenant_id, day_utc) VALUES (%s, current_date-8)", (TENANT,)
+        )
+        cursor.execute(
+            "INSERT INTO quota_receipts(tenant_id, owner_id, request_key, day_utc, kind, "
+            "reserved, settled) SELECT %s, %s, gen_random_uuid(), current_date-8, 'tool', 0, true "
+            "FROM generate_series(1, 2)",
+            (TENANT, OWNER),
+        )
+        cursor.execute("SET ROLE productivity_privacy")
+        db.commit()
+
+        first = run_retention(db)
+        assert first == {
+            "exported": 0, "purged": 0, "batches": 0,
+            "expired_state": 3, "state_batches": 2, "state_limit_reached": 1,
+        }
+        replay = run_retention(db)
+        assert replay == {
+            "exported": 0, "purged": 0, "batches": 0,
+            "expired_state": 0, "state_batches": 1, "state_limit_reached": 0,
+        }
+        cursor.execute("RESET ROLE")
+        assert scalar(db, "SELECT count(*) FROM scoped_memories") == 1
+        assert scalar(db, "SELECT count(*) FROM chat_sessions") == 1
+        assert scalar(db, "SELECT count(*) FROM chat_artifacts") == 1
+        assert scalar(db, "SELECT count(*) FROM quota_receipts") == 0
+        assert scalar(db, "SELECT count(*) FROM quota_days") == 0
