@@ -1,77 +1,44 @@
 # Security policy
 
-## Runtime dependency policy
+**Phase 11 is locked pending independent approval.** Keep GCP services suspended and billing disabled. Use synthetic data, isolated test environments and denied provider egress. Do not source deployment secrets, dispatch hosted workflows or query providers during [offline validation](docs/IMPLEMENTATION_PHASES.md#local-acceptance-sequence).
 
-The ADK 1.40.0 dependency range admits OpenTelemetry API 1.45.2 and Starlette
-1.x. The upgrade retires the five historical Starlette exclusions. Run the
-runtime advisory scan with no ignored findings. A failed scan blocks release.
+## Dependency and release controls
 
-### Service boundaries
+Verify the [development requirements](requirements-dev.txt), including all runtime, deployment and migration dependencies, in a fresh environment for every supported interpreter. Check installed versions, wheel hashes, the installer and any bundled build tools against the approved inputs. Review the exact installed dependency graph against staged advisory records. Do not suppress findings. Missing records, skipped packages, unresolved findings and failed checks block qualification. Recheck the deployed image contents and dependency graph independently of workstation results.
 
-- Cloud Run's Google Front End validates the service host before Starlette.
-- No application authorization decision is based on `request.url`, host, or
-  path reconstruction.
-- Toolbox authorization occurs at Cloud Run IAM before its application server.
-- Database credentials and administrative interfaces are not exposed publicly.
+Require a clean reviewed commit, a protected build, four immutable images and their five-line manifest. Verify the complete [stage evidence](docs/ROLLOUT.md), including independent approval digests, probe, restore, load, owner inventory and cleanup. Retain the previous compatible version and [component recovery procedure](docs/PHASE_10_RELEASE_SHUTDOWN.md). A successful check grants no permission to deploy.
 
-- The worker has a separate Toolbox image, service account and SQL group.
-  Its dedicated login must inherit only the `productivity_dispatch` role.
-  Keep the worker and its triggers disabled until the cross-service IAM
-  denials and application-role SQL denials have both been verified.
-- Authenticated task status changes and deletes of tasks, notes and calendar
-  entries require an owner decision in the approvals API. Proposals expire
-  after five minutes. Invalidate outstanding approvals during any restore.
-  A rewritten target may require a new proposal even if its text is unchanged.
+## Service boundaries
 
-### Provider and session boundaries
+- Use private invoker IAM in staging and production. Never authorize a request based on host, URL reconstruction or a client-supplied identity header. At the [trusted ingress](docs/IDENTITY.md), strip client-supplied invoker headers, bind the upstream to a fixed private service and preserve the separate end-user bearer. Keep invoker tokens out of browser code.
+- Protect Toolbox with Cloud Run IAM. Keep database credentials and administrative interfaces private. The worker has its own identity and a separate dispatch Toolbox image and login. That login must inherit only the required `productivity_dispatch` grants. Keep the worker and both triggers disabled until service-to-service and application-role SQL denials are verified.
+- Require owner decisions for authenticated task status changes and deletion of tasks, notes and calendar entries. Proposals expire after five minutes. Recheck the target on approval. A rewrite may invalidate a proposal even if visible text is unchanged. Invalidate pending approvals during recovery.
+
+## Provider and session boundaries
 
 [Invitation acceptance](docs/IDENTITY.md) requires a verified account, fresh matching claims and a live grant. Review provider lookup and claim-writing permissions separately. Keep the claim writer exclusive. Restrict credential endpoints at ingress. Sign-out clears local state. Revoke provider sessions separately when credentials may have been compromised. Inspect [telemetry controls](docs/TELEMETRY.md) before enabling any exporter.
 
-### Personal scope and consent
+## Personal scope and consent
 
-The application Toolbox binds tenant and creator on personal reads and mutations. Tenant administration does not grant access to another member's personal records. Authenticated calendar creates require a five-minute proposal and an HTTP decision. A changed calendar invalidates a pending approval. A prior approved booking can be replayed with its original operation key without another insert. Review [the booking contract](docs/ARCHITECTURE.md#b-plan-and-book-a-study-slot) before changing callbacks or grants.
+The application Toolbox binds tenant and creator on personal reads and mutations. Tenant administration does not grant access to another member's personal records. Authenticated calendar creates require a five-minute proposal and an HTTP decision. A changed calendar invalidates a pending approval. A prior approved booking can be replayed with its original operation key without another insert. Review the [booking contract](docs/PERSISTENT_RUNTIME.md) before changing callbacks or grants.
 
 A UUID creation key on `/run` or `/run_sse` covers one task or note per tenant and subject. The receipt contains a fingerprint and original ID. The same key namespace covers one ordered batch at `POST /api/creations`. An explicit key reused for different input is rejected while retained. Reconcile the original effect after the [720-hour retry window](docs/PRIVACY_MAINTENANCE.md). Require an explicit source zone and offset before interpreting a legacy calendar entry. Do not put user content, identity tokens or pseudonymization secrets in diagnostics.
 
-The billing gate, four-image release manifest, runtime probe and recovery result protect different boundaries. Require all four for a production rollout. [The runbook](docs/RUNTIME_PHASES_6_12.md) describes the remaining provenance and rollback checks.
+## Local configuration and secrets
 
-## Local configuration secret boundary
+The ignored `.env` is the single protected deployment configuration. The deployment shell executes it as trusted code. Keep the file and its backups confidential, restrict local access and use only approved encrypted backup storage. Never commit, attach, print or include it in logs, images, build contexts or support requests. Retire local copies securely with the deployment authority.
 
-The git-ignored `.env` is intentionally the single deployment source of truth and
-contains database password and pseudonymization-key values. Treat it as a secret:
+- On a trusted deployment host, `python setup/init_env.py --project PROJECT_ID` initializes a new configuration. Review every setting before use. Generate independent passwords for administrator, application, reporting, privacy and CDC roles and a separate pseudonymization key. Never overwrite an active configuration to refresh the template.
+- Supply [operation approvals](docs/PHASE_5_AUTH_CONTROLS.md#operation-records), job markers, release bindings, inventory digests and short-lived credentials through independent protected channels. An edited configuration changes its digest and invalidates an approval tied to the old bytes.
+- Use least-privilege access to numeric Secret Manager versions for Toolbox and Cloud Run Jobs. Changing the local file alone does not rotate a database login, invalidate an old credential or update a running revision. Coordinate each rotation with the affected database and service owners. Verify the new version before retiring the prior one.
+- Existing reporting logins require a [separate credential rollover](docs/REPORTING.md#staged-analytics-credential-rollover) with a second restricted login and reviewed connection. The migration sets a reporting password on role creation only. Changing a pseudonymization key also requires a continuity plan for erasure and reporting.
 
-- Create it with `python setup/init_env.py --project PROJECT_ID`.
-- Never commit, upload, print, attach, or paste it into logs or support requests.
-- Store workstation backups only in an approved encrypted secret store.
-- Use independent values for administrator, application, and analytics users,
-  plus an independently generated pseudonymization key.
-- Rotate a password by editing only `.env` and rerunning provisioning and migration;
-  provisioning adds a Secret Manager version and Cloud Run pins the resolved number.
-- Delete `.env` securely when the local deployment authority is retired.
+## Analytics retention
 
-Cloud Run never receives these values as ordinary environment variables. Toolbox
-and migration revisions refer to Secret Manager numeric versions.
+Deleting a task, note or calendar entry removes its operational content. A separate activity ledger excludes free-form content and maintains scoped reporting counts. Treat identifiers and timestamps as sensitive operational metadata. Follow [privacy maintenance](docs/PRIVACY_MAINTENANCE.md) for subject tokenization, tombstones, aggregation and retention. A record deletion alone cannot establish erasure from receipts, backups, downstream copies or restored data.
 
-## Analytics retention boundary
+Exclude synthetic smoke activity from user-facing reporting. Keep analytics federated and [CDC locked](docs/REPORTING.md). Reconcile erasures and access revocations before returning a restored copy to service.
 
-Hard deletion removes task titles and descriptions, note titles/content/tags,
-and calendar event details from operational tables. A separate append-only
-analytics ledger intentionally excludes free-form user content. It retains
-tenant/subject identifiers until the privacy worker applies an HMAC subject
-token and the configured retention workflow rolls old rows into anonymous daily
-aggregates. The native BigQuery path must not be activated until write-time
-pseudonymization and CDC schema validation are complete.
+## Lifecycle automation
 
-Treat ledger identifiers and timestamps as pseudonymous operational metadata.
-Deleting the AlloyDB cluster through the complete cleanup workflow removes both
-operational records and this ledger. Synthetic deployment activity is marked at
-write time and excluded from user-facing BigQuery views.
-
-## Lifecycle automation boundary
-
-Optional scheduled lifecycle automation uses separate scheduler and lifecycle
-identities. The scheduler can invoke only the lifecycle Cloud Run Jobs. The
-lifecycle identity receives a project custom role containing only
-`alloydb.instances.get` and `alloydb.instances.update`; it does not receive the
-predefined AlloyDB Administrator role. The job implementation only changes the
-configured instance activation policy and never deletes database resources.
+Keep scheduled lifecycle and privacy activity disabled during suspension. The production cost profile also prohibits scheduled lifecycle automation. The scheduler identity invokes designated lifecycle and privacy jobs. It must remain separate from their execution identities. The lifecycle custom role grants only `alloydb.instances.get` and `alloydb.instances.update`. The job changes activation policy for configured instances. Do not grant it broad database administration or deletion rights. Use [verified suspension](docs/SHUTDOWN.md) to check triggers, service access, capacity and billing separately.
