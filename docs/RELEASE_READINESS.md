@@ -1,5 +1,51 @@
 # Release readiness
 
+## Python dependency and advisory rerun · 23 December 2026
+
+**Python validation passed. Release decision remains HOLD. Phase 11 is locked.** Release engineering owns [0.3, 0.4 and 10.4](IMPLEMENTATION_PHASES.md). Independent review and sign-off remain pending. The tested candidate on `codex/offline-dependency-compatibility` was `79fdc8300002535e7be53cf41ae2bb81d868041b`, tree `f2c20f70be4d27abaa857df890e1f32a611ca332`. The only subsequent repository change in this rerun is this evidence entry.
+
+### Resolved checks
+
+- The first fresh 3.15, 3.14 and 3.11 installs stopped at PyYAML 6.0.2. The owner installed CPython 3.14.11 and authorized separate staging of public PyPI files and safety reports. No package index, external advisory service, remote workflow or provider was used during offline validation. There were no GCP reads, starts, deployments or billing changes. Live suspension was not queried.
+- The [runtime requirements](../requirements.txt) now pin PyYAML 6.0.5. The pure Python mypy 1.17.0 wheel worked on 3.15. The [development requirements](../requirements-dev.txt) include pytest 9.0.3, pip 26.3, setuptools 84.1.0 on 3.11 and msgpack 1.2.4. Runtime and setup both pin aiohttp 3.14.5 and multidict 7.3.0. These changes cover the earlier pytest and setuptools findings and the additional findings in the original 3.13 environment.
+- Load plans, Phase 3 evidence and smoke receipt validation ran without provider SDKs. Client imports remain behind authorization for execution. The regression test runs with BigQuery and Toolbox unavailable. All 188 Python files compiled with warnings treated as errors on each interpreter. All six standalone baseline tests passed per interpreter and are included in the full counts below.
+
+### Five fresh offline environments
+
+Every run used the same 301-file snapshot. The SHA-256 over sorted names, a NUL per name and each file's binary SHA-256 was `89b2d4b92dcaaa262149121e0ea47291f9c356f3960551a98321f0ab4354f04a`. Each full suite ran separately with a new private test directory, disabled dotenv, suspension settings, isolated credential paths, restricted network and subprocess access, an exclusive loopback PostgreSQL 18 fixture and sandboxed Chromium headless shell 1243. Each verified all five database settings and process ownership.
+
+| CPython | Role | Packages audited | Tests passed | Warnings | Seconds | Fixture |
+|---|---|---:|---:|---:|---:|---|
+| 3.15.3 | Release | 160 | 1,976 | 115 | 537.10 | `pip-dev-app-kk1agc_l` |
+| 3.14.11 | Compatibility | 160 | 1,976 | 115 | 604.84 | `pip-dev-app-_eh42inw` |
+| 3.13.14 | Compatibility | 161 | 1,976 | 21 | 696.06 | `pip-dev-app-ztjk0362` |
+| 3.12.16 | Compatibility | 160 | 1,976 | 21 | 464.98 | `pip-dev-app-3zsz2clw` |
+| 3.11.9 | Compatibility | 161 | 1,976 | 21 | 673.72 | `pip-dev-app-4qprew98` |
+
+Each final run passed five subtests with zero failures and zero skips. Coverage was 93% for statements in `main` and `productivity_intelligence`. This excludes SQL, setup and JavaScript. Common warnings concerned Starlette's test transport, HTTP Toolbox doubles and experimental ADK credential services. On 3.14 and 3.15, Google Gen AI and Toolbox also warned about deprecated typing and asyncio APIs. Track these with the SDK owners. The earlier grpcio warning did not recur.
+
+All versions passed binary-only installation with index access disabled, `pip check`, direct-pin verification, Ruff, mypy on 86 source files, 22 evaluation cases and Phase 3 validation. The 38-migration manifest remained `8dab73cb2d8d1f7b1718bc0a86fc2f3f3feafbca68ce60dfbbff69f9e791b428`. Both offline probes returned `passed=false`, `cloud_accessed=false` and `cloud_change_performed=false`. Staging remained ineligible for promotion. Dispatch stayed disabled with both triggers paused in the synthetic plan. Monitoring produced 15 local metrics. Eight YAML files, nine scripts under Bash syntax checks and ShellCheck, Node syntax and Git whitespace passed. Gitleaks found no leaks in the candidate snapshot or 104 commits.
+
+### Advisory coverage and reusable bundle
+
+Offline pip-audit 2.9.0 processed the installed distributions against hash-checked PyPI release responses staged from 16:47 to 16:51 UTC on 23 December 2026. The local response reader rejected network access and missing records. It detected the earlier aiohttp findings as a positive control. Across 802 installed distributions covering 176 distinct name and version pairs, there were **zero reported findings and zero skips** in the final graphs. This is a dated assessment. It cannot cover future advisories or Linux image contents.
+
+All 267 candidate wheels for those versions matched the published file hashes. Each installed distribution's WHEEL and METADATA matched one verified file. The retained Windows x64 ZIP contains the 252 distinct wheel files actually used, five sets of hash-pinned installation lists, exact advisory responses and inventories, instructions and a local verifier. It is outside Git by request.
+
+| Evidence | SHA-256 |
+|---|---|
+| `python-offline-windows-x64-79fdc83.zip` | `23a2e5f9e58e8c3abcdfe1a6fa4ec1d26f4e712ac3a033fe5985bf9b7fb54aac` |
+| Final advisory record index | `fcd6b48d118d1bcfbd7b2b168a3fe0383518e66a37f315c207787a1d16dd96ed` |
+| Combined audit summary | `f3197a336c9a1338feece1cfe7c1c149e73a0e27559a20a105df3ed2cb877aa8` |
+
+After extraction, all 448 listed files passed digest checks. All five inventories matched. Pip resolved each bootstrap and full lock with hashes enforced and index access disabled. An additional fresh 3.15 install from the ZIP alone passed `pip check` and matched the audited 160 packages.
+
+### Cleanup and remaining gates
+
+The initial 3.15 run passed the tests but the harness received Windows error 5 while querying the exiting PostgreSQL process. A separate check confirmed no PostgreSQL processes and no fixture directory. The harness now opens a handle to the verified process before shutdown and waits for that process to exit. The complete 3.15 rerun and all four compatibility runs verified database and role cleanup, process exit, and removal of temporary data and browser profiles. All test environments, temporary copies, staging inputs and extracted directories were removed. The requested ZIP and the pre-existing installations remain.
+
+**Container qualification is blocked.** Docker Desktop was stopped, neither local engine pipe was present and no usable offline base images or image archives were available. The Toolbox base references Google Artifact Registry. No registry request or engine startup occurred. The synthetic image tests passed. All four actual builds and inspections, including the migration image import and manifest smoke test, remain unverified. The operational and independent approval gates recorded below still apply. Keep services suspended and Phase 11 on hold.
+
 ## CPython 3.15 baseline and compatibility checks · 23 December 2026
 
 **HOLD · Phase 11 locked.** Release engineering owns items [0.3 and 10.4](IMPLEMENTATION_PHASES.md) on `codex/python-315-baseline`. Independent review and sign-off are pending. The candidate is `e5f9d329e04da145b7574a20b8a09894a47d7833` (tree `72ddf74e715fb71cd9b506e70f19e228fdd2281e`). This entry follows the tested commit. The checks used local inputs only. No provider calls, remote workflows, downloads, deployment or billing changes occurred during validation. Keep all services suspended. Live state remains unverified.
