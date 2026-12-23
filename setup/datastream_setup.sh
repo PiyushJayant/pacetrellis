@@ -28,14 +28,16 @@ describe_or_absent() {
   else
     rc=$?
   fi
-  if grep -Eiq '(^|[^a-z])(NOT_FOUND|not found|does not exist)([^a-z]|$)' "${stderr_file}"; then
-    rm -f -- "${stderr_file}"
+  local detail
+  detail="$(<"${stderr_file}")"
+  rm -f -- "${stderr_file}"
+  if [[ "${detail}" =~ ^(ERROR:\ \(gcloud\.datastream\.[a-z.-]+\.describe\)\ )?NOT_FOUND: &&
+        "${detail}" != *$'\n'* &&
+        ! "${detail}" =~ (DENIED|UNAUTHENTICATED|UNAVAILABLE|DEADLINE_EXCEEDED|INTERNAL) ]]; then
     printf 'absent\n'
     return 0
   fi
-  echo "Failed to inspect ${label} (exit ${rc}); refusing to assume absence." >&2
-  cat "${stderr_file}" >&2
-  rm -f -- "${stderr_file}"
+  echo "Failed to inspect ${label} (exit ${rc}). Refusing to assume absence." >&2
   return 1
 }
 
@@ -48,6 +50,7 @@ verify_activation_evidence() {
   }
   "${PYTHON_BIN}" "${SCRIPT_DIR}/evaluate_cdc_trigger.py" verify \
     "${CDC_TRIGGER_EVIDENCE_PATH}" \
+    --expected-source="${PROJECT_ID}/${REGION}/${ANALYTICS_ALLOYDB_INSTANCE}" \
     --expected-sha256="${CDC_TRIGGER_EVIDENCE_SHA256}"
 }
 
@@ -113,28 +116,44 @@ start() {
   }
   verify_activation_evidence
   require_cdc_host
-  local stream_status
+  local stream_status state
   temporary_directory="$(mktemp -d)"
-  creation_attempted=false
   stream_owned=false
+  preparation_attempted=false
   db_objects_owned=false
   activation_complete=false
+
+  inspect_stream() {
+    describe_or_absent "stream ${DATASTREAM_STREAM}" \
+      gcloud datastream streams describe "${DATASTREAM_STREAM}" \
+      --location="${DATASTREAM_LOCATION}" --project="${PROJECT_ID}"
+  }
+  stream_field() {
+    gcloud datastream streams describe "${DATASTREAM_STREAM}" \
+      --location="${DATASTREAM_LOCATION}" --project="${PROJECT_ID}" --format="value($1)"
+  }
+  cleanup_prepared_objects() {
+    gcloud run jobs execute "${MIGRATION_JOB_NAME}" --region="${REGION}" \
+      --project="${PROJECT_ID}" --wait \
+      --update-env-vars="APPROVED_JOB_SCOPE=${PROJECT_ID}/${MIGRATION_JOB_NAME}/cdc-cleanup,CDC_RUN_ID=${cdc_run_id}" \
+      --args="-m,setup.cdc_database,cleanup" >/dev/null
+  }
   rollback_incomplete_activation() {
-    local exit_code="$?"
-    if [[ "${activation_complete}" != "true" ]]; then
-      if [[ "${stream_owned}" == "true" ]]; then
+    local exit_code="$?" remaining=true
+    if [[ "${activation_complete}" != "true" && "${preparation_attempted}" == "true" ]]; then
+      # A timeout on update may have left a running stream. Never delete on ambiguity.
+      if [[ "${stream_owned}" == "true" && "${db_objects_owned}" == "true" &&
+            "$(stream_field labels.cdc_run)" == "${cdc_run_id}" &&
+            "$(stream_field state)" == "CREATED" ]] &&
         gcloud datastream streams delete "${DATASTREAM_STREAM}" --quiet \
-          --location="${DATASTREAM_LOCATION}" --project="${PROJECT_ID}" || true
-        if [[ "${db_objects_owned}" == "true" ]]; then
-          gcloud run jobs execute "${MIGRATION_JOB_NAME}" --region="${REGION}" \
-            --project="${PROJECT_ID}" --wait \
-            --update-env-vars="APPROVED_JOB_SCOPE=${PROJECT_ID}/${MIGRATION_JOB_NAME}/cdc-cleanup" \
-            --args="-m,setup.cdc_database,cleanup" >/dev/null 2>&1 || true
-        else
-          echo "[WARN] Rolled back owned stream ${DATASTREAM_STREAM}; inspect publication/slot manually before running cdc-cleanup." >&2
-        fi
-      elif [[ "${creation_attempted}" == "true" ]]; then
-        echo "[WARN] Stream creation outcome is uncertain; refusing to delete unknown or shared resources. Inspect ${DATASTREAM_STREAM} and database objects manually." >&2
+          --location="${DATASTREAM_LOCATION}" --project="${PROJECT_ID}" &&
+        [[ "$(inspect_stream)" == "absent" ]] && cleanup_prepared_objects; then
+        remaining=false
+        echo "[WARN] Verified removal of this run's stream, publication and slot." >&2
+      fi
+      if [[ "${remaining}" == "true" ]]; then
+        echo "[WARN] CDC activation or cleanup uncertain. Retain run=${cdc_run_id} for reconciliation." >&2
+        echo "[HOLD] Inspect stream=${DATASTREAM_STREAM} publication=${DATASTREAM_PUBLICATION} slot=${DATASTREAM_REPLICATION_SLOT} and retained WAL before retrying." >&2
       fi
     fi
     rm -rf -- "${temporary_directory}"
@@ -142,18 +161,27 @@ start() {
   }
   trap rollback_incomplete_activation EXIT
   "${PYTHON_BIN}" "${SCRIPT_DIR}/cdc_contract.py" --output-dir="${temporary_directory}"
-
-  # Database publication/slot preparation is run only after threshold evidence passes.
+  stream_status="$(inspect_stream)"
+  if [[ "${stream_status}" == "exists" ]]; then
+    state="$(stream_field state)"
+    [[ "${state}" == "CREATED" || "${state}" == "PAUSED" ]] || {
+      echo "Refusing existing stream in an unexpected state." >&2; exit 1
+    }
+    prepare_mode=existing
+  else
+    prepare_mode=fresh
+  fi
+  cdc_run_id="$("${PYTHON_BIN}" -c 'import uuid; print(uuid.uuid4().hex)')"
+  [[ "${cdc_run_id}" =~ ^[0-9a-f]{32}$ ]] || exit 1
+  preparation_attempted=true
   gcloud run jobs execute "${MIGRATION_JOB_NAME}" --region="${REGION}" \
     --project="${PROJECT_ID}" --wait \
-    --update-env-vars="APPROVED_JOB_SCOPE=${PROJECT_ID}/${MIGRATION_JOB_NAME}/cdc-prepare" \
+    --update-env-vars="APPROVED_JOB_SCOPE=${PROJECT_ID}/${MIGRATION_JOB_NAME}/cdc-prepare,CDC_RUN_ID=${cdc_run_id},CDC_PREPARE_MODE=${prepare_mode}" \
     --args="-m,setup.cdc_database,prepare" >/dev/null
-  stream_status="$(describe_or_absent "stream ${DATASTREAM_STREAM}" \
-    gcloud datastream streams describe "${DATASTREAM_STREAM}" \
-    --location="${DATASTREAM_LOCATION}" --project="${PROJECT_ID}")"
   if [[ "${stream_status}" == "absent" ]]; then
-    creation_attempted=true
+    db_objects_owned=true
     gcloud datastream streams create "${DATASTREAM_STREAM}" \
+      --labels="cdc_run=${cdc_run_id}" \
       --location="${DATASTREAM_LOCATION}" --project="${PROJECT_ID}" \
       --source="${DATASTREAM_SOURCE_PROFILE}" \
       --destination="${DATASTREAM_DESTINATION_PROFILE}" \
@@ -162,25 +190,21 @@ start() {
       --postgresql-source-config="${temporary_directory}/source.json" \
       --bigquery-destination-config="${temporary_directory}/destination.json" \
       --rule-sets="${temporary_directory}/rules.json" --backfill-all
-    # Only claim ownership after creation succeeded AND readback confirms presence.
-    if [[ "$(describe_or_absent "created stream ${DATASTREAM_STREAM}" \
-      gcloud datastream streams describe "${DATASTREAM_STREAM}" \
-      --location="${DATASTREAM_LOCATION}" --project="${PROJECT_ID}")" == "exists" ]]; then
-      stream_owned=true
-    else
-      echo "Created stream ${DATASTREAM_STREAM} could not be read back; refusing ownership cleanup." >&2
-      exit 1
-    fi
+    [[ "$(stream_field labels.cdc_run)" == "${cdc_run_id}" ]] || {
+      echo "Created stream ownership could not be verified." >&2; exit 1
+    }
+    stream_owned=true
   fi
-  local state
-  state="$(gcloud datastream streams describe "${DATASTREAM_STREAM}" \
-    --location="${DATASTREAM_LOCATION}" --project="${PROJECT_ID}" --format='value(state)')"
+  state="$(stream_field state)"
   [[ "${state}" == "CREATED" || "${state}" == "PAUSED" ]] || {
-    echo "Refusing activation from unexpected Datastream state: ${state}" >&2
+    echo "Refusing activation from unexpected Datastream state." >&2
     exit 1
   }
   gcloud datastream streams update "${DATASTREAM_STREAM}" --state=running \
     --location="${DATASTREAM_LOCATION}" --project="${PROJECT_ID}"
+  [[ "$(stream_field state)" == "RUNNING" ]] || {
+    echo "Unable to confirm activation." >&2; exit 1
+  }
   activation_complete=true
   echo "[OK] CDC activated from measured, verified threshold evidence."
 }

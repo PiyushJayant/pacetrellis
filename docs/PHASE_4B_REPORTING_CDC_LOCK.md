@@ -6,45 +6,41 @@ See also: [ADR 003](adr/003-analytics-evolution-and-billing-boundary.md), [Phase
 
 ## Summary of defects fixed
 
-### 4B.3 — CDC trigger evaluator ([evaluate_cdc_trigger.py](../setup/evaluate_cdc_trigger.py))
-- **Before:** Missing `sample_count` silently defaulted to `100`, `p99 > 10s` triggered `migrate_to_native` without 7 sustained days, non-finite/bool/unordered values were accepted, and evidence lacked source/window binding and independent review.
-- **After (`schema_version = 3`):**
-  - `sample_count` is mandatory (`type is int`, `>= 100`).
-  - **Every** hard trigger (`p95_sustained > 5s`, `p99_sustained > 10s`, `read_pool_cpu_sustained > 70%`, `crud_degradation_sustained > 10%`, `concurrency_sustained >= 10`) requires `sustained_days >= 7` **and** a measurement window (`window_end - window_start`) spanning at least `sustained_days`. Transient spikes (6 days) produce `recommendation = "investigate"` with zero hard triggers.
-  - Enforces finite typed numbers (rejects `bool`, `NaN`, `Infinity`, strings, negatives, `cpu > 100`) and ordered percentiles (`p99_seconds >= p95_seconds`).
-  - Requires canonical `source` (optional `--expected-source` match), timezone-aware `window_start`, `window_end` and `measured_at` (≤24h old), strict JSON parsing (rejects duplicate keys and `NaN`/`Infinity`), and independent review (`status = "approved"`, non-placeholder `reviewer != producer`, fresh `reviewed_at >= window_end`).
-  - Existing warning and hard thresholds are preserved verbatim; `automatic_change_performed` is always `false`.
+### 4B.3 — CDC evidence after the Phase 0–10 review
 
-### 4B.4 — Datastream lifecycle safety ([datastream_setup.sh](../setup/datastream_setup.sh))
-- **Before:** `describe >/dev/null 2>&1 || create` treated auth/permission/network failures as absence; `stream_created=true` was set *before* creation succeeded or was read back; rollback blindly ran `streams delete` and `cdc-cleanup`; and `local` trap variables inside `start()` caused `unbound variable` errors under `set -u` once `start()` returned.
-- **After:**
-  - `describe_or_absent()` captures stderr and distinguishes `exists` (rc `0`), confirmed `absent` (`NOT_FOUND` / `was not found` / `does not exist`), and inspection failures (fails closed without creating or deleting anything).
-  - `stream_owned` is set to `true` **only** after `streams create` succeeds **and** a subsequent `streams describe` readback confirms presence.
-  - Trap variables (`temporary_directory`, `creation_attempted`, `stream_owned`, `db_objects_owned`, `activation_complete`) are script-scoped so `set -u` never aborts rollback cleanup.
-  - Interrupted creation prints an operator warning and never deletes unknown/shared streams. Pre-existing streams are never deleted on update failure. `cdc-cleanup` remains guarded behind `db_objects_owned=true` (false by default until ownership is confirmed), preserving per-execution `APPROVED_JOB_SCOPE` verification in [test_job_guard.py](../tests/test_job_guard.py) without risking shared publications or replication slots.
+The [evaluator](../setup/evaluate_cdc_trigger.py) uses schema 4. It has no activation path. Retain the raw measurement source and signed review separately from the JSON. A matching SHA-256 identifies the reviewed bytes. The independent approval for `cdc-start` binds that checksum and the authorized resources.
 
-### 4B.2 — Isolated candidate routine & verified rollback ([bigquery_setup.py](../setup/bigquery_setup.py))
-- Extracted `render_procedure_sql()` and `routine_checksum()` (SHA-256).
-- Added `--candidate-procedure` (`candidate_procedure_id`): installs an isolated shadow routine (must differ from `BIGQUERY_ANALYTICS_PROCEDURE`) **without** dropping legacy views or modifying the live routine.
-- Added `--snapshot-dir` (`snapshot_dir`): reads the existing routine via `get_routine()` (handling `StandardSqlDataType.type_kind` enum names safely) and persists `prior.sql` and `prior.json` (`target`, `ddl_sha256`, aligned with [rollout.py](../setup/rollout.py#L227-L233)) before replacing a live routine.
-- Added `--rollback-sql` / `--expected-sha256` (`rollback_routine()`): verifies checksum and target procedure name, and **rejects** any DDL matching `CREATE VIEW`, `task_summary` or `daily_activity` so unscoped views can never be restored.
-- Default 7-argument behavior invoked by [deploy.sh](../setup/deploy.sh#L483-L491) remains unchanged.
+- Set `source` to the exact `PROJECT_ID/REGION/ANALYTICS_ALLOYDB_INSTANCE` used by the reporting workload. The verification CLI requires `--expected-source` and [the wrapper](../setup/datastream_setup.sh) supplies the configured value.
+- Supply aggregate `p95_seconds`, `p99_seconds`, `read_pool_cpu_percent`, `crud_degradation_percent`, `concurrent_users`, `sample_count` and `sustained_days`. Add a `daily_metrics` array. Each object repeats those fields except `sustained_days` and supplies its own timezone-aware `window_start`. Each row represents 24 hours. Ordered UTC intervals must cover the full window without gaps or overlaps. Require at least 100 samples per row and an aggregate count equal to their sum.
+- Every claimed trigger must hold each day for at least seven consecutive days. The limits remain p95 >5 s, p99 >10 s, read-pool CPU >70%, CRUD degradation >10% and concurrency ≥10. Alternating triggers and transient spikes cannot authorize activation. Counts require integers, measurements must be finite, and p99 cannot be lower than p95.
+- Require `window_end ≤ measured_at ≤ reviewed_at ≤ now`, a measurement window ending within the past 24 hours and a separate reviewer. Repackaging or reviewing stale measurements cannot extend their validity. The evaluation CLI accepts `--measured-at` and otherwise uses the window end. Older evidence must be collected again. The threshold only signals a need for review.
 
-## Phase 4B.2 — Staged, reversible analytics-credential rollover
+### 4B.4 — Datastream recovery after interrupted preparation
 
-Execute only during an approved Phase 5 / Phase 11 window, with **zero secret values printed** to stdout, stderr, logs or shell history:
+[Stream handling](../setup/datastream_setup.sh) inspects the stream before any database preparation. A single explicit `NOT_FOUND` status permits creation. Uncertain status, permission failures and mixed diagnostics stop the operation. [Database preparation](../setup/cdc_database.py) inspects both objects before any writes. For an existing stream it only checks the existing publication and inactive local pgoutput slot. For a new stream it requires both names to be unused, creates a dedicated pair and verifies their scope, run ID and initial confirmed slot position. The only permitted table is `public.analytics_export_events`.
 
-1. **Snapshot current state.** Record the current numeric Secret Manager version of `ANALYTICS_DB_SECRET`, the current BigQuery connection resource identifier (`${BIGQUERY_CONNECTION_ID}`), and capture a live routine snapshot (`--snapshot-dir`) containing `prior.sql` and its SHA-256. Keep `ANALYTICS_BACKEND=federated`.
-2. **Add candidate DB credential version.** Provision a new secret version (numeric `^[1-9][0-9]*$`, never `latest`) for `ANALYTICS_DB_SECRET` containing the rotated password for the dedicated read-only `ANALYTICS_DB_USER` role (`productivity_analytics` only; `default_transaction_read_only = on`). Do not disable the prior numeric version yet.
-3. **Update BigQuery connection or shadow target.** Point a candidate/updated connection credential at the new numeric secret version without altering `productivity_app` or `productivity_privacy` credentials.
-4. **Read-only validation point.** Execute a single bounded read-only probe (`CALL` against the isolated candidate procedure with `job_retry=None`, `use_query_cache=false`, explicit byte/timeout limits, and a synthetic active tenant/subject) and verify:
-   - expected row schema and `personal_v1:<timezone>` contract,
-   - zero rows for a disabled/revoked member and for cross-tenant requests,
-   - `42501` denial if the credential attempts writes or `public.subjects` reads,
-   - `gcloud` / Python output logs contain only resource names and numeric version IDs, never password material.
-5. **Cut over or revert.**
-   - **Promote:** Once read-only validation passes and reviewers sign off, switch the active connection/routine target and observe error rate and latency. Retain the prior numeric secret version enabled through the rollback soak window before scheduling disablement.
-   - **Rollback:** Immediately revert the connection credential to the prior numeric secret version and (if the procedure changed) run `python -m setup.bigquery_setup --rollback-sql prior.sql --expected-sha256 <ddl_sha256>`. Never restore unscoped views (`task_summary`, `daily_activity`).
+The script records stream ownership only after successful creation and matching run-label readback. On failure it deletes only its own confirmed `CREATED` stream. It must read back absence before asking the separately scoped cleanup job to remove the pair. Cleanup rechecks the publication, run ID, inactive slot and exact position and confirms both objects are gone. A pre-existing stream, uncertain result, changed slot, failed deletion or ambiguous readback leaves the operation on **HOLD**. The script reports the stream, publication, slot and run ID for reconciliation.
+
+Logical slots can survive transaction rollback. After any interrupted or uncertain preparation, preserve the job record, inspect the stream, verify ownership against the publication marker and slot inventory, and monitor retained WAL. Obtain independent authorization for manual recovery. Never infer ownership from a name or retry by deleting a pre-existing pair. A process kill may prevent the exit trap from running. Reconcile every incomplete execution before retrying.
+
+### 4B.2 — Reversible reporting changes
+
+The [installer](../setup/bigquery_setup.py) requires the guarded `analytics` action. Use the same candidate configuration and procedure name through all steps. Set `ANALYTICS_SNAPSHOT_DIR` to a protected absolute path outside the repository on each runner. Keep every path component free of symlinks. Each change needs an independent approval for its operation. Keep the prior connection and role usable and serialize all changes to this routine.
+
+1. Set `ANALYTICS_OPERATION=shadow` with a fresh, protected directory path. The installer checks the existing five-input scoped v2 routine, saves its DDL to `prior.sql` and creates a distinct shadow without replacing existing routines or changing views. A successful readback of both definitions produces `prior.json`, which binds the random run ID, live and shadow names, region and checksums. On a different protected runner transfer the exact bytes of `prior.json` and `prior.sql` without newline or encoding changes. A new installation records the absence of an earlier routine. Reconcile any incompatible signature or dataset encryption mismatch separately.
+2. Test current and candidate client calls against this shadow using the limited read-only fixture below. Review the saved SQL, candidate connection, output and rollback evidence independently. Record the exact SHA-256 of `prior.json` as `ANALYTICS_APPROVAL_SHA256` in the approved promotion. The local `--preflight-promotion` check validates the bundle and regenerated candidate without contacting a provider.
+3. Set `ANALYTICS_OPERATION=promote`. The installer checks the approved shadow, the live state and the approved snapshot before retiring unscoped views and switching the routine. A bootstrap uses create-only DDL. Deployment and full release require this approved promotion. Readback must match the approved result.
+4. On interruption, preserve the original bundle. With a fresh rollback approval for its digest, set `ANALYTICS_OPERATION=rollback` and use the guarded `analytics` action. This restores the previous definition or removes a verified new installation with no predecessor. It verifies the resulting state and refuses unrelated live changes. A retry after successful rollback makes no further change. Never restore `task_summary` or `daily_activity`. Keep the bundle and shadow for the rollback window, then retire the verified shadow with separate owner approval.
+
+### Staged analytics credential rollover
+
+These steps require a separately approved live window. Offline tests use simulated connections only. Keep `ANALYTICS_BACKEND=federated` and store no password in logs, history or evidence.
+
+1. Record the prior connection, login and enabled numeric secret version. [Migration](../setup/migrate.py) sets a reporting password only when it creates the role. An interrupted bootstrap can leave a disabled role. Have the database owner reconcile it before any promotion.
+2. Have the database owner provision a separate restricted candidate login inheriting the reporting grants. Explicitly set read-only defaults and bounded timeouts on that login. Verify the absence of elevated privileges, direct subject-table access and write grants. Preserve the original login and secret. A second secret version alone cannot keep two passwords valid on one PostgreSQL login.
+3. Use a new `BIGQUERY_CONNECTION_ID` and the approved create-only `analytics-connection` action with `ANALYTICS_OPERATION=shadow`, a distinct `ANALYTICS_CONNECTION_USER` beginning with `reporting_`, a dedicated `ANALYTICS_CONNECTION_SECRET` beginning with `reporting-` and a pinned positive numeric `ANALYTICS_CONNECTION_SECRET_VERSION`. Then install the shadow using that connection. Keep `ANALYTICS_DB_USER` unchanged in the migration job.
+4. Exercise the candidate and current client using bounded calls with `job_retry=None`, cache disabled and explicit byte and time ceilings. Require the expected `personal_v1:<timezone>` result for an active synthetic member, zero rows for revoked and cross-tenant requests, and permission denial for writes and direct `public.subjects` reads. Record only resource identifiers, numeric versions and outcomes. Stop before promotion on any failure.
+5. Promote the reviewed routine, check readers again and retain both working credentials during the rollback window. Roll back the routine to its previous connection on failure. Verify readers again before retiring either connection, login or secret under separate approval. The [offline test](../tests/test_bigquery_setup.py) exercises application calls, version selection, switchback and secret-output checks with fake clients. Database permissions, credential validity, provider readback and live costs remain unverified.
 
 ## Phase 4B.1 — Reporting verification matrix
 
@@ -56,7 +52,7 @@ Execute only during an approved Phase 5 / Phase 11 window, with **zero secret va
 | Empty activity & future date window return `[]` without invented counts or rates | [test_analytics_tools.py](../tests/test_analytics_tools.py) (`test_empty_and_future_ranges_return_empty_rows_without_invented_rates`), [test_bigquery_setup.py](../tests/test_bigquery_setup.py) |
 | Native v3 counts-only boundary (cannot imply cohort parity or return `completion_rate`) | [test_analytics_tools.py](../tests/test_analytics_tools.py) (`test_native_mode_cannot_return_cohort_columns`), [test_cdc_contract.py](../tests/test_cdc_contract.py) (empty two-source comparison rejected, `CDC_ACCEPT_COUNTS_ONLY=true` required) |
 | Shadow candidate install, prior DDL snapshot, checksum rollback & unscoped view refusal | [test_bigquery_setup.py](../tests/test_bigquery_setup.py) (`test_candidate_shadow_install_leaves_live_routine_and_views_untouched`, `test_snapshot_and_verified_rollback_refuse_tampering_and_views`) |
-| CDC evidence evaluator v3 (missing/sparse `sample_count`, 7-day requirement for all 5 hard triggers, finite/typed/ordered metrics, source/window/freshness/review binding, strict JSON) | [test_cdc_contract.py](../tests/test_cdc_contract.py), [test_enterprise_phases.py](../tests/test_enterprise_phases.py) |
+| CDC evidence evaluator v4 (missing/sparse `sample_count`, 7-day requirement for all 5 hard triggers, finite/typed/ordered metrics, source/window/freshness/review binding, strict JSON) | [test_cdc_contract.py](../tests/test_cdc_contract.py), [test_enterprise_phases.py](../tests/test_enterprise_phases.py) |
 | Datastream `describe_or_absent`, interrupted creation, readback failure, pre-existing stream preservation, owned rollback, `EXIT` trap scope | [test_cdc_contract.py](../tests/test_cdc_contract.py) (`test_datastream_setup_distinguishes_absence_and_protects_unowned_resources`), [test_job_guard.py](../tests/test_job_guard.py), [test_phase5_shell.py](../tests/test_phase5_shell.py) |
 
 ## Offline verification record · 23 December 2026

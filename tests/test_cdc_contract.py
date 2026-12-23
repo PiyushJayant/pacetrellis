@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -7,7 +8,7 @@ from uuid import uuid4
 
 import pytest
 
-from setup import cdc_reconcile, native_bigquery_setup
+from setup import cdc_database, cdc_reconcile, native_bigquery_setup
 from setup.cdc_contract import build_contract
 from setup.cdc_reconcile import evidence_sha256 as reconciliation_sha256
 from setup.cdc_reconcile import verify as verify_reconciliation
@@ -17,6 +18,8 @@ from setup.evaluate_cdc_trigger import (
     evidence_sha256,
     verify_evidence,
 )
+
+SOURCE = "test-project/us-central1/primary"
 
 
 def environment() -> dict[str, str]:
@@ -58,7 +61,7 @@ def test_cdc_contract_rejects_broader_source_scope():
 
 def _approved_evidence(metrics: Metrics, *, now: datetime, **overrides):
     defaults = {
-        "source": "test-project/us-central1/primary",
+        "source": SOURCE,
         "window_start": now - timedelta(days=max(metrics.sustained_days, 1)),
         "window_end": now,
         "producer": "metrics-runner@test-project.iam.gserviceaccount.com",
@@ -66,29 +69,41 @@ def _approved_evidence(metrics: Metrics, *, now: datetime, **overrides):
         "reviewed_at": now,
         "measured_at": now,
     }
-    return build_evidence(metrics, **(defaults | overrides))
+    settings = defaults | overrides
+    daily = asdict(metrics)
+    days = daily.pop("sustained_days")
+    daily["sample_count"] = metrics.sample_count // days
+    settings["daily_metrics"] = [
+        daily | {"window_start": (settings["window_start"] + timedelta(days=i)).isoformat()}
+        for i in range(days)
+    ]
+    return build_evidence(metrics, **settings)
 
 
 def test_cdc_evidence_is_threshold_bound_current_and_tamper_evident():
     now = datetime.now(UTC)
-    evidence = _approved_evidence(Metrics(6, 8, 50, 3, 8, 7, sample_count=100), now=now)
+    evidence = _approved_evidence(Metrics(6, 8, 50, 3, 8, 7, sample_count=700), now=now)
     digest = evidence_sha256(evidence)
     verify_evidence(evidence, digest, now=now, expected_source=evidence["source"])
     evidence["metrics"]["p95_seconds"] = 1
     with pytest.raises(ValueError, match="checksum"):
-        verify_evidence(evidence, digest, now=now)
+        verify_evidence(evidence, digest, now=now, expected_source=SOURCE)
 
 
 def test_cdc_evidence_rejects_stale_or_healthy_measurements():
     now = datetime.now(UTC)
     stale = _approved_evidence(
-        Metrics(6, 8, 50, 3, 8, 7, sample_count=100), now=now - timedelta(days=2)
+        Metrics(6, 8, 50, 3, 8, 7, sample_count=700), now=now - timedelta(days=2)
     )
     with pytest.raises(ValueError, match="stale"):
-        verify_evidence(stale, evidence_sha256(stale), now=now)
-    healthy = _approved_evidence(Metrics(1, 2, 20, 0, 2, 7, sample_count=100), now=now)
+        verify_evidence(
+            stale, evidence_sha256(stale), now=now, expected_source=SOURCE
+        )
+    healthy = _approved_evidence(Metrics(1, 2, 20, 0, 2, 7, sample_count=700), now=now)
     with pytest.raises(ValueError, match="do not justify"):
-        verify_evidence(healthy, evidence_sha256(healthy), now=now)
+        verify_evidence(
+            healthy, evidence_sha256(healthy), now=now, expected_source=SOURCE
+        )
 
 
 @pytest.mark.parametrize("metrics_args", [
@@ -132,7 +147,7 @@ def test_cdc_evidence_requires_window_binding_source_and_independent_review():
     from setup.evaluate_cdc_trigger import _parse_strict_json
 
     now = datetime.now(UTC)
-    metrics = Metrics(6, 11, 50, 3, 8, 7, sample_count=100)
+    metrics = Metrics(6, 11, 50, 3, 8, 7, sample_count=700)
     with pytest.raises(ValueError, match="shorter"):
         _approved_evidence(metrics, now=now, window_start=now - timedelta(days=6))
     with pytest.raises(ValueError, match="independent reviewer"):
@@ -140,7 +155,9 @@ def test_cdc_evidence_requires_window_binding_source_and_independent_review():
                            producer="runner@example.org")
     pending = _approved_evidence(metrics, now=now, reviewer=None, reviewed_at=None)
     with pytest.raises(ValueError, match="invalid or placeholder"):
-        verify_evidence(pending, evidence_sha256(pending), now=now)
+        verify_evidence(
+            pending, evidence_sha256(pending), now=now, expected_source=SOURCE
+        )
     approved = _approved_evidence(metrics, now=now)
     with pytest.raises(ValueError, match="source mismatch"):
         verify_evidence(approved, evidence_sha256(approved), now=now,
@@ -157,22 +174,119 @@ def test_cdc_evidence_requires_window_binding_source_and_independent_review():
         reviewed_at=now - timedelta(hours=25),
         measured_at=now,
     )
-    with pytest.raises(ValueError, match="review is stale"):
-        verify_evidence(stale_review, evidence_sha256(stale_review), now=now)
+    with pytest.raises(ValueError, match="measurement window is stale"):
+        verify_evidence(
+            stale_review, evidence_sha256(stale_review), now=now, expected_source=SOURCE
+        )
     bad_review = dict(approved)
     bad_review["review"] = {
         **approved["review"], "reviewed_at": (now - timedelta(days=2)).isoformat()
     }
     with pytest.raises(ValueError, match="review timestamp is invalid"):
-        verify_evidence(bad_review, evidence_sha256(bad_review), now=now)
+        verify_evidence(
+            bad_review, evidence_sha256(bad_review), now=now, expected_source=SOURCE
+        )
+
+
+@pytest.mark.parametrize("problem", [
+    "restamped", "missing", "gap", "sparse", "alternate", "count", "type", "no_source",
+])
+def test_cdc_rejects_unproven_measurements_even_with_matching_digest(problem):
+    now = datetime.now(UTC)
+    payload = _approved_evidence(Metrics(2, 11, 30, 2, 3, 7, 700), now=now)
+    source = payload["source"]
+    day = payload["daily_metrics"][2]
+    if problem == "restamped":
+        payload = _approved_evidence(
+            Metrics(2, 11, 30, 2, 3, 7, 700), now=now - timedelta(days=30),
+            measured_at=now, reviewed_at=now,
+        )
+    elif problem == "missing":
+        payload.pop("daily_metrics")
+    elif problem == "gap":
+        day["window_start"] = payload["daily_metrics"][1]["window_start"]
+    elif problem == "sparse":
+        day["sample_count"] = 99
+        payload["metrics"]["sample_count"] = 699
+    elif problem == "alternate":
+        day.update(p99_seconds=3, read_pool_cpu_percent=90)
+    elif problem == "count":
+        payload["metrics"]["sample_count"] = 701
+    elif problem == "type":
+        payload["hard_triggers"]["p99_sustained"] = 1
+    else:
+        source = None
+    with pytest.raises(ValueError):
+        verify_evidence(payload, evidence_sha256(payload), now=now, expected_source=source)
+
+
+@pytest.fixture
+def cdc_connection(monkeypatch):
+    for key, value in environment().items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv("CDC_RUN_ID", "a" * 32)
+    monkeypatch.setenv("CDC_PREPARE_MODE", "fresh")
+    connection = Mock()
+    connection.cursor.return_value.fetchall.return_value = [("public", "analytics_export_events")]
+    return connection
+
+
+@pytest.mark.parametrize("existing", [
+    (None, ("pgoutput", False, True, "1/AB")),
+    (("", False), None),
+    (("previous", False), ("pgoutput", True, True, "1/AB")),
+    (("previous", False), ("pgoutput", False, False, "1/AB")),
+])
+def test_prepare_never_adopts_existing_publication_or_slot(cdc_connection, existing):
+    cursor = cdc_connection.cursor()
+    cursor.fetchone.side_effect = [("on",), *existing]
+    with pytest.raises(RuntimeError):
+        cdc_database.prepare(cdc_connection)
+    assert "CREATE" not in str(cursor.execute.call_args_list)
+    assert "DROP" not in str(cursor.execute.call_args_list)
+    cdc_connection.rollback.assert_called_once()
+
+
+def test_partial_preparation_reports_without_claiming_ownership(cdc_connection):
+    cursor = cdc_connection.cursor()
+    cursor.fetchone.side_effect = [("on",), None, None, ("1/AB",), None, None]
+    with pytest.raises(RuntimeError, match="unconfirmed"):
+        cdc_database.prepare(cdc_connection)
+    assert "CREATE PUBLICATION" in str(cursor.execute.call_args_list)
+    assert "DROP" not in str(cursor.execute.call_args_list)
+
+
+def test_cleanup_requires_matching_run_slot_position_and_absent_readback(cdc_connection):
+    cursor = cdc_connection.cursor()
+    marker = "cdc:" + "a" * 32 + ":productivity_analytics_export_slot:1/AB"
+    pub = (marker, False)
+    slot = ("pgoutput", False, True, "1/AB")
+    cursor.fetchone.side_effect = [("on",), None, None, ("1/AB",), pub, slot]
+    cdc_database.prepare(cdc_connection)
+    for other in (
+        (("unowned", False), slot), (pub, (*slot[:3], "1/BC")), (None, slot),
+        (pub, ("pgoutput", True, True, "1/AB")),
+    ):
+        cursor.fetchone.side_effect = other
+        with pytest.raises(RuntimeError):
+            cdc_database.cleanup(cdc_connection)
+        assert "DROP" not in str(cursor.execute.call_args_list)
+        assert "pg_drop_replication_slot" not in str(cursor.execute.call_args_list)
+    cursor.fetchone.side_effect = [pub, slot, None, None]
+    cdc_database.cleanup(cdc_connection)
+    assert "DROP PUBLICATION" in str(cursor.execute.call_args_list)
+    assert "pg_drop_replication_slot" in str(cursor.execute.call_args_list)
 
 
 def test_datastream_setup_distinguishes_absence_and_protects_unowned_resources(tmp_path):
+    import os
     import shutil
     import subprocess
     from pathlib import Path
 
     bash = shutil.which("bash")
+    if os.name == "nt":
+        bash = shutil.which(str(Path(os.environ["ProgramFiles"]) / "Git/bin/bash.exe"))
     assert bash is not None
     source = (Path(__file__).resolve().parents[1] / "setup/datastream_setup.sh").read_text(
         encoding="utf-8"
@@ -180,6 +294,7 @@ def test_datastream_setup_distinguishes_absence_and_protects_unowned_resources(t
     body = source.split('common.sh"\n', 1)[1]
     preamble = r"""
 set -euo pipefail
+export TMPDIR="$PWD"
 SCRIPT_DIR=fixture
 PROJECT_ID=test-project REGION=us-central1 VPC_NETWORK=vpc
 DATASTREAM_LOCATION=us-central1 DATASTREAM_DB_HOST=10.0.0.5 DATASTREAM_DB_PORT=5432
@@ -187,7 +302,8 @@ DATASTREAM_PEERING_CIDR=10.30.0.0/29 ALLOYDB_DATABASE=app
 DATASTREAM_PRIVATE_CONNECTION=pc DATASTREAM_SOURCE_PROFILE=src
 DATASTREAM_DESTINATION_PROFILE=dst DATASTREAM_STREAM=stream
 CDC_DB_SECRET=cdc-secret CDC_DB_PASSWORD=synthetic CDC_DB_USER=cdc_user
-MIGRATION_JOB_NAME=migrate ENABLE_DATASTREAM=true
+MIGRATION_JOB_NAME=migrate ENABLE_DATASTREAM=true ANALYTICS_ALLOYDB_INSTANCE=primary
+DATASTREAM_PUBLICATION=pub DATASTREAM_REPLICATION_SLOT=replication_slot
 CDC_PROVISION_ACK=I_ACKNOWLEDGE_CDC_PROVISIONING_COST
 CDC_START_ACK=I_ACKNOWLEDGE_CDC_ACTIVATION_COST
 CDC_TRIGGER_EVIDENCE_PATH=ev.json
@@ -196,15 +312,20 @@ PYTHON_BIN=python_stub
 require_phase5() { :; }
 ensure_secret_from_env() { :; }
 secret_version() { echo 1; }
-python_stub() { echo "python $*" >>calls; }
+python_stub() {
+  echo "python $*" >>calls
+  if [[ "$1" == "-c" ]]; then echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; fi
+}
 gcloud() {
   echo "gcloud $*" >>calls
   case "$1 $2 $3" in
     "services enable datastream.googleapis.com"|"secrets add-iam-policy-binding "*) return 0 ;;
     "projects describe test-project") echo 12345 ;;
-    "run jobs execute") return 0 ;;
+    "run jobs execute") [[ "$*" != *"${JOB_FAILURE:-none}"* ]] ;;
     "datastream streams describe")
-      if [[ "${DESC_MODE:-absent}" == "perm" ]]; then
+      if [[ "${DESC_MODE:-absent}" == "mixed" ]]; then
+        echo "PERMISSION_DENIED: stream does not exist or access denied" >&2; return 1
+      elif [[ "${DESC_MODE:-absent}" == "perm" ]]; then
         echo "PERMISSION_DENIED: caller lacks datastream.streams.get" >&2; return 1
       elif [[ "${DESC_MODE:-absent}" == "exists" ]]; then
         if [[ "$*" == *"--format=value(state)"* ]]; then echo "${STREAM_STATE:-CREATED}"; fi
@@ -216,7 +337,11 @@ gcloud() {
         echo "NOT_FOUND: stream was not found" >&2; return 1
       elif [[ "${DESC_MODE:-absent}" == "absent_then_exists" ]]; then
         if [[ -e created_flag ]]; then
-          if [[ "$*" == *"--format=value(state)"* ]]; then echo "CREATED"; fi
+          if [[ "$*" == *"--format=value(labels.cdc_run)"* ]]; then
+            echo "${OWNER:-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}"
+          elif [[ "$*" == *"--format=value(state)"* ]]; then
+            if [[ -e running ]]; then echo "RUNNING"; else echo "CREATED"; fi
+          fi
           return 0
         fi
         echo "NOT_FOUND: stream was not found" >&2; return 1
@@ -229,8 +354,11 @@ gcloud() {
       : >created_flag; return 0 ;;
     "datastream streams update")
       if [[ "${UPDATE_FAIL:-false}" == "true" ]]; then return 1; fi
+      : > running; return 0 ;;
+    "datastream streams delete")
+      if [[ "${DELETE_MODE:-}" == "fail" ]]; then return 1; fi
+      if [[ "${DELETE_MODE:-}" == "succeed" ]]; then rm -f created_flag; fi
       return 0 ;;
-    "datastream streams delete") return 0 ;;
     "datastream private-connections describe"|"datastream connection-profiles describe")
       if [[ "${PROV_FAIL:-false}" == "true" ]]; then
         echo "UNAVAILABLE: inspection failed" >&2; return 1
@@ -261,6 +389,14 @@ gcloud() {
     p, log = run_case("start_perm", "start", DESC_MODE="perm")
     assert p.returncode != 0 and "streams create" not in log and "streams delete" not in log
 
+    assert "cdc-prepare" not in log
+    assert "--expected-source=test-project/us-central1/primary" in log
+    p, log = run_case("mixed", "start", DESC_MODE="mixed")
+    assert p.returncode != 0 and "cdc-prepare" not in log
+    p, log = run_case("prepare_fail", "start", JOB_FAILURE="cdc-prepare")
+    assert p.returncode != 0 and "streams create" not in log and "cdc-cleanup" not in log
+    assert "publication=pub slot=replication_slot" in p.stderr
+
     # 2. Interrupted creation never deletes unknown/shared stream or runs cdc-cleanup.
     p, log = run_case("interrupted", "start", DESC_MODE="absent", CREATE_FAIL="true")
     assert p.returncode != 0 and "streams delete" not in log and "cdc-cleanup" not in log
@@ -274,9 +410,25 @@ gcloud() {
     p, log = run_case("preexisting", "start", DESC_MODE="exists", UPDATE_FAIL="true")
     assert p.returncode != 0 and "streams create" not in log and "streams delete" not in log
 
+    assert "CDC_PREPARE_MODE=existing" in log and "cdc-cleanup" not in log
+    p, log = run_case("unowned", "start", DESC_MODE="absent_then_exists", OWNER="foreign")
+    assert p.returncode != 0 and "streams delete" not in log and "cdc-cleanup" not in log
+
     # 5. Confirmed owned stream rolls back stream delete on update failure without blind cleanup.
     p, log = run_case("owned_rollback", "start", DESC_MODE="absent_then_exists", UPDATE_FAIL="true")
     assert p.returncode != 0 and "streams delete stream" in log and "cdc-cleanup" not in log
+    assert "[HOLD]" in p.stderr
+    for mode, failure in (("fail", "none"), ("succeed", "cdc-cleanup"), ("succeed", "none")):
+        p, log = run_case(
+            mode + failure, "start", DESC_MODE="absent_then_exists", UPDATE_FAIL="true",
+            DELETE_MODE=mode, JOB_FAILURE=failure,
+        )
+        assert p.returncode != 0
+        assert ("cdc-cleanup" in log) == (mode == "succeed")
+        assert ("[HOLD]" in p.stderr) == (mode == "fail" or failure != "none")
+    p, log = run_case("activated", "start", DESC_MODE="absent_then_exists")
+    assert p.returncode == 0 and "CDC_PREPARE_MODE=fresh" in log and "cdc-cleanup" not in log
+    assert log.index("streams describe") < log.index("cdc-prepare")
 
 
 def test_native_tvf_uses_local_boundaries_and_counts_supported_events_only(monkeypatch):
@@ -303,6 +455,7 @@ def comparison(monkeypatch, approved_operation):
         "PHASE5_ACTIVE": "true", "ENABLE_BILLABLE_PHASE": "true",
         "BILLING_ACK": "I_ACKNOWLEDGE_GCP_CHARGES",
         "PHASE5_APPROVED_PROJECT": "test-project", "PHASE5_APPROVED_ACTION": "cdc-reconcile",
+        "PHASE5_TARGET": f"{start}/{end}",
         "ENABLE_DATASTREAM": "true",
         "LOAD_TEST_SUBJECT_ID": str(uuid4()), "LOAD_TEST_TENANT_ID": str(uuid4()),
         "BIGQUERY_NATIVE_TABLE": "events", "CDC_ACCEPT_COUNTS_ONLY": "true",
@@ -407,4 +560,3 @@ def test_changed_scan_allowance_invalidates_old_reconciliation(monkeypatch, comp
     monkeypatch.setenv("ANALYTICS_SCAN_BYTES_PER_DAY", "100")
     with pytest.raises(ValueError, match="scope"):
         verify_reconciliation(payload, reconciliation_sha256(payload))
-        "PHASE5_TARGET": f"{start}/{end}",
