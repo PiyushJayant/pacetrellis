@@ -101,6 +101,9 @@ def test_learning_plan_from_supervisor_suggestion_to_last_check():
         assert metrics["approvals_24h"] == 1 and metrics["p95_approval_seconds_24h"] >= 0
         assert metrics["goal_notices_24h"] == metrics["jobs_24h"] == 3
         assert metrics["queued_jobs"] == 0 and metrics["p95_dispatch_to_result_ms_24h"] >= 0
+        assert metrics["dispatch_backlog"] == {
+            "oldest_pending_seconds": 0, "expired_goal_leases": 0, "expired_workflow_leases": 0,
+        }
         db.cursor().execute(
             "SELECT * FROM revoke_tenant_member(%s,%s,%s)", (TENANT, OWNER, learner)
         )

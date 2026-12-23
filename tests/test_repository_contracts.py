@@ -305,8 +305,9 @@ def test_budget_lookup_and_cleanup_compare_exact_display_names():
     provision = (ROOT / "setup" / "provision.sh").read_text(encoding="utf-8")
     cleanup = (ROOT / "cleanup" / "cleanup_all.sh").read_text(encoding="utf-8")
 
-    assert 'item.get("displayName") == target' in provision
-    assert 'item.get("displayName") == target' in cleanup
+    assert 'teardown_inventory.py" provision-budget' in provision
+    assert 'inspect_managed "${phase}" budget' in cleanup
+    assert 'displayName' not in cleanup
     assert "--filter=\"displayName=" not in provision
 
 

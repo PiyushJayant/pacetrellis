@@ -34,11 +34,15 @@ bash "${SCRIPT_DIR}/security_setup.sh"
 
 BILLING_ACCOUNT="$(gcloud billing projects describe "${PROJECT_ID}" \
   --format='value(billingAccountName.basename())')"
+PROJECT_NUMBER="$(gcloud projects describe "${PROJECT_ID}" --format='value(projectNumber)')"
+[[ "${BILLING_ACCOUNT}" =~ ^[A-Z0-9]+(-[A-Z0-9]+)*$ && "${PROJECT_NUMBER}" =~ ^[1-9][0-9]*$ ]] || {
+  echo "Error: project or billing account identity is missing." >&2
+  exit 1
+}
 IFS=',' read -r -a budget_thresholds <<<"${BUDGET_THRESHOLDS}"
 budget_resource="$(gcloud billing budgets list --billing-account="${BILLING_ACCOUNT}" \
-  --format=json | "${PYTHON_BIN}" -c \
-  'import json,sys; target=sys.argv[1]; print(next((item["name"] for item in json.load(sys.stdin) if item.get("displayName") == target), ""))' \
-  "${BUDGET_NAME}")"
+  --format=json | "${PYTHON_BIN}" -I -B "${SCRIPT_DIR}/teardown_inventory.py" provision-budget \
+  "${BILLING_ACCOUNT}" "${PROJECT_ID}" "${PROJECT_NUMBER}" "${BUDGET_NAME}")"
 if [[ -z "${budget_resource}" ]]; then
   threshold_args=()
   for threshold in "${budget_thresholds[@]}"; do
@@ -129,7 +133,6 @@ for role in "projects/${PROJECT_ID}/roles/${LIFECYCLE_ROLE_ID}" roles/logging.lo
   grant_project_role "${LIFECYCLE_SA}" "${role}"
 done
 
-PROJECT_NUMBER="$(gcloud projects describe "${PROJECT_ID}" --format='value(projectNumber)')"
 BUILD_SERVICE_ACCOUNT="$(gcloud builds get-default-service-account \
   --project="${PROJECT_ID}")"
 grant_project_role "${BUILD_SERVICE_ACCOUNT}" roles/cloudbuild.builds.builder

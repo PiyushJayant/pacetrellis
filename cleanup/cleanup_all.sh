@@ -2,16 +2,20 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+INVENTORY_TOOL="${SCRIPT_DIR}/../setup/teardown_inventory.py"
 # shellcheck source=setup/common.sh
 source "${SCRIPT_DIR}/../setup/common.sh"
 [[ $# == 0 ]] || { echo "Unexpected cleanup arguments." >&2; exit 2; }
 require_phase5 cleanup
 preflight
 
-ERR_FILE="$(mktemp)"
-LIST_FILE="$(mktemp)"
+umask 077
+state="$(mktemp -d)"
+ERR_FILE="${state}/result"
+LIST_FILE="${state}/listing"
 cleanup_temp() {
-  rm -f "${ERR_FILE}" "${LIST_FILE}"
+  rm -f -- "${state}"/*
+  rmdir -- "${state}"
 }
 trap cleanup_temp EXIT
 
@@ -23,19 +27,49 @@ record_failure() {
 }
 
 is_not_found() {
-  grep -Eiq \
-    'NOT_FOUND|was not found|could not be found|does not exist|Not found:|HttpError 404|error 404|code: 404|status: 404|Policy binding.*not found|not currently present' \
-    "${ERR_FILE}"
+  # A permission denial can end with "or it does not exist". Never treat
+  # ambiguous prose, a warning alongside a 404, or another CLI's output as proof.
+  local message target command token
+  message="$(<"${ERR_FILE}")"
+  message="${message%$'\r'}"
+  [[ -n "${message}" && "${message}" != *$'\n'* && "${message}" != *$'\r'* ]] || return 1
+  local uncertain='denied|forbidden|unauth|permission|access error|disabled|or it|timeout|unavailable|not authorized'
+  if [[ "${message,,}" =~ ${uncertain} ]]; then
+    return 1
+  fi
+  if [[ "$1" == "${BQ_BIN}" ]]; then
+    target="Dataset ${PROJECT_ID}:${BIGQUERY_DATASET}"
+    if [[ " $* " == *" --connection "* ]]; then
+      target="Connection ${PROJECT_ID}.${REGION}.${BIGQUERY_CONNECTION_ID}"
+    fi
+    [[ "${message}" == "BigQuery error in $2 operation: Not found: ${target}" ]]
+  elif [[ "$1" == gcloud ]]; then
+    # If the diagnostic identifies a subcommand, it must be this one.
+    command=gcloud
+    for token in "${@:2}"; do
+      command+=".${token}"
+      case "${token}" in describe|delete|destroy|update|remove-iam-policy-binding) break ;; esac
+    done
+    message="${message#"ERROR: "}"
+    message="${message#"(${command}) "}"
+    [[ "${message}" == NOT_FOUND || "${message}" == "NOT_FOUND: "* ]]
+  else
+    return 1
+  fi
 }
 
 run_delete() {
-  local label="$1"
+  local label="$1" message
   shift
   : >"${ERR_FILE}"
-  if "$@" >/dev/null 2>"${ERR_FILE}"; then
+  if "$@" >"${ERR_FILE}" 2>&1; then
+    message="$(<"${ERR_FILE}")"
+    if [[ "${message,,}" =~ error:|permission_denied|permission\ denied|forbidden|unauthenticated ]]; then
+      record_failure "${label}:delete_failed"
+    fi
     return 0
   fi
-  if is_not_found; then
+  if is_not_found "$@"; then
     echo "[ABSENT] ${label}"
     return 0
   fi
@@ -48,7 +82,7 @@ run_list() {
   shift
   : >"${ERR_FILE}"
   : >"${LIST_FILE}"
-  if "$@" >"${LIST_FILE}" 2>"${ERR_FILE}"; then
+  if "$@" >"${LIST_FILE}" 2>"${ERR_FILE}" && [[ ! -s "${ERR_FILE}" ]]; then
     return 0
   fi
   : >"${LIST_FILE}"
@@ -60,16 +94,71 @@ verify_absent() {
   local label="$1"
   shift
   : >"${ERR_FILE}"
-  if "$@" >/dev/null 2>"${ERR_FILE}"; then
+  if "$@" >"${ERR_FILE}" 2>&1; then
     record_failure "${label}:still_present"
     return 0
   fi
-  if is_not_found; then
+  if is_not_found "$@"; then
     echo "[VERIFIED_ABSENT] ${label}"
     return 0
   fi
   record_failure "${label}:readback_failed"
   return 0
+}
+
+inventory() {
+  "${PYTHON_BIN}" -I -S -B "${INVENTORY_TOOL}" "$@" 2>"${ERR_FILE}"
+}
+
+inspect_managed() {
+  local phase="$1" kind="$2" label="$3"
+  shift 3
+  run_list "${label}" "$@" --format=json || return 1
+  if ! inventory "${kind}" <"${LIST_FILE}" >"${state}/${phase}-${label}"; then
+    record_failure "${label}:invalid_inventory"
+    return 1
+  fi
+  if [[ "${phase}" == after && -s "${state}/${phase}-${label}" ]]; then
+    record_failure "${label}:still_present"
+    return 1
+  fi
+  return 0
+}
+
+check_dynamic_inventory() {
+  local phase="$1" key failed=0
+  inspect_managed "${phase}" budget billing-budgets \
+    gcloud billing budgets list --billing-account="${billing_account}" || failed=1
+  inspect_managed "${phase}" policies monitoring-policies \
+    gcloud monitoring policies list --project="${PROJECT_ID}" || failed=1
+  inspect_managed "${phase}" uptime monitoring-uptime \
+    gcloud monitoring uptime list-configs --project="${PROJECT_ID}" || failed=1
+  inspect_managed "${phase}" iam iam \
+    gcloud projects get-iam-policy "${PROJECT_ID}" || failed=1
+  inspect_managed "${phase}" sink sink \
+    gcloud logging sinks describe _Default --project="${PROJECT_ID}" || failed=1
+  if [[ -n "${WORKER_SERVICE}" ]]; then
+    inspect_managed "${phase}" dashboards monitoring-dashboards \
+      gcloud monitoring dashboards list --project="${PROJECT_ID}" || failed=1
+  fi
+  if [[ "${ENABLE_CMEK}" == true ]]; then
+    for key in "${KMS_ALLOYDB_KEY}" "${KMS_BIGQUERY_KEY}" "${KMS_SECRET_KEY}"; do
+      inspect_managed "${phase}" "kms:${key}" "kms-${key}" \
+        gcloud kms keys versions list --key="${key}" --keyring="${KMS_KEYRING}" \
+        --location="${REGION}" --project="${PROJECT_ID}" || failed=1
+    done
+  fi
+  return "${failed}"
+}
+
+verify_list() {
+  local kind="$1"
+  shift
+  if run_list "${kind}" "$@" --format=json; then
+    if ! inventory "${kind}" <"${LIST_FILE}"; then
+      record_failure "${kind}:readback_failed"
+    fi
+  fi
 }
 
 WORKER_SERVICE="${WORKER_SERVICE_NAME:-}"
@@ -104,6 +193,21 @@ read -r -p "Type the project ID to confirm: " confirmation
   echo "Cleanup cancelled."
   exit 1
 }
+
+# Resolve every dynamic target against one independently reviewed inventory
+# before the first deletion. Only remove provider IDs selected in this pass.
+run_list project-number gcloud projects describe "${PROJECT_ID}" --format='value(projectNumber)'
+project_number="$(<"${LIST_FILE}")"
+run_list billing-account gcloud billing projects describe "${PROJECT_ID}" \
+  --format='value(billingAccountName.basename())'
+billing_account="$(<"${LIST_FILE}")"
+export PROJECT_ID ASSISTANT_SA TOOLBOX_SA MIGRATION_SA LIFECYCLE_SA PRIVACY_SA SCHEDULER_SA
+export CLEANUP_PROJECT_NUMBER="${project_number}" CLEANUP_BILLING_ACCOUNT="${billing_account}"
+if ! inventory metrics >"${state}/metrics"; then
+  echo "[FAIL] Missing or mismatched project, billing account or approved inventory." >&2
+  exit 1
+fi
+check_dynamic_inventory before || exit 1
 
 if [[ -n "${DISPATCH_SCHEDULER}" ]]; then
   run_delete "scheduler:${DISPATCH_SCHEDULER}" \
@@ -145,33 +249,32 @@ run_delete "run-job:${PRIVACY_JOB_NAME}" \
   gcloud run jobs delete "${PRIVACY_JOB_NAME}" --region="${REGION}" \
   --project="${PROJECT_ID}" --quiet
 
-if run_list "monitoring-policies" \
-  gcloud monitoring policies list --project="${PROJECT_ID}" \
-  --filter='displayName:"Productivity Intelligence"' \
-  --format='value(name)'; then
-  while IFS= read -r policy; do
-    [[ -z "${policy}" ]] || run_delete "monitoring-policy:${policy}" \
-      gcloud monitoring policies delete "${policy}" --project="${PROJECT_ID}" --quiet
-  done < "${LIST_FILE}"
+while IFS= read -r policy; do
+  run_delete "monitoring-policy:${policy}" \
+    gcloud monitoring policies delete "${policy}" --project="${PROJECT_ID}" --quiet
+done <"${state}/before-monitoring-policies"
+
+while IFS= read -r uptime; do
+  run_delete "monitoring-uptime:${uptime}" \
+    gcloud monitoring uptime delete "${uptime##*/}" --project="${PROJECT_ID}" --quiet
+done <"${state}/before-monitoring-uptime"
+
+if [[ -n "${WORKER_SERVICE}" ]]; then
+  while IFS= read -r dashboard; do
+    run_delete "monitoring-dashboard:${dashboard}" \
+      gcloud monitoring dashboards delete "${dashboard}" --project="${PROJECT_ID}" --quiet
+  done <"${state}/before-monitoring-dashboards"
 fi
 
-if run_list "monitoring-uptime" \
-  gcloud monitoring uptime list-configs --project="${PROJECT_ID}" \
-  --filter='displayName="Productivity Intelligence hosted liveness"' \
-  --format='value(name)'; then
-  while IFS= read -r uptime; do
-    [[ -z "${uptime}" ]] || run_delete "monitoring-uptime:${uptime}" \
-      gcloud monitoring uptime delete "${uptime}" --project="${PROJECT_ID}" --quiet
-  done < "${LIST_FILE}"
+while IFS= read -r metric; do
+  run_delete "log-metric:${metric}" \
+    gcloud logging metrics delete "${metric}" --project="${PROJECT_ID}" --quiet
+done <"${state}/metrics"
+if [[ -s "${state}/before-sink" ]]; then
+  run_delete "log-exclusion:productivity-health-success" \
+    gcloud logging sinks update _Default --project="${PROJECT_ID}" \
+    --remove-exclusions=productivity-health-success
 fi
-
-for metric in startup_failures toolbox_authorization_failures mcp_failures bigquery_errors; do
-  run_delete "log-metric:productivity_${metric}" \
-    gcloud logging metrics delete "productivity_${metric}" --project="${PROJECT_ID}" --quiet
-done
-run_delete "log-exclusion:productivity-health-success" \
-  gcloud logging sinks update _Default --project="${PROJECT_ID}" \
-  --remove-exclusions=productivity-health-success
 
 run_delete "bigquery-dataset:${BIGQUERY_DATASET}" \
   "${BQ_BIN}" rm -r -f -d "${PROJECT_ID}:${BIGQUERY_DATASET}"
@@ -202,41 +305,21 @@ for secret in "${ADMIN_DB_SECRET}" "${APP_DB_SECRET}" "${ANALYTICS_DB_SECRET}" \
 done
 if [[ "${ENABLE_CMEK}" == "true" ]]; then
   for key in "${KMS_ALLOYDB_KEY}" "${KMS_BIGQUERY_KEY}" "${KMS_SECRET_KEY}"; do
-    if run_list "kms-versions:${key}" \
-      gcloud kms keys versions list --key="${key}" \
-      --keyring="${KMS_KEYRING}" --location="${REGION}" \
-      --project="${PROJECT_ID}" --filter='state=ENABLED' \
-      --format='value(name.basename())'; then
-      while IFS= read -r version; do
-        [[ -z "${version}" ]] || run_delete "kms-version:${key}:${version}" \
-          gcloud kms keys versions destroy "${version}" \
-          --key="${key}" --keyring="${KMS_KEYRING}" --location="${REGION}" \
-          --project="${PROJECT_ID}" --quiet
-      done < "${LIST_FILE}"
-    fi
+    while IFS= read -r version; do
+      run_delete "kms-version:${key}:${version}" \
+        gcloud kms keys versions destroy "${version}" \
+        --key="${key}" --keyring="${KMS_KEYRING}" --location="${REGION}" \
+        --project="${PROJECT_ID}" --quiet
+    done <"${state}/before-kms-${key}"
   done
-  echo "[INFO] Empty Cloud KMS key/key-ring metadata is retained because Google Cloud does not permit deleting it."
+  echo "[INFO] KMS metadata retained. A scheduled version destruction is not immediate erasure."
 fi
 
-for role in roles/aiplatform.user roles/mcp.toolUser roles/bigquery.jobUser \
-    roles/bigquery.dataViewer roles/bigquery.connectionUser roles/logging.logWriter \
-    roles/serviceusage.serviceUsageConsumer; do
-  run_delete "iam-binding:${ASSISTANT_SA}:${role}" \
+while read -r member role; do
+  run_delete "iam-binding:${member}:${role}" \
     gcloud projects remove-iam-policy-binding "${PROJECT_ID}" \
-    --member="serviceAccount:${ASSISTANT_SA}" --role="${role}" --condition=None --quiet
-done
-for account in "${TOOLBOX_SA}" "${MIGRATION_SA}" "${PRIVACY_SA}"; do
-  for role in roles/alloydb.client roles/logging.logWriter; do
-    run_delete "iam-binding:${account}:${role}" \
-      gcloud projects remove-iam-policy-binding "${PROJECT_ID}" \
-      --member="serviceAccount:${account}" --role="${role}" --condition=None --quiet
-  done
-done
-for role in "projects/${PROJECT_ID}/roles/${LIFECYCLE_ROLE_ID}" roles/logging.logWriter; do
-  run_delete "iam-binding:${LIFECYCLE_SA}:${role}" \
-    gcloud projects remove-iam-policy-binding "${PROJECT_ID}" \
-    --member="serviceAccount:${LIFECYCLE_SA}" --role="${role}" --condition=None --quiet
-done
+    --member="${member}" --role="${role}" --condition=None --quiet
+done <"${state}/before-iam"
 run_delete "iam-role:${LIFECYCLE_ROLE_ID}" \
   gcloud iam roles delete "${LIFECYCLE_ROLE_ID}" --project="${PROJECT_ID}" --quiet
 for service_account in "${ASSISTANT_SA}" "${TOOLBOX_SA}" "${MIGRATION_SA}" \
@@ -245,49 +328,17 @@ for service_account in "${ASSISTANT_SA}" "${TOOLBOX_SA}" "${MIGRATION_SA}" \
     gcloud iam service-accounts delete "${service_account}" --project="${PROJECT_ID}" --quiet
 done
 
-if run_list "project-number" \
-  gcloud projects describe "${PROJECT_ID}" --format='value(projectNumber)'; then
-  project_number="$(tr -d '[:space:]' < "${LIST_FILE}")"
-  if [[ -n "${project_number}" ]]; then
-    run_delete "iam-binding:alloydb-agent" \
-      gcloud projects remove-iam-policy-binding "${PROJECT_ID}" \
-      --member="serviceAccount:service-${project_number}@gcp-sa-alloydb.iam.gserviceaccount.com" \
-      --role=roles/aiplatform.user --condition=None --quiet
-    run_delete "iam-binding:bq-connection-agent" \
-      gcloud projects remove-iam-policy-binding "${PROJECT_ID}" \
-      --member="serviceAccount:service-${project_number}@gcp-sa-bigqueryconnection.iam.gserviceaccount.com" \
-      --role=roles/alloydb.client --condition=None --quiet
-  else
-    record_failure "project-number:empty"
-  fi
-fi
-
-if run_list "billing-account" \
-  gcloud billing projects describe "${PROJECT_ID}" --format='value(billingAccountName.basename())'; then
-  billing_account="$(tr -d '[:space:]' < "${LIST_FILE}")"
-  if [[ -n "${billing_account}" ]]; then
-    if run_list "billing-budgets" \
-      gcloud billing budgets list --billing-account="${billing_account}" --format=json; then
-      if "${PYTHON_BIN}" -c \
-        'import json,sys; target=sys.argv[1]; print("\n".join(item["name"] for item in json.load(sys.stdin) if item.get("displayName") == target))' \
-        "${BUDGET_NAME}" < "${LIST_FILE}" > "${ERR_FILE}.budgets" 2>"${ERR_FILE}"; then
-        while IFS= read -r budget; do
-          [[ -z "${budget}" ]] || run_delete "billing-budget:${budget}" \
-            gcloud billing budgets delete "${budget}" \
-            --billing-account="${billing_account}" --quiet
-        done < "${ERR_FILE}.budgets"
-        rm -f "${ERR_FILE}.budgets"
-      else
-        rm -f "${ERR_FILE}.budgets"
-        record_failure "billing-budgets:parse_failed"
-      fi
-    fi
-  fi
-fi
+while IFS= read -r budget; do
+  run_delete "billing-budget:${budget}" \
+    gcloud billing budgets delete "${budget##*/}" --billing-account="${billing_account}" --quiet
+done <"${state}/before-billing-budgets"
 
 run_delete "vpc-peering:servicenetworking" \
   gcloud services vpc-peerings delete --service=servicenetworking.googleapis.com \
   --network="${VPC_NETWORK}" --project="${PROJECT_ID}" --quiet
+# Peering readback requires a network that has not yet been removed.
+verify_list peering gcloud services vpc-peerings list --network="${VPC_NETWORK}" \
+  --project="${PROJECT_ID}"
 run_delete "global-address:${PSA_RANGE_NAME}" \
   gcloud compute addresses delete "${PSA_RANGE_NAME}" --global --project="${PROJECT_ID}" --quiet
 run_delete "subnet:${VPC_SUBNET}" \
@@ -327,20 +378,31 @@ for job in "${LIFECYCLE_JOB_NAME}-resume" "${LIFECYCLE_JOB_NAME}-suspend" \
   verify_absent "scheduler:${job}" \
     gcloud scheduler jobs describe "${job}" --location="${REGION}" --project="${PROJECT_ID}"
 done
-if run_list "monitoring-policies-readback" \
-  gcloud monitoring policies list --project="${PROJECT_ID}" \
-  --filter='displayName:"Productivity Intelligence"' --format='value(name)'; then
-  if [[ -s "${LIST_FILE}" ]]; then
-    record_failure "monitoring-policies:still_present"
-  fi
+if ! check_dynamic_inventory after; then
+  record_failure "dynamic-inventory:readback_failed"
 fi
-if run_list "monitoring-uptime-readback" \
-  gcloud monitoring uptime list-configs --project="${PROJECT_ID}" \
-  --filter='displayName="Productivity Intelligence hosted liveness"' --format='value(name)'; then
-  if [[ -s "${LIST_FILE}" ]]; then
-    record_failure "monitoring-uptime:still_present"
-  fi
-fi
+while IFS= read -r metric; do
+  verify_absent "log-metric:${metric}" \
+    gcloud logging metrics describe "${metric}" --project="${PROJECT_ID}"
+done <"${state}/metrics"
+for service_account in "${ASSISTANT_SA}" "${TOOLBOX_SA}" "${MIGRATION_SA}" \
+    "${LIFECYCLE_SA}" "${PRIVACY_SA}" "${SCHEDULER_SA}"; do
+  verify_absent "service-account:${service_account}" \
+    gcloud iam service-accounts describe "${service_account}" --project="${PROJECT_ID}"
+done
+verify_absent "iam-role:${LIFECYCLE_ROLE_ID}" \
+  gcloud iam roles describe "${LIFECYCLE_ROLE_ID}" --project="${PROJECT_ID}"
+verify_absent "datastream-stream:${DATASTREAM_STREAM}" \
+  gcloud datastream streams describe "${DATASTREAM_STREAM}" \
+  --location="${DATASTREAM_LOCATION}" --project="${PROJECT_ID}"
+for profile in "${DATASTREAM_SOURCE_PROFILE}" "${DATASTREAM_DESTINATION_PROFILE}"; do
+  verify_absent "datastream-profile:${profile}" \
+    gcloud datastream connection-profiles describe "${profile}" \
+    --location="${DATASTREAM_LOCATION}" --project="${PROJECT_ID}"
+done
+verify_absent "datastream-private-connection:${DATASTREAM_PRIVATE_CONNECTION}" \
+  gcloud datastream private-connections describe "${DATASTREAM_PRIVATE_CONNECTION}" \
+  --location="${DATASTREAM_LOCATION}" --project="${PROJECT_ID}"
 verify_absent "bigquery-dataset:${BIGQUERY_DATASET}" \
   "${BQ_BIN}" show "${PROJECT_ID}:${BIGQUERY_DATASET}"
 verify_absent "bigquery-connection:${BIGQUERY_CONNECTION_ID}" \
@@ -355,6 +417,8 @@ for secret in "${ADMIN_DB_SECRET}" "${APP_DB_SECRET}" "${ANALYTICS_DB_SECRET}" \
   verify_absent "secret:${secret}" \
     gcloud secrets describe "${secret}" --project="${PROJECT_ID}"
 done
+verify_absent "global-address:${PSA_RANGE_NAME}" \
+  gcloud compute addresses describe "${PSA_RANGE_NAME}" --global --project="${PROJECT_ID}"
 verify_absent "subnet:${VPC_SUBNET}" \
   gcloud compute networks subnets describe "${VPC_SUBNET}" --region="${REGION}" --project="${PROJECT_ID}"
 verify_absent "vpc-network:${VPC_NETWORK}" \
@@ -364,4 +428,4 @@ if [[ ${#FAILURES[@]} -gt 0 ]]; then
   echo "[FAIL] Cleanup incomplete or uncertain (${#FAILURES[@]} issues): ${FAILURES[*]}" >&2
   exit 1
 fi
-echo "[OK] Productivity Intelligence Platform resources removed and absence verified. Cloud deletion is not recoverable."
+echo "[OK] Approved targets checked and absence verified. Scheduled key destruction requires separate follow-up."

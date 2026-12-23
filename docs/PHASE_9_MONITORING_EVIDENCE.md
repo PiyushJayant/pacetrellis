@@ -21,8 +21,8 @@ See also: [telemetry policy](TELEMETRY.md), [Phase 8 console & user journey](PHA
 | Authorization | `productivity_toolbox_authorization_failures` (Toolbox `401`/`403`). | Cross-service IAM denial alerts unverified live. |
 | Query & MCP failures | `productivity_bigquery_errors` and `productivity_mcp_failures` matched to real emitted logs ([test_runtime_monitoring.py](../tests/test_runtime_monitoring.py)). | Live log-based metric ingestion unverified. |
 | Database saturation | `AlloyDB connections` (`total_connections`) and `analytics read pool CPU` (`maximum_utilization`). | Real instance metrics unverified while suspended. |
-| Worker & dispatch | 10 dispatch log metrics + Cloud Tasks queue depth, attempt count, and delay p95 in [runtime_monitoring.py](../setup/runtime_monitoring.py). | No dedicated alert policy yet for stalled queue age / expired-lease backlog. |
-| Quota stops & privacy jobs | `observability.py` allows `"Tenant quota stopped request"` and `"model budget exhausted"`; `runtime_monitoring.py` tracks `tool_calls`, `blocked_tool_calls`, and `blocked_repeated_read`. | No dedicated Cloud Monitoring alert policies yet for `tenant_quota` / `quota_unavailable`, `model budget exhausted`, or `setup.privacy_job` failures. |
+| Worker & dispatch | Alert on sustained positive queue depth and excessive delivery delay. A read-only [SQL snapshot](../setup/runtime_metrics.sql) measures queue age and expired goal/workflow leases. | Use `python -m setup.runtime_monitoring --service NAME --queue QUEUE --region REGION --backlog-snapshot FILE` on the numeric dispatch backlog column. A separately approved global-resource log ingestion path is required for snapshot alerts. The formatter does not upload. |
+| Quota stops & privacy jobs | Policies select structured tenant quota, unavailable quota and model budget denials, plus failed Cloud Run privacy job executions. | Verify delivery and recovery separately. |
 | Redaction & exporters | Allowlisted JSON/text log fields, hashed `request_id`, constant span names, ADK/GenAI content capture disabled ([test_runtime_tracing.py](../tests/test_runtime_tracing.py), [test_observability.py](../tests/test_observability.py)). | External OTLP and provider exporters remain off pending collector-side verification in Phase 11. |
 
 ## Phase 9.2 — Evidence separation, fixture inventory, load profiles and measurement worksheet
@@ -91,5 +91,5 @@ Each rollout change pins the SHA-256 of the exact private `cleanup.json` bytes i
 
 ## Open live gates
 
-- Real load measurement (1M/10M fixture), live alert delivery/acknowledgement, external exporter collector-side redaction checks, live staging/production probes, and dedicated alert policies for tenant-quota/model-budget exhaustion, privacy job failures, and stalled queue age remain open under Phase 11.
+- Real load measurement (1M/10M fixture), live alert delivery/acknowledgement, external exporter collector-side redaction checks, live staging/production probes, and approval of the backlog snapshot ingestion path remain open under Phase 11.
 - No local run above is reported as real load, successful alert delivery, or model accuracy. Independent review and sign-off remain open; Phase 10 has not started.

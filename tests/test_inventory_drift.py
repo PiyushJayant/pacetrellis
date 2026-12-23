@@ -19,6 +19,7 @@ def expected(approved_operation, monkeypatch):
     for key, value in {
         "GOOGLE_CLOUD_PROJECT": "test-project", "REGION": "us-central1",
         "ASSISTANT_SERVICE_NAME": "assistant", "TOOLBOX_SERVICE_NAME": "toolbox",
+        "PRIVACY_JOB_NAME": "privacy",
         "ALLOYDB_INSTANCE": "primary", "ANALYTICS_ALLOYDB_INSTANCE": "analytics",
         "ENABLE_MONITORING": "true", "ENABLE_LOG_METRICS": "true",
         "ENABLE_WORKFLOW_DISPATCH": "true", "WORKER_SERVICE_NAME": "worker",
@@ -34,6 +35,7 @@ def expected(approved_operation, monkeypatch):
 
 @pytest.mark.parametrize("kind", inventory.KINDS)
 def test_absent_duplicate_or_incomplete_control_fails(expected, kind):
+    replacement: list
     for replacement in ([], expected[kind] * 2, [{}]):
         assert inventory.check_resources(expected | {kind: replacement}, expected)
 
@@ -126,7 +128,7 @@ def test_same_name_different_limits_cannot_be_treated_as_already_applied(expecte
 def test_disabled_channel_prevents_any_initial_install(expected):
     from setup.monitoring_apply import plan_changes
 
-    actual = {key: [] for key in inventory.KINDS}
+    actual: dict[str, list] = {key: [] for key in inventory.KINDS}
     actual["channels"] = [{"name": CHANNEL, "enabled": False}]
     with pytest.raises(RuntimeError, match="channels:0:drift"):
         plan_changes("test-project", actual, expected)
