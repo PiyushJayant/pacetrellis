@@ -101,6 +101,9 @@ def harness(monkeypatch):
         ("DISPATCH_SCHEDULER_SA", "bad@example.com"),
         ("DISPATCH_URL", "http://insecure"),
         ("DISPATCH_URL", URL + "/path"),
+        ("DISPATCH_URL", "https://..run.app"),
+        ("DISPATCH_URL", "https://-bad.run.app"),
+        ("DISPATCH_URL", TOOLBOX),
         ("DISPATCH_QUEUE", "../bad"),
     ],
 )
@@ -132,15 +135,17 @@ def test_disabled_and_demo_fail_closed(harness, monkeypatch):
         {"email": "admin@example.com"},
     ],
 )
-def test_oidc_claims_are_strict(harness, claims):
+@pytest.mark.parametrize("endpoint,headers,body", [(SCAN, SCHEDULER, None), (WORK, QUEUE, JOB)])
+def test_oidc_claims_are_strict(harness, claims, endpoint, headers, body):
     harness.claims = claims
-    assert harness.client.post(SCAN, headers=SCHEDULER).status_code == 403
+    assert harness.client.post(endpoint, headers=headers, json=body).status_code == 403
     assert not harness.commands
 
 
 def test_principals_are_distinct_and_token_errors_are_redacted(harness):
     client = harness.client
     assert client.post(SCAN).status_code == 401
+    assert client.post(WORK, json=JOB).status_code == 401
     assert client.post(SCAN, headers=QUEUE).status_code == 403
     assert client.post(WORK, headers=SCHEDULER, json=JOB).status_code == 403
     for token, code in [("invalid", 401), ("offline", 503)]:

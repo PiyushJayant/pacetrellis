@@ -31,6 +31,7 @@ from productivity_intelligence.observability import (
 from productivity_intelligence.runtime_tracing import queue_headers, runtime_span
 
 _LOG = logging.getLogger(__name__)
+_ORIGIN = r"https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+run\.app"
 _TERMINAL = {"completed", "duplicate", "stale", "failed", "denied"}
 
 
@@ -56,8 +57,8 @@ class DispatchConfig:
             os.getenv("ENVIRONMENT") == "production"
             and settings.app_mode == "full"
             and settings.auth_mode == "identity_platform"
-            and re.fullmatch(r"https://[a-z0-9.-]+\.run\.app", url)
-            and re.fullmatch(r"https://[a-z0-9.-]+\.run\.app", settings.toolbox_url)
+            and re.fullmatch(_ORIGIN, url)
+            and re.fullmatch(_ORIGIN, settings.toolbox_url)
             and settings.toolbox_url == settings.toolbox_audience
             and url != settings.toolbox_url
             and re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", project)

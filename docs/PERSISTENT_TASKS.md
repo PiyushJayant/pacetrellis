@@ -1,6 +1,6 @@
 # Task workflow operations
 
-[Architecture and backlog](architecture/persistent-agents.md) · [Release evidence](RELEASE_READINESS.md)
+[Architecture and backlog](architecture/persistent-agents.md) · [Phase 3 worker runbook](PHASE_3_WORKFLOWS_DISPATCH.md) · [Release evidence](RELEASE_READINESS.md)
 
 ## What runs today
 

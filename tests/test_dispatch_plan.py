@@ -56,19 +56,50 @@ def test_distinct_authenticated_targets_and_bounded_dispatch():
     queue = result["queue"]
     assert queue["name"] == "projects/test-project/locations/us-central1/queues/custom"
     assert queue["retryConfig"]["maxAttempts"] == 5
-    assert queue["rateLimits"]["maxConcurrentDispatches"] == 4
+    assert queue["rateLimits"] == {"maxDispatchesPerSecond": 2, "maxConcurrentDispatches": 4}
+    assert result["scheduler"]["schedule"] == "*/5 * * * *"
+    assert result["scheduler"]["timeZone"] == "UTC"
     assert json.loads(base64.b64decode(scheduler["body"])) == {"limit": 10}
+    db_cfg = result["dispatch_toolbox"]["database"]
+    assert db_cfg["requires_separate_login"] and db_cfg["requires_pinned_secret_version"]
     task = queue["per_task_target"]
     assert scheduler["uri"] == ARGS["url"] + "/internal/scan"
     assert task["url"] == ARGS["url"] + "/internal/work"
     callers = [env["DISPATCH_SCHEDULER_SA"], env["DISPATCH_TASKS_SA"]]
-    assert len(set(callers + [result["service"]["service_account"]])) == 3
+    accounts = callers + [
+        result["service"]["service_account"],
+        result["dispatch_toolbox"]["service_account"],
+    ]
+    assert len(set(accounts)) == 4
     for target, caller in zip([scheduler, task], callers, strict=True):
         assert target["httpMethod"] == "POST"
         assert target["oidcToken"] == {"serviceAccountEmail": caller, "audience": ARGS["url"]}
     assert {"role": "roles/run.invoker", "resource": ARGS["url"], "accounts": callers} in (
         result["iam"]
     )
+    assert {
+        "role": "roles/cloudtasks.enqueuer",
+        "resource": queue["name"],
+        "accounts": [result["service"]["service_account"]],
+    } in result["iam"]
+    assert {
+        "role": "roles/iam.serviceAccountUser",
+        "resource": env["DISPATCH_TASKS_SA"],
+        "accounts": [result["service"]["service_account"]],
+    } in result["iam"]
+
+
+def test_deploy_full_does_not_apply_optional_worker_plan():
+    from pathlib import Path
+
+    deploy = (Path(__file__).resolve().parents[1] / "setup/deploy.sh").read_text(encoding="utf-8")
+    full_block = deploy[deploy.index("  full)"):deploy.index("  *)", deploy.index("  full)"))]
+    for forbidden in (
+        "dispatch_plan", "WORKER_SERVICE_NAME", "DISPATCH_QUEUE",
+        "DISPATCH_SCHEDULER_NAME", "cloudtasks", "tasks queues create",
+        "scheduler jobs create",
+    ):
+        assert forbidden not in full_block
 
 
 @pytest.mark.parametrize("override", [
