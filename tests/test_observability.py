@@ -144,3 +144,46 @@ def test_caller_correlation_value_cannot_inject_log_content(monkeypatch):
     record = json.loads(output.getvalue())
     assert record["path"] == "/private/{record_id}"
     assert record["request_id"] and caller not in output.getvalue()
+
+
+def test_phase9_path_redaction_across_runtime_paths():
+    formatter = JsonLogFormatter()
+    cases = [
+        ("productivity.request", logging.INFO, "request completed",
+         {"method": "POST", "path": "/run", "status": 200, "latency_ms": 14.2}, None),
+        ("productivity.model", logging.WARNING, "model budget exhausted",
+         {"budget_limit": "tokens", "model_calls": 3, "model_tokens": 5000},
+         TimeoutError("secret")),
+        ("productivity_intelligence.tools", logging.WARNING,
+         "Cannot load Toolbox toolset %s (%s)", {"status": 503},
+         ConnectionError("https://secret")),
+        ("productivity_intelligence.analytics_tools", logging.WARNING,
+         "Bounded productivity analytics query failed", {"status": 500},
+         TimeoutError("sql-secret")),
+        ("productivity_intelligence.dispatch", logging.INFO, "Dispatch result",
+         {"workflow_operation": "work.failed", "dispatch_status": "failed", "latency_ms": 88.0},
+         ValueError("job-payload-secret")),
+        ("setup.privacy_job", logging.ERROR, "erasure failed for %s", {},
+         RuntimeError("subject-secret")),
+    ]
+    for name, level, msg, extra, exc in cases:
+        exc_info = (type(exc), exc, None) if exc is not None else None
+        args = ("private-arg", "secret-token") if "%s" in msg else ()
+        record = logging.LogRecord(name, level, __file__, 1, msg, args, exc_info)
+        record.__dict__.update(extra)
+        record.__dict__.update({
+            "url": "https://example.invalid?token=secret",
+            "tenant_id": "secret-tenant",
+            "subject_id": "secret-subject",
+            "payload": "secret-payload",
+        })
+        rendered = formatter.format(record)
+        data = json.loads(rendered)
+        for leak in ("secret", "private-arg", "example.invalid", "tenant_id", "subject_id",
+                     "payload"):
+            assert leak not in rendered
+        if name == "setup.privacy_job":
+            assert data["logger"] == "dependency"
+            assert data["message"] == "diagnostic details withheld"
+        if isinstance(exc, TimeoutError):
+            assert data["exception_type"] == "TimeoutError"
