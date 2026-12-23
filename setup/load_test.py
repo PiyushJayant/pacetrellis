@@ -15,9 +15,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
-from google.cloud import bigquery
+if TYPE_CHECKING:
+    from google.cloud import bigquery
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -230,6 +232,9 @@ def main() -> None:
         f"CALL `{args.project}.{args.dataset}.{args.procedure}`"
         "(@start,@end,'day',@tenant,@subject)"
     )
+    # Plan rendering and offline release evidence need only the contract.
+    from google.cloud import bigquery
+
     config = bigquery.QueryJobConfig(
         query_parameters=[
             bigquery.ScalarQueryParameter("start", "DATE", start),

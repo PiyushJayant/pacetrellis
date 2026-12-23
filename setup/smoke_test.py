@@ -17,9 +17,6 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from google.cloud import bigquery
-from toolbox_core import ToolboxSyncClient
-
 REPO_ROOT = Path(__file__).parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
@@ -316,6 +313,11 @@ def main() -> None:
         raise RuntimeError("Phase 5 identity project differs from approved project")
     if not args.assistant_url and (args.analytics_only or args.auth_mode == "identity_platform"):
         raise ValueError("A candidate assistant URL is required for this smoke test")
+    # Keep offline receipt checks independent of the deployment SDKs. Resolve
+    # both clients before any provider lookup or synthetic write.
+    from google.cloud import bigquery
+    from toolbox_core import ToolboxSyncClient
+
     _check_private_targets(args)
     marker = f"smoke-{uuid.uuid4().hex}"
     timezone = ZoneInfo(args.timezone)

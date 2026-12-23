@@ -1,8 +1,12 @@
 """Run using stdlib unittest even when the offline wheel cache is incomplete."""
 
+import json
+import runpy
 import sys
 import tomllib
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -12,6 +16,22 @@ from setup import check_python as runtime
 
 
 class PythonBaselineTests(unittest.TestCase):
+    def test_offline_load_plan_and_receipt_checks_need_no_provider_sdks(self):
+        args = [
+            "load_test", "--project", "offline-validation", "--dataset", "reports",
+            "--procedure", "aggregate", "--region", "us-central1", "--evidence", "",
+        ]
+        output = StringIO()
+        with (
+            patch.dict(sys.modules, {"google.cloud": None, "toolbox_core": None}),
+            patch.object(sys, "path", sys.path.copy()),
+        ):
+            with patch.object(sys, "argv", args), redirect_stdout(output):
+                runpy.run_path(str(runtime.ROOT / "setup/load_test.py"), run_name="__main__")
+            smoke = runpy.run_path(str(runtime.ROOT / "setup/smoke_test.py"))
+            self.assertEqual(smoke["decode_rows"]('[{"id": 1}]'), [{"id": 1}])
+        self.assertEqual(json.loads(output.getvalue())["mode"], "plan")
+
     def test_build_and_type_targets(self):
         self.assertEqual(runtime.BASELINE, "3.15")
         self.assertEqual(runtime.COMPATIBILITY, ["3.14", "3.13", "3.12", "3.11"])

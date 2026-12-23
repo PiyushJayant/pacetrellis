@@ -140,11 +140,11 @@ def test_smoke_main_requires_checked_cleanup(
 
     client = MagicMock()
     client.load_tool.side_effect = fake_tool
-    monkeypatch.setattr(smoke_test, "ToolboxSyncClient", lambda *a, **kw: client)
+    monkeypatch.setattr("toolbox_core.ToolboxSyncClient", lambda *a, **kw: client)
     bq = MagicMock()
     row = MagicMock(event_count=2)
     bq.query.return_value.result.return_value = [row]
-    monkeypatch.setattr(smoke_test.bigquery, "Client", lambda **_: bq)
+    monkeypatch.setattr("google.cloud.bigquery.Client", lambda **_: bq)
 
     if receipt == '[{"id":30}]':
         smoke_test.main()
@@ -206,7 +206,7 @@ def test_smoke_main_preserves_sanitized_primary_error_and_partial_writes(
 
     client = MagicMock()
     client.load_tool.side_effect = fake_tool
-    monkeypatch.setattr(smoke_test, "ToolboxSyncClient", lambda *a, **kw: client)
+    monkeypatch.setattr("toolbox_core.ToolboxSyncClient", lambda *a, **kw: client)
 
     with pytest.raises(RuntimeError) as stop:
         smoke_test.main()

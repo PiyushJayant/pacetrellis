@@ -10,6 +10,7 @@ from unittest.mock import Mock
 from zoneinfo import ZoneInfo
 
 import pytest
+from google.cloud import bigquery
 
 from setup import load_inventory, load_test
 
@@ -41,7 +42,7 @@ def test_incomplete_samples_and_nearest_rank_percentiles():
 def configured(approved_operation, monkeypatch, tmp_path):
     report = tmp_path / "load.json"
     client = Mock()
-    monkeypatch.setattr(load_test.bigquery, "Client", Mock(return_value=client))
+    monkeypatch.setattr(bigquery, "Client", Mock(return_value=client))
     monkeypatch.setattr(sys, "argv", ["load_test", "--execute", "--evidence", str(report)])
     for name, value in {
         "PHASE5_ACTIVE": "true", "ENABLE_BILLABLE_PHASE": "true",
@@ -131,7 +132,7 @@ def test_mismatched_github_sha_stops_before_client(configured, monkeypatch):
     monkeypatch.setenv("GITHUB_SHA", "a" * 40)
     with pytest.raises(ValueError, match="Invalid load release binding"):
         load_test.main()
-    load_test.bigquery.Client.assert_not_called()
+    bigquery.Client.assert_not_called()
     assert not report.exists()
 
 
@@ -140,7 +141,7 @@ def test_over_budget_load_stops_before_client(configured, monkeypatch):
     monkeypatch.setenv("LOAD_TEST_MAX_BYTES_BILLED", "199999")
     with pytest.raises(ValueError, match="byte budget"):
         load_test.main()
-    load_test.bigquery.Client.assert_not_called()
+    bigquery.Client.assert_not_called()
 
 
 @pytest.mark.parametrize("key,value", [
@@ -156,7 +157,7 @@ def test_inventory_required_before_query(configured, tmp_path, monkeypatch, key,
     monkeypatch.setenv("LOAD_INVENTORY_SHA256", hashlib.sha256(path.read_bytes()).hexdigest())
     with pytest.raises(ValueError):
         load_test.main()
-    load_test.bigquery.Client.assert_not_called()
+    bigquery.Client.assert_not_called()
 
 
 def test_equal_total_different_event_types_fail(configured):

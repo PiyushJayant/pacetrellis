@@ -215,7 +215,7 @@ def test_load_query_uses_an_inclusive_local_range_and_requires_activity(monkeypa
     ))
     client = Mock()
     client.query.return_value.result.return_value = []
-    monkeypatch.setattr(load_test.bigquery, "Client", lambda project: client)
+    monkeypatch.setattr("google.cloud.bigquery.Client", lambda project: client)
     monkeypatch.setattr(sys, "argv", ["load_test", "--execute"])
     for key, value in {
         "PHASE5_APPROVED_ACTION": "load", "LOAD_TEST_RANGE_DAYS": "1", "LOAD_TEST_SAMPLES": "1",

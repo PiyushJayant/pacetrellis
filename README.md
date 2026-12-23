@@ -93,6 +93,8 @@ python -m mypy main.py productivity_intelligence setup
 
 Continue with checkpoints 2–5 of the plan for PostgreSQL, headless Chrome, pytest, evaluation, contract checks, offline audit and cleanup. The [interpreter check](setup/check_python.py) defaults to the release version. In a compatibility environment, use the same explicit minor for both checks, for example `python -I -B setup/check_python.py --expected 3.13` and `python -m setup.verify_environment --expected 3.13`.
 
+The [Phase 3 contract](setup/phase3_validate.py), load plan and smoke receipt checks can run without the BigQuery and Toolbox SDKs. For a dependency-free diagnostic from the repository root use `python -B -S -m setup.phase3_validate`. Full acceptance still requires the complete dependency graph. Audit each resolved environment, including pip and the setuptools version used on 3.11, against the staged advisory records.
+
 Container build references for a separately authorized build environment. During the freeze use only local cached images and dependencies with network access disabled.
 
 ```bash

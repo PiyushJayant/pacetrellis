@@ -65,7 +65,7 @@ def test_stale_or_incomplete_authority_prevents_contact(monkeypatch, gate, modul
     monkeypatch.setattr(monitoring_apply, "_execute", forbidden)
     monkeypatch.setattr(runtime_probe, "_command", forbidden)
     monkeypatch.setattr(smoke_test, "identity_token", forbidden)
-    monkeypatch.setattr(smoke_test, "ToolboxSyncClient", forbidden)
+    monkeypatch.setattr("toolbox_core.ToolboxSyncClient", forbidden)
     monkeypatch.setattr(sys, "argv", ["command", *args.split()])
     for key, value in {**APPROVED, "PHASE5_APPROVED_ACTION": action,
                        "ENABLE_DATASTREAM": "true"}.items():
@@ -126,7 +126,7 @@ def test_load_override_cannot_redirect_approved_project(monkeypatch):
     for key, value in {**APPROVED, "PHASE5_APPROVED_ACTION": "load"}.items():
         monkeypatch.setenv(key, value)
     monkeypatch.setattr(sys, "argv", ["load", "--execute", "--project", "other-project"])
-    monkeypatch.setattr(load_test.bigquery, "Client", Mock(side_effect=AssertionError))
+    monkeypatch.setattr("google.cloud.bigquery.Client", Mock(side_effect=AssertionError))
     with pytest.raises(RuntimeError, match="Phase 5"):
         load_test.main()
 
