@@ -29,6 +29,16 @@ or billing changes are part of this record. See the
   messages without invented success or raw exceptions, and interrupted streams
   retaining the full token hold.
 
+### Post-review output checks
+
+[The HTTP response filter](../productivity_intelligence/chat_output.py) checks the
+complete visible text of each model event before publishing it on `/run` or
+`/run_sse`. It publishes progress markers while text is partial. Invalid output
+produces a fixed error and asks the caller to verify any changes before retrying.
+The console keeps the draft and the operation key. The durable session store
+checks both newly saved replies and existing history. These deterministic checks
+cover the patterns listed above. They cannot identify arbitrary sensitive prose.
+
 ## 2.2 · Per-turn limits, provisional daily allowances and redacted captures
 
 - **Per-turn limits ([context_policy.py](../productivity_intelligence/context_policy.py)):**
@@ -51,6 +61,13 @@ or billing changes are part of this record. See the
 
 ### Redacted capture format for independent scoring
 
+The manifest fingerprint now covers every validated scoring input, including
+the prompt, expected tool, prerequisites, prohibitions and evidence. Cases are
+sorted by ID and encoded as canonical JSON with sorted object keys and explicit
+defaults. The capture contains only the digest of these inputs. Recompute it
+from the exact reviewed manifest. Historical fingerprints covering only ID,
+agent and outcome cannot establish a match to current captures.
+
 Use [evaluate_contracts.py](../setup/evaluate_contracts.py) with
 `--results <raw.json> --redacted-out <redacted.json>` to generate a shareable
 scoring bundle without raw prompts, raw responses, tool arguments, note
@@ -63,7 +80,7 @@ excerpts, credentials or tenant/subject IDs:
   "provenance": "operator_supplied",
   "live_accuracy_verified": false,
   "live_spend_verified": false,
-  "manifest_sha256": "<64-hex SHA-256 of sorted (id, agent, outcome)>",
+  "manifest_sha256": "<64-hex SHA-256 of all canonical scoring inputs>",
   "cases": {
     "<case_id>": {
       "valid_schema": true,

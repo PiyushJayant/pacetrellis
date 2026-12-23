@@ -30,6 +30,7 @@ from productivity_intelligence.action_api import creation_router  # noqa: E402
 from productivity_intelligence.action_api import router as action_router  # noqa: E402
 from productivity_intelligence.agent import root_agent as _root_agent  # noqa: E402,F401
 from productivity_intelligence.booking_api import router as booking_router  # noqa: E402
+from productivity_intelligence.chat_output import chat_output_middleware  # noqa: E402
 from productivity_intelligence.console_api import router as console_router  # noqa: E402
 from productivity_intelligence.context_api import router as context_router  # noqa: E402
 from productivity_intelligence.learning_api import router as learning_router  # noqa: E402
@@ -77,6 +78,7 @@ if settings.auth_mode == "identity_platform":
             for fragment in blocked_fragments
         )
     ]
+app.middleware("http")(chat_output_middleware)
 app.middleware("http")(identity_middleware)
 # Outermost so denied requests also have a correlation ID and latency.
 app.middleware("http")(request_observability_middleware)

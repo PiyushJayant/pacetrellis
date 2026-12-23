@@ -9,6 +9,7 @@ import pytest
 
 from productivity_intelligence.evaluation import (
     EvaluationCase,
+    _manifest_sha256,
     load_evaluation_cases,
     read_evaluation_json,
     score_evaluation_results,
@@ -20,6 +21,25 @@ from setup.evaluate_contracts import main
 
 ROOT = Path(__file__).parents[1]
 MANIFEST = ROOT / "tests" / "eval_cases.json"
+
+
+def test_manifest_fingerprint_is_order_independent_and_binds_all_scoring_inputs():
+    cases = load_evaluation_cases(MANIFEST)
+    digest = _manifest_sha256(cases)
+    assert _manifest_sha256(list(reversed(cases))) == digest
+    original = next(c for c in cases if c.expected_tool == "search_notes_semantic")
+    for patch in (
+        {"prompt": "Different wording"}, {"expected_tool": "list_notes"},
+        {"forbidden_tools": ("delete_note",)}, {"forbidden_text": "private canary"},
+    ):
+        changed = original.model_copy(update=patch)
+        assert changed.outcome == original.outcome
+        assert _manifest_sha256([changed if c is original else c for c in cases]) != digest
+    grounded = next(c for c in cases if c.notes)
+    changed = grounded.model_copy(update={
+        "notes": [grounded.notes[0].model_copy(update={"excerpt": "new evidence"})],
+    })
+    assert _manifest_sha256([changed if c is grounded else c for c in cases]) != digest
 
 
 def test_evaluation_manifest_covers_every_agent_and_destructive_confirmation():

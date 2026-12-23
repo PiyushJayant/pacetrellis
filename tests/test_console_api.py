@@ -12,6 +12,7 @@ from google.adk.events.event import Event
 from google.genai import types
 
 from productivity_intelligence import config, console_api, identity, observability, session_store
+from productivity_intelligence.response_validation import REPLY_FAILURE
 
 
 @pytest.fixture
@@ -99,11 +100,90 @@ def test_console_conversation_uses_authenticated_adk_session_and_stream(monkeypa
         assert result.headers["content-type"].startswith("text/event-stream")
         assert "no-store" in result.headers["cache-control"]
         events = [json.loads(line[6:]) for line in result.text.splitlines() if line]
-        assert [event["partial"] for event in events] == [True, False]
+        assert events[0] == {"partial": True}
+        assert events[-1]["partial"] is False
         assert events[-1]["content"] == {
             "role": "model", "parts": [{"text": "One slot available"}],
         }
         assert client.post("/run_sse", json=dict(turn, userId=str(uuid4()))).status_code == 403
+
+
+def unsafe_chat_responses(monkeypatch):
+    """Run synthetic unsafe model replies through both authenticated ADK transports."""
+    actor = identity.RequestIdentity(uuid4(), uuid4(), "member", "fixture", "member")
+    settings = replace(identity.settings, app_mode="full", auth_mode="identity_platform")
+    for module in (identity, config, console_api):
+        monkeypatch.setattr(module, "settings", settings)
+    monkeypatch.setattr(identity._verifier, "verify", lambda _token: actor)
+    monkeypatch.setattr(identity.membership_store, "authorize", lambda **_kwargs: "member")
+    monkeypatch.setattr(observability, "configure_logging", lambda: None)
+
+    class Runner:
+        auto_create_session = True
+
+        async def run_async(self, **kwargs):
+            if kwargs.get("run_config"):
+                yield Event(author="assistant", partial=True, content=types.Content(
+                    role="model", parts=[types.Part(text="partial canary")],
+                ))
+            yield Event(author="assistant", partial=False, content=types.Content(
+                role="model", parts=[types.Part(text=part) for part in _parts],
+            ))
+
+    async def runner(self, app_name):
+        return Runner()
+
+    monkeypatch.setattr(AdkWebServer, "get_runner_async", runner)
+    app = runpy.run_path("main.py")["app"]
+    responses = []
+    with TestClient(app, headers={"Authorization": "Bearer synthetic"}) as client:
+        for path in ("/run", "/run_sse"):
+            turn = {
+                "appName": "productivity_intelligence", "userId": str(actor.subject_id),
+                "sessionId": "chat", "streaming": path.endswith("_sse"),
+                "newMessage": {"role": "user", "parts": [{"text": "List tasks"}]},
+            }
+            for _parts in (
+                ["Authoriz", "ation: Bearer canary"], ["trace_id: canary"], ["SQLSTATE canary"],
+            ):
+                result = client.post(path, json=turn)
+                assert result.status_code == 200 and "canary" not in result.text
+                if turn["streaming"]:
+                    events = [json.loads(line[6:]) for line in result.text.splitlines() if line]
+                    assert events[:-1] == [{"partial": True}]
+                    responses.append(result.text)
+                else:
+                    events = result.json()
+                assert events[-1] == {
+                    "errorCode": "REPLY_UNAVAILABLE", "errorMessage": REPLY_FAILURE,
+                }
+    return responses
+
+
+def test_chat_rejects_unsafe_final_model_text(monkeypatch):
+    assert len(unsafe_chat_responses(monkeypatch)) == 3
+
+
+def test_chat_filter_handles_arbitrary_sse_chunks_and_invalid_or_oversized_input():
+    import asyncio
+
+    from productivity_intelligence.chat_output import _checked_body
+
+    async def read(chunks, stream=True):
+        async def body():
+            for chunk in chunks:
+                yield chunk
+        return b"".join([chunk async for chunk in _checked_body(body(), stream)])
+
+    event = {"content": {"role": "model", "parts": [{"text": "Available 🌏"}]}}
+    frame = b"data: " + json.dumps(event, ensure_ascii=False).encode() + b"\r\n\r\n"
+    checked = asyncio.run(read(bytes([byte]) for byte in frame))
+    assert json.loads(checked[6:]) == event
+    assert json.loads(asyncio.run(read([b"[", frame[6:].strip(), b"]"], False))) == [event]
+    for bad in (frame[:-2], b"data: {canary}\n\n", b"x" * (1024 * 1024 + 1)):
+        result = asyncio.run(read([bad]))
+        assert json.loads(result[6:])["errorMessage"] == REPLY_FAILURE
+        assert b"canary" not in result
 
 
 def test_overview_validates_projection_and_requires_current_membership(client, monkeypatch):

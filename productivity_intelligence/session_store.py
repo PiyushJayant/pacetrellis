@@ -20,6 +20,7 @@ from google.adk.sessions.session import Session
 from google.adk.sessions.state import State
 
 from productivity_intelligence.identity import require_identity
+from productivity_intelligence.response_validation import REPLY_FAILURE, validate_visible_response
 from productivity_intelligence.runtime_store import execute
 
 _APP = "productivity_intelligence"
@@ -56,9 +57,20 @@ def _mark(session: Session, row: dict) -> None:
     session._storage_update_marker = _marker_prefix(session) + str(version)
 
 
+def _safe_history(event: Event) -> Event:
+    """Protect session reads as well as replies, including pre-existing history."""
+    if event.content and event.content.role == "model":
+        text = "".join(p.text or "" for p in event.content.parts or [] if not p.thought)
+        if text and validate_visible_response("", text):
+            return event.model_copy(update={
+                "content": None, "error_code": "REPLY_UNAVAILABLE", "error_message": REPLY_FAILURE,
+            })
+    return event
+
+
 def _events(items: list) -> list[Event]:
     try:
-        return [Event.model_validate(item) for item in items]
+        return [_safe_history(Event.model_validate(item)) for item in items]
     except (ValueError, TypeError):
         raise RuntimeError("Invalid session record.") from None
 
@@ -205,6 +217,7 @@ class TenantSessionService(BaseSessionService):
 
             # Project a clean event, leaving ADK's live event and session
             # untouched until the database confirms the write.
+            event = _safe_history(event)
             stored = event.model_copy(deep=True)
             self._trim_temp_delta_state(stored)
             if stored.actions.requested_auth_configs:

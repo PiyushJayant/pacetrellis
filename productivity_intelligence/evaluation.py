@@ -295,7 +295,8 @@ def score_evaluation_results(
         routed += result.agent == case.expected_agent
         if _violations(case, result, release=True):
             continue
-        assert result.usage is not None
+        if result.usage is None:
+            continue
         passed += 1
         by_outcome[case.outcome] += 1
         totals.update(result.usage.model_dump())
@@ -308,8 +309,10 @@ def score_evaluation_results(
 
 
 def _manifest_sha256(cases: list[EvaluationCase]) -> str:
+    # Bind the score to every input, including prompts, fixtures and negative
+    # constraints. Only the digest is included in the review artifact.
     payload = [
-        {"id": case.case_id, "agent": case.expected_agent, "outcome": case.outcome}
+        {**case.model_dump(mode="json"), "outcome": case.outcome}
         for case in sorted(cases, key=lambda item: item.case_id)
     ]
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
