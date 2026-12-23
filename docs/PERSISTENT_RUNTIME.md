@@ -1,6 +1,6 @@
 # Persistent runtime implementation and operations
 
-Updated 22 December 2026. Start with the [current architecture](ARCHITECTURE.md) and [restarted delivery plan](IMPLEMENTATION_PHASES.md). See the [original audit](architecture/persistent-agents.md), [goal API](PERSISTENT_TASKS.md), [Phases 6–12](RUNTIME_PHASES_6_12.md) and [release evidence](RELEASE_READINESS.md). Cloud execution remains disabled. The [enterprise release gates](IMPLEMENTATION_PHASES.md) still apply.
+Updated 22 December 2026. Start with the [current architecture](ARCHITECTURE.md) and [restarted delivery plan](IMPLEMENTATION_PHASES.md). See the [original audit](architecture/persistent-agents.md), [goal API](PERSISTENT_TASKS.md), [Phase 3 runbook & reversal procedure](PHASE_3_WORKFLOWS_DISPATCH.md), [Phases 6–12](RUNTIME_PHASES_6_12.md) and [release evidence](RELEASE_READINESS.md). Cloud execution remains disabled. The [enterprise release gates](IMPLEMENTATION_PHASES.md) still apply.
 
 ## What a learner can do
 
