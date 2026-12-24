@@ -1,10 +1,12 @@
-# Release acceptance
+# Implementation plan and release acceptance
 
-Release engineering verifies one clean candidate on stable CPython 3.15.
-Keep the [live release on hold](RELEASE_READINESS.md). Offline acceptance
-uses only synthetic data, disposable fixtures, local images and simulated
-provider responses. Keep the protected deployment configuration, actual
-credentials, network access and hosted workflows out of the run.
+Phases 0–10 cover the [offline work](#acceptance-by-capability) for one
+clean candidate on stable CPython 3.15. Phase 11 covers live and billable
+operations. See [release readiness](RELEASE_READINESS.md) for the current decision.
+
+Use only synthetic data, disposable fixtures, local images and simulated
+provider responses during offline acceptance. Keep protected deployment
+settings, credentials, network access and hosted workflows out of the run.
 
 ## Scope and configuration
 
@@ -84,36 +86,52 @@ Independent offline diagnostics can continue.
 
 ## Acceptance by capability
 
-Use independent domain review. Test both permitted behavior and denials in
-the order below. Only independent fixtures and checks may run in parallel.
+Check each phase in order, including both parts of Phase 4. Test permitted
+behavior and denials. Only independent fixtures and checks may run in parallel.
+The listed specialties define the scope of review. The [decision](#decision)
+records who reviewed the evidence.
 
-| Area and owner | Required outcome |
-|---|---|
-| [Schema and release inputs](../setup/migration_runner.py) · release engineering and DBA | [Reviewed SQL prefixes](../tests/migration_fixtures.py) match the ordered template names and checksums. The [job](../setup/migrate.py) verifies raw templates before connecting and the applied prefix under lock before creating roles. Reject drift, missing versions and nonconsecutive additions. Compare clean installation with [populated upgrades](../tests/test_upgrade_postgres.py) from 0022 and 0034, plus 0038 when extended. Preserve grants, existing clients, approvals, sessions and queued work. Replay changes nothing. |
-| [Identity](IDENTITY.md) · identity engineering and database security | Separate browser, invoker and user credentials. Verify proxy stripping, fixed audience, health fallback only on 404, registration hooks and ingress controls. Test owner, peer, viewer, other tenant, revoked user, provider outage, claim rotation, [interrupted invitation](../tests/test_invitation_postgres.py) and last-owner protection. Compare SQL and IAM with least privilege, including lookup versus claim updates. |
-| [Model behavior](EVALUATION.md) and [quotas](QUOTAS.md) · AI engineering and QA | Run all labeled cases with controlled outcomes. Check routing, tool order, clarification, refusal, note evidence, embedded instructions, malformed results and interrupted streams. Require a safe final response and no forbidden effects. Verify per-turn limits, contested admission, cancellations, late settlement, duplicates, rollover and ambiguous outcomes. |
-| [Workflows and private dispatch](PERSISTENT_TASKS.md) · backend engineering and SRE | Test ordered and parallel goals, manual checks, budgets, cancellation, deadlines, expired leases, duplicate delivery, crash recovery, consent and quiet hours. Rehearse [worker isolation](PERSISTENT_TASKS.md#private-dispatch) and drain with paused triggers. Require a single logical result and no duplicate notification, model call or approval authority in the worker. |
-| [Privacy](PRIVACY_MAINTENANCE.md) · privacy engineering and DBA | Exercise every retention boundary, locked rows, backlog, batch replay, memory correction, erasure, revocation, privileged reconfirmation and restore reconciliation. Check dependent exports, embeddings, sessions and receipts. Prevent double counting and preserve unrelated data. |
-| [Personal reporting](REPORTING.md) · data engineering and database security | Test owner scope, revocation, retained dates, time zones, query limits, retry, empty results and cohorts. Rehearse shadow deployment, credential rollover and rollback. Reject invalid [CDC evidence](REPORTING.md#cdc-review-threshold), transient spikes and empty comparisons. Simulate interrupted stream operations and uncertain ownership without provisioning anything. |
-| [Cloud authorization](CLOUD_AUTHORIZATION.md) · platform security and FinOps | Use fake tools and synthetic configuration to reject missing or substituted approval, wrong project, operator, resource, budget, expiry, job, credential and configuration drift before side effects. Test separately authorized emergency actions with billing off. |
-| [Sessions and write recovery](PERSISTENT_RUNTIME.md) · application backend | Verify restart, scoped artifacts, paging, expiration and concurrent updates. Simulate lost responses, changed payloads, mixed keys, partial failure, retries and revocation for single and [bulk creation](../tests/test_bulk_creates_postgres.py). Require atomic batches and one effect per valid retry. |
-| [Consent and calendar](PERSISTENT_RUNTIME.md#consent-and-scheduling) · application engineering and QA | Reject chat-only consent, competing decisions and expired or changed targets, including edit-then-undo. Check time zones, gaps, folds, conflicts, partial availability and unresolved event times. Require read-only previews and a single booking on retry. |
-| [Console journey](CONSOLE.md) · frontend engineering and QA | Require consistent browser, HTTP and SQL outcomes across tenant boundaries. Test focus, navigation, competing tabs, lost replies, token expiry, sign-out and interrupted streams. Simulate optimized-Python smoke failures and incomplete cleanup. Suppress false success and keep provider details private. |
-| [Monitoring and load validation](MONITORING_AND_LOAD_VALIDATION.md) · SRE and data engineering | Test success, timeout and failure signals, alert selectors, active channels and [redaction](TELEMETRY.md). Rehearse independent fixture counts, both load profiles, cleanup and the five scoped reads. Reject stale evidence, incorrect projections and any staging report offered for production. |
-| [Release and recovery](RELEASE_AND_RECOVERY.md) · release engineering, DBA, SRE and change approver | Rehearse private bootstrap, upgrades, shared dependencies, manifest verification, stage drift after smoke, partial traffic changes and component rollback. Simulate [suspension](../tests/test_shutdown.py) and [full teardown](../tests/test_platform_teardown.py) separately. Check cancellation, trigger ordering, unfinished work, tagged routes, actual capacity, uncertain inventory and interrupted cleanup. |
+| Phase | Area and review responsibility | Required offline outcome |
+|---|---|---|
+| 0 | [Release baseline and schema](../setup/migration_runner.py) · release engineering and DBA | [Reviewed SQL prefixes](../tests/migration_fixtures.py) match the ordered template names and checksums. The [job](../setup/migrate.py) verifies raw templates before connecting and the applied prefix under lock before creating roles. Reject drift, missing versions and nonconsecutive additions. Compare clean installation with [populated upgrades](../tests/test_upgrade_postgres.py) from 0022 and 0034, plus 0038 when extended. Preserve grants, existing clients, approvals, sessions and queued work. Replay changes nothing. |
+| 1 | [Identity](IDENTITY.md) · identity engineering and database security | Separate browser, invoker and user credentials. Verify proxy stripping, fixed audience, health fallback only on 404, registration hooks and ingress controls. Test owner, peer, viewer, other tenant, revoked user, provider outage, claim rotation, [interrupted invitation](../tests/test_invitation_postgres.py) and last-owner protection. Compare SQL and IAM with least privilege, including lookup versus claim updates. |
+| 2 | [Model behavior](EVALUATION.md) and [quotas](QUOTAS.md) · AI engineering and QA | Run all labeled cases with controlled outcomes. Check routing, tool order, clarification, refusal, note evidence, embedded instructions, malformed results and interrupted streams. Require a safe final response and no forbidden effects. Verify per-turn limits, contested admission, cancellations, late settlement, duplicates, rollover and ambiguous outcomes. |
+| 3 | [Workflows and private dispatch](PERSISTENT_TASKS.md) · backend engineering and SRE | Test ordered and parallel goals, manual checks, budgets, cancellation, deadlines, expired leases, duplicate delivery, crash recovery, consent and quiet hours. Rehearse [worker isolation](PERSISTENT_TASKS.md#private-dispatch) and drain with paused triggers. Require a single logical result and no duplicate notification, model call or approval authority in the worker. |
+| 4A | [Privacy](PRIVACY_MAINTENANCE.md) · privacy engineering and DBA | Exercise every retention boundary, locked rows, backlog, batch replay, memory correction, erasure, revocation, privileged reconfirmation and restore reconciliation. Check dependent exports, embeddings, sessions and receipts. Prevent double counting and preserve unrelated data. |
+| 4B | [Personal reporting](REPORTING.md) · data engineering and database security | Test owner scope, revocation, retained dates, time zones, query limits, retry, empty results and cohorts. Rehearse shadow deployment, credential rollover and rollback. Reject invalid [CDC evidence](REPORTING.md#cdc-review-threshold), transient spikes and empty comparisons. Simulate interrupted stream operations and uncertain ownership without provisioning anything. |
+| 5 | [Cloud authorization](CLOUD_AUTHORIZATION.md) · platform security and FinOps | Use fake tools and synthetic configuration to reject missing or substituted approval, wrong project, operator, resource, budget, expiry, job, credential and configuration drift before side effects. Test separately authorized emergency actions with billing off. |
+| 6 | [Sessions and write recovery](PERSISTENT_RUNTIME.md) · application backend | Verify restart, scoped artifacts, paging, expiration and concurrent updates. Simulate lost responses, changed payloads, mixed keys, partial failure, retries and revocation for single and [bulk creation](../tests/test_bulk_creates_postgres.py). Require atomic batches and one effect per valid retry. |
+| 7 | [Consent and calendar](PERSISTENT_RUNTIME.md#consent-and-scheduling) · application engineering and QA | Reject chat-only consent, competing decisions and expired or changed targets, including edit-then-undo. Check time zones, gaps, folds, conflicts, partial availability and unresolved event times. Require read-only previews and a single booking on retry. |
+| 8 | [Console journey](CONSOLE.md) · frontend engineering and QA | Require consistent browser, HTTP and SQL outcomes across tenant boundaries. Test focus, navigation, competing tabs, lost replies, token expiry, sign-out and interrupted streams. Simulate optimized-Python smoke failures and incomplete cleanup. Suppress false success and keep provider details private. |
+| 9 | [Monitoring and load validation](MONITORING_AND_LOAD_VALIDATION.md) · SRE and data engineering | Test success, timeout and failure signals, alert selectors, active channels and [redaction](TELEMETRY.md). Rehearse independent fixture counts, both load profiles, cleanup and the five scoped reads. Reject stale evidence, incorrect projections and any staging report offered for production. |
+| 10 | [Release and recovery](RELEASE_AND_RECOVERY.md) · release engineering, DBA, SRE and change approver | Rehearse private bootstrap, upgrades, shared dependencies, manifest verification, stage drift after smoke, partial traffic changes and component rollback. Simulate [suspension](../tests/test_shutdown.py) and [full teardown](../tests/test_platform_teardown.py) separately. Check cancellation, trigger ordering, unfinished work, tagged routes, actual capacity, uncertain inventory and interrupted cleanup. |
 
 ## Decision
 
-Bind the independent review to the exact commit, tree, applicable settings,
+Bind the offline review to the exact commit, tree, applicable settings,
 test inventory, build inputs and dependency graph. For a file group, sort
 repository-relative names with forward slashes. Feed each UTF-8 name, one
 NUL byte and the binary SHA-256 of that file's exact bytes into a single
 SHA-256 calculation. Exclude credentials and protected deployment settings.
 
-Use the restricted review system for the owner, reviewer, expected and
-observed results, warning assessment, limitations, failures and cleanup.
-Assign a resolution to each warning. Recheck changed inputs and dependent
-claims. Missing evidence, required skips and unresolved failures block
-qualification. Only a successful independent review permits the decision
-`OFFLINE-QUALIFIED / LIVE-UNVERIFIED`. Stop there. The
-[operator checklist](OPERATOR_CHECKLIST.md) applies to any separate live decision.
+Keep the owner, reviewer, review method, expected and observed results,
+warning assessment, limitations, failures and cleanup in the restricted
+review record. Resolve each warning. Missing evidence, required skips,
+unresolved failures or unverified cleanup block acceptance.
+
+For the current Phases 0–10 candidate, the sole maintainer has authorized
+single-maintainer review of all four areas (domain, database, reliability
+and change control). Record the offline decision as
+`OFFLINE-QUALIFIED / LIVE-UNVERIFIED` with the review method and exact
+candidate. This approval applies only to that candidate. A different commit
+or changed input requires fresh checks of the affected claims and a new
+decision. Independent review remains the default for other candidates.
+
+## Phase 11 entry
+
+**Stop after Phase 10.** Single-maintainer approval completes the offline
+work only. Before any live or billable action, follow the
+[operator checklist](OPERATOR_CHECKLIST.md#before-opening-a-window). Obtain independent
+sign-off on the candidate, scope, actions and cleanup plan. Written approval
+for the window and each operation is still required. Billing activation
+needs its own approval. Never activate services to confirm readiness.

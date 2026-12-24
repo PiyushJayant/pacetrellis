@@ -2,7 +2,7 @@
 
 Use the assistant to organize personal tasks, notes and calendar events. The authenticated console turns your tasks into a goal, checks progress and proposes study slots for approval. Reports summarize your activity within the configured retention period.
 
-**[Live release on hold](docs/RELEASE_READINESS.md).** Keep GCP services suspended and billing disabled. Development and [release acceptance](docs/RELEASE_ACCEPTANCE.md) use local fixtures.
+**Phases 0–10 have single-maintainer offline approval. [Phase 11 is on hold](docs/RELEASE_READINESS.md).** Keep GCP services suspended and billing disabled. The [implementation plan](docs/RELEASE_ACCEPTANCE.md#acceptance-by-capability) lists the checks for each phase.
 
 ## Application
 

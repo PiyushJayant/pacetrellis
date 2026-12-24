@@ -1,6 +1,6 @@
 # Live operations checklist
 
-**[Live operations are on hold](RELEASE_READINESS.md).** These checks apply only during separately authorized work. They do not grant permission to authenticate, spend, perform a provider read or change infrastructure.
+**[Phase 11 is on hold](RELEASE_READINESS.md).** Single-maintainer approval closes Phases 0–10 only. This checklist grants no permission to authenticate, spend, perform a provider read or change infrastructure.
 
 ## Before opening a window
 
