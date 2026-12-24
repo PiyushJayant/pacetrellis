@@ -6,9 +6,10 @@ from typing import Annotated, Any, Literal
 from uuid import UUID, uuid5
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Header, HTTPException
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError, model_validator
+from fastapi import APIRouter, HTTPException
+from pydantic import AwareDatetime, Field, ValidationError, model_validator
 
+from productivity_intelligence.api_types import ApiModel, OperationKey, PositiveId
 from productivity_intelligence.config import settings
 from productivity_intelligence.guardrails import (
     APPROVAL_TARGETS,
@@ -26,15 +27,9 @@ from productivity_intelligence.runtime_store import StorageUnavailable, execute
 
 router = APIRouter(prefix="/api/approvals", tags=["approvals"])
 creation_router = APIRouter(prefix="/api/creations", tags=["creations"])
-OperationKey = Annotated[UUID, Header(alias="Idempotency-Key")]
-Target = Annotated[int, Field(strict=True, ge=1, lt=2**63)]
 
 
-class _Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-
-class _TaskCreate(_Strict):
+class _TaskCreate(ApiModel):
     title: str = Field(min_length=1, max_length=256, pattern=r"\S")
     description: str = Field(max_length=4096)
     priority: Literal["low", "medium", "high"]
@@ -62,41 +57,41 @@ class _TaskCreate(_Strict):
         return self
 
 
-class _NoteCreate(_Strict):
+class _NoteCreate(ApiModel):
     title: str = Field(min_length=1, max_length=256, pattern=r"\S")
     content: str = Field(min_length=1, max_length=65536, pattern=r"\S")
     tags: str = Field(max_length=1024)
 
 
-class _Receipt(_Strict):
-    id: Target
+class _Receipt(ApiModel):
+    id: PositiveId
     key: UUID
     operation: Literal["create_task", "create_note"]
     replayed: bool = Field(strict=True)
 
 
-class TaskItem(_Strict):
+class TaskItem(ApiModel):
     operation: Literal["create_task"]
     args: _TaskCreate
 
 
-class NoteItem(_Strict):
+class NoteItem(ApiModel):
     operation: Literal["create_note"]
     args: _NoteCreate
 
 
-class CreateBatch(_Strict):
+class CreateBatch(ApiModel):
     items: list[Annotated[TaskItem | NoteItem, Field(discriminator="operation")]] = Field(
         min_length=1, max_length=32,
     )
 
 
-class _Created(_Strict):
+class _Created(ApiModel):
     operation: Literal["create_task", "create_note"]
-    id: Target
+    id: PositiveId
 
 
-class _BatchReceipt(_Strict):
+class _BatchReceipt(ApiModel):
     key: UUID
     items: list[_Created] = Field(min_length=1, max_length=32)
     replayed: bool = Field(strict=True)
@@ -186,18 +181,18 @@ async def _create(operation: str, args: dict[str, Any]) -> dict:
     )
 
 
-class Approve(_Strict):
+class Approve(ApiModel):
     confirmation: Literal["APPROVE"]
 
 
-class Decline(_Strict):
+class Decline(ApiModel):
     confirmation: Literal["DECLINE"]
 
 
-class Approval(_Strict):
+class Approval(ApiModel):
     approval_id: UUID
     operation: str
-    ids: list[Target] = Field(min_length=1, max_length=32)
+    ids: list[PositiveId] = Field(min_length=1, max_length=32)
     status: str | None = None
     state: Literal["pending", "approved", "declined"]
     expires_at: AwareDatetime
@@ -217,18 +212,17 @@ class Approval(_Strict):
         return self
 
 
-class Inbox(_Strict):
+class Inbox(ApiModel):
     approvals: list[Approval] = Field(max_length=50)
 
 
 def approval_instruction() -> str:
     if settings.auth_mode == "disabled":
-        return ""
+        return "Delete records only after the user explicitly confirms the exact target IDs."
     return (
         "Deletes and task status changes only create approval requests. "
-        "For approval_required, name the exact action and target IDs, explain that no change "
-        "was applied and direct the user to the approvals inbox. Chat cannot grant approval. "
-        "Never retry a proposal to obtain consent or render it as a completed action."
+        "Name the exact requested action and target IDs. Chat cannot grant approval. "
+        "Never retry a proposal to obtain consent."
     )
 
 

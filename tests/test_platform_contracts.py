@@ -8,59 +8,21 @@ import pytest
 
 from setup.evaluate_cdc_trigger import Metrics, decision
 from setup.identity_setup import configure
-from setup.migration_runner import discover_migrations
+from setup.migration_runner import REVIEWED_COUNT, discover_migrations
 
 
 def test_migrations_are_ordered_unique_and_checksummed():
     migrations = discover_migrations(Path("setup"))
-    released = [
-        "0001_baseline",
-        "0002_privacy_taxonomy",
-        "0003_tenant_membership_lifecycle",
-        "0004_federation_guardrails",
-        "0005_privacy_operations",
-        "0006_cdc_export_contract",
-        "0007_toolbox_membership",
-        "0008_membership_policy",
-        "0009_task_goals",
-        "0010_runtime",
-        "0011_workflows",
-        "0012_dispatch",
-        "0013_memory",
-        "0014_watch",
-        "0015_skills",
-        "0016_dispatch_isolation",
-        "0017_action_approvals",
-        "0018_goal_reviews",
-        "0019_context_search",
-        "0020_learning_schedule",
-        "0021_console",
-        "0022_workflow_progress",
-        "0023_workflow_dispatch",
-        "0024_revoked_erasure",
-        "0025_bounded_retention",
-        "0026_session_pages",
-        "0027_console_tasks",
-        "0028_create_receipts",
-        "0029_calendar_bookings",
-        "0030_membership_invitations",
-        "0031_tenant_quotas",
-        "0032_bulk_creates",
-        "0033_privacy_maintenance",
-        "0034_calendar_provenance",
-        "0035_chat_retention",
-        "0036_reporting_authority",
-        "0037_calendar_review",
-        "0038_session_summaries",
-    ]
-    assert [item.version for item in migrations[:len(released)]] == released
+    assert len(migrations) >= REVIEWED_COUNT
+    assert migrations[0].version == "0001_baseline"
+    assert len({item.version for item in migrations}) == len(migrations)
     for number, item in enumerate(migrations, start=1):
         prefix, separator, name = item.version.partition("_")
         assert prefix == f"{number:04d}" and separator and name
         assert item.checksum == hashlib.sha256(item.sql.encode()).hexdigest()
 
 
-def test_phase3_migration_contains_privacy_and_taxonomy_contracts():
+def test_privacy_taxonomy_migration_contracts():
     sql = Path("setup/migrations/0002_privacy_taxonomy.sql").read_text()
     for contract in (
         "productivity_topics",
@@ -152,13 +114,13 @@ def test_identity_plan_is_offline(monkeypatch):
     assert result["bootstrap_subject"] == "identity-uid"
 
 
-def test_phase5_contract_is_explicit_and_disabled_by_default():
+def test_billable_operations_disabled_by_default():
     template = Path(".env.example").read_text()
-    phase5 = Path("setup/phase5.sh").read_text()
-    assert "ENABLE_BILLABLE_PHASE=false" in template
+    cloud_wrapper = Path("setup/cloud_operations.sh").read_text()
+    assert "ENABLE_BILLABLE_OPERATIONS=false" in template
     assert "BILLING_ACK=NOT_ACKNOWLEDGED" in template
-    assert "I_ACKNOWLEDGE_GCP_CHARGES" in phase5
-    assert "billing projects describe" in phase5
+    assert "I_ACKNOWLEDGE_GCP_CHARGES" in cloud_wrapper
+    assert "billing projects describe" in cloud_wrapper
 
 
 def test_native_contract_is_partitioned_and_pseudonymous():

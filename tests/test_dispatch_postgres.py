@@ -11,7 +11,7 @@ from uuid import UUID
 import pg8000.dbapi
 import pytest
 import yaml
-from test_release_postgres import OWNER, TENANT, connect, operational_database
+from test_release_postgres import OWNER, TENANT, connect
 from test_task_goal_postgres import call, key, plan, scalar, task
 from test_workflow_postgres import definition, expire, finish, workflow
 
@@ -24,12 +24,6 @@ MANIFEST = yaml.safe_load(
 DISPATCH_SQL = (
     MANIFEST["tools"]["dispatch_command"]["statement"].replace("$1", "%s").replace("$2", "%s")
 )
-
-
-@pytest.fixture
-def db():
-    with operational_database() as conn:
-        yield conn
 
 
 def dispatch(conn, operation, payload):

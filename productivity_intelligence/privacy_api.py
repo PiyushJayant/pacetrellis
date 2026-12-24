@@ -5,8 +5,8 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, HTTPException, Request, status
-from pydantic import BaseModel, ConfigDict
 
+from productivity_intelligence.api_types import ApiModel
 from productivity_intelligence.config import settings
 from productivity_intelligence.identity import RequestIdentity
 from productivity_intelligence.privacy import (
@@ -18,8 +18,7 @@ from productivity_intelligence.privacy import (
 router = APIRouter(prefix="/api/privacy/erasure-requests", tags=["privacy"])
 
 
-class ErasureRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class ErasureRequest(ApiModel):
     subject_id: uuid.UUID | None = None
     confirmation: str
 

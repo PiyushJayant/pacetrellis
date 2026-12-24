@@ -4,8 +4,9 @@ from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
+from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
 
+from productivity_intelligence.api_types import ApiModel
 from productivity_intelligence.config import settings
 from productivity_intelligence.identity import require_identity
 from productivity_intelligence.runtime_store import StorageUnavailable, execute
@@ -15,8 +16,7 @@ Source = Literal["task", "calendar"]
 Clock = Annotated[str, Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")]
 
 
-class Subscription(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class Subscription(ApiModel):
     confirmation: Literal["SUBSCRIBE"]
     timezone: str = Field(min_length=1, max_length=80)
     muted: StrictBool = False

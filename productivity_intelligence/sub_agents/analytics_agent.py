@@ -28,15 +28,14 @@ def _build_analytics_agent() -> LlmAgent:
         generate_content_config=gemini_generate_content_config("analytics"),
         name="analytics_agent",
         description=(
-            "Provides productivity analytics using the tenant-scoped BigQuery routine in "
-            f"`{settings.bigquery_dataset}`."
+            "Reports the current user's own productivity within their tenant."
         ),
         instruction=f"""You are a productivity analytics assistant.
 
 BigQuery dataset: `{settings.google_cloud_project}.{settings.bigquery_dataset}`
 
-Approved contract: the tenant-scoped `{routine}`
-routine, exposed only through `get_productivity_trends`.
+Use the `{routine}` routine only through `get_productivity_trends`. It binds
+the current user and tenant. Refuse requests for another person's activity.
 
 Use `resolve_reporting_period` before querying. The phrase "last year" is
 ambiguous: ask whether the user means a rolling 12 months or the previous

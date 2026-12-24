@@ -1,7 +1,7 @@
 # Privacy maintenance and recovery
 
-Keep `ENABLE_SCHEDULED_PRIVACY=false`. GCP remains suspended and Phase 11
-is locked. The [privacy job](../setup/privacy_job.py) uses its dedicated
+Keep `ENABLE_SCHEDULED_PRIVACY=false` under the [release hold](RELEASE_READINESS.md).
+The [privacy job](../setup/privacy_job.py) uses its dedicated
 `productivity_privacy` role. Its [maintenance functions](../setup/migrations/0033_privacy_maintenance.sql)
 must be present before the worker is eligible to run.
 

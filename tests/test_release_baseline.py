@@ -1,11 +1,12 @@
 import platform
 import shutil
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import yaml
-from migration_fixtures import MERGED_BASELINES, FakeCursor
+from migration_fixtures import UPGRADE_BASELINES, FakeCursor
 
 from setup import check_python, ci_pytest, verify_environment
 from setup.migration_runner import (
@@ -47,7 +48,7 @@ def test_ci_requires_the_release_interpreter_and_full_checks():
     ]
     assert [run.index(check) for check in checks] == sorted(run.index(check) for check in checks)
     upload, = [s for s in steps if s.get("uses", "").startswith("actions/upload-artifact@")]
-    assert upload["with"]["path"] == "phase3-evidence.json"
+    assert upload["with"]["path"] == "offline-release-evidence.json"
     syntax, = [s for s in steps if "shellcheck" in s.get("run", "")]
     assert 'for script in setup/*.sh cleanup/*.sh; do bash -n "$script"' in syntax["run"]
     assert "shellcheck -x setup/*.sh cleanup/*.sh" in syntax["run"]
@@ -69,14 +70,14 @@ def test_ci_requires_complete_successful_reports(tmp_path, case):
         path = tmp_path / "tests" / f"test_{name}.py"
         item = SimpleNamespace(path=path, nodeid=f"{name}::test_example")
         session.items.append(item)
-        for phase in ("setup", "call", "teardown"):
-            if case == "missing_report" and phase == "call":
+        for stage in ("setup", "call", "teardown"):
+            if case == "missing_report" and stage == "call":
                 continue
             report = SimpleNamespace(
-                nodeid=item.nodeid, when=phase, passed=case != "skipped" or phase != "setup"
+                nodeid=item.nodeid, when=stage, passed=case != "skipped" or stage != "setup"
             )
             suite.pytest_runtest_logreport(report)
-            if case == "duplicate_report" and phase == "call":
+            if case == "duplicate_report" and stage == "call":
                 suite.pytest_runtest_logreport(report)
     if case == "failed":
         session.exitstatus = pytest.ExitCode.INTERRUPTED
@@ -103,7 +104,7 @@ def test_ci_counts_parent_call_once_and_still_rejects_skipped_subtests(monkeypat
 
 
 def test_protected_workflow_checks_baseline_before_installation():
-    path = Path(".github/workflows/phase5-cloud-validation.yml")
+    path = Path(".github/workflows/cloud-validation.yml")
     jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
     steps = jobs["approved-cloud-change"]["steps"]
     setup, = [s for s in steps if s.get("uses", "").startswith("actions/setup-python@")]
@@ -115,7 +116,7 @@ def test_protected_workflow_checks_baseline_before_installation():
 
 
 def test_offline_contract_records_runtime_and_role():
-    from setup.phase3_validate import build_evidence
+    from setup.offline_release_checks import build_evidence
 
     payload = build_evidence(Path("."))
     assert {"setup/load_test.py", "setup/staging_probe.py"} <= payload["artifact_sha256"].keys()
@@ -123,9 +124,30 @@ def test_offline_contract_records_runtime_and_role():
     assert payload["python_role"] == check_python.check_runtime()
 
 
-def test_merged_runtime_history_is_immutable():
+def test_comment_edits_do_not_reapply_installed_sql_or_allow_drift():
     migrations = discover_migrations(Path("setup"))
-    for count, digest in MERGED_BASELINES:
+    installed = {item.version: item.checksum for item in migrations}
+    installed["0001_baseline"] = (
+        "2689293b8b92bca0c0d15b095c0b966fb8fbee9fec6b3059dd4cb9745436deef"
+    )
+    installed["0004_federation_guardrails"] = (
+        "58ea2d8f9f85dd3b530c93669a9e49f0eb669753bfc625b995c3063f68e2c05b"
+    )
+    assert apply_migrations(FakeCursor(installed), migrations) == []
+    for index in (0, 3):
+        current = migrations[index]
+        corrupt = {**installed, current.version: "0" * 64}
+        with pytest.raises(RuntimeError, match="changed after application"):
+            plan_migrations(FakeCursor(corrupt), migrations)
+        changed = list(migrations)
+        changed[index] = replace(current, checksum="1" * 64)
+        with pytest.raises(RuntimeError, match="changed after application"):
+            plan_migrations(FakeCursor(installed), changed)
+
+
+def test_migration_prefixes_match_reviewed_manifests():
+    migrations = discover_migrations(Path("setup"))
+    for count, digest in UPGRADE_BASELINES:
         assert migration_manifest_sha256(migrations[:count]) == digest
 
 

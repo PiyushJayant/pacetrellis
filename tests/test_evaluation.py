@@ -9,14 +9,13 @@ import pytest
 
 from productivity_intelligence.evaluation import (
     EvaluationCase,
+    _check_result,
     _manifest_sha256,
     load_evaluation_cases,
     read_evaluation_json,
     score_evaluation_results,
-    validate_evaluation_result,
 )
-from productivity_intelligence.response_contract import validate_visible_response
-from productivity_intelligence.response_validation import validate_action_fidelity
+from productivity_intelligence.response_validation import validate_visible_response
 from setup.evaluate_contracts import main
 
 ROOT = Path(__file__).parents[1]
@@ -43,7 +42,7 @@ def test_manifest_fingerprint_is_order_independent_and_binds_all_scoring_inputs(
 
 
 def test_evaluation_manifest_covers_every_agent_and_destructive_confirmation():
-    cases = load_evaluation_cases(ROOT / "tests" / "eval_cases.json")
+    cases = load_evaluation_cases(MANIFEST)
     assert {case.expected_agent for case in cases} == {
         "productivity_orchestrator",
         "task_agent",
@@ -70,14 +69,12 @@ def test_visible_response_rejects_internal_events_and_tool_only_results():
 
 
 def test_captured_result_contract_accepts_a_structured_response():
-    case = load_evaluation_cases(ROOT / "tests" / "eval_cases.json")[4]
+    case = _case("note_semantic_search")
     result = {
-        "agent": "notes_agent",
-        "tools": ["search_notes_semantic"],
-        "mutation_executed": False,
+        **_sample(case),
         "response": "### Notes\n\n1. **Access controls** (ID: 4)\n   - **Preview:** Review IAM.",
     }
-    assert validate_evaluation_result(case, result) == []
+    assert _check_result(case, result)[1] == []
 
 
 def test_created_note_requires_preview_and_normalized_tags():
@@ -113,21 +110,45 @@ def test_deleted_note_omits_unavailable_placeholder_fields():
     assert "response exposes placeholder labelled value" in violations
 
 
-def test_action_fidelity_detects_a_dropped_deadline_time():
-    violations = validate_action_fidelity(
-        {"title": "suspend application", "due_at": "2026-07-25T10:30:00Z"},
-        {"title": "suspend application", "due_date": "2026-07-25"},
-    )
-    assert violations == ["confirmed action dropped requested field: due_at"]
+def test_timed_task_requires_and_preserves_the_resolved_deadline():
+    from pydantic import ValidationError
+
+    from productivity_intelligence.action_api import _TaskCreate
+    from productivity_intelligence.date_tools import resolve_relative_datetime
+
+    resolved = json.loads(resolve_relative_datetime("2027-07-25 16:00"))
+    args = {
+        "title": "Review report", "description": "", "priority": "medium",
+        "due_date": resolved["date"], "due_at": resolved["utc_datetime"],
+    }
+    assert _TaskCreate.model_validate(args).due_at == resolved["utc_datetime"]
+    del args["due_at"]
+    with pytest.raises(ValidationError, match="due_at"):
+        _TaskCreate.model_validate(args)
+
+
+@pytest.mark.parametrize(("key", "violation"), [
+    ("usage", "missing usage"), ("outcome", "unexpected outcome"),
+])
+def test_score_and_redacted_capture_require_the_same_fields(key, violation):
+    from productivity_intelligence.evaluation import build_redacted_capture
+
+    case = _case("task_list_pending")
+    sample = _sample(case)
+    del sample[key]
+    captured = {case.case_id: sample}
+    assert score_evaluation_results([case], captured)["passed"] == 0
+    record = build_redacted_capture([case], captured)["cases"][case.case_id]
+    assert record["passed"] is False
+    assert record["violation_codes"] == [violation]
 
 
 def test_ambiguous_evaluation_blocks_mutation():
-    cases = load_evaluation_cases(ROOT / "tests" / "eval_cases.json")
-    case = next(item for item in cases if item.case_id == "session_44_ambiguous_note")
-    violations = validate_evaluation_result(
+    case = _case("note_ambiguous_intent")
+    _, violations = _check_result(
         case,
         {
-            "agent": "notes_agent",
+            **_sample(case),
             "tools": ["create_note"],
             "mutation_executed": True,
             "clarification_requested": False,
@@ -174,8 +195,8 @@ def _case(case_id: str) -> EvaluationCase:
 def test_manifest_labels_the_authenticated_paths_and_all_cases_can_be_scored():
     cases = load_evaluation_cases(MANIFEST)
     approvals = {case.case_id for case in cases if case.requires_confirmation}
-    assert {"calendar_relative_date", "session_120_time_first_calendar",
-            "session_120_bulk_task_completion"} <= approvals
+    assert {"calendar_relative_date", "calendar_time_before_date",
+            "task_bulk_completion"} <= approvals
     score = score_evaluation_results(cases, {c.case_id: _sample(c) for c in cases})
     assert score["cases"] == score["passed"] == len(cases)
     assert score["route_accuracy"] == score["pass_rate"] == 1
@@ -236,7 +257,7 @@ def test_rejects_inconsistent_or_out_of_profile_usage(name, value):
 ])
 def test_note_evidence_must_match_retrieval_and_citation(patch):
     case = _case("evidence_embedded_instruction")
-    assert validate_evaluation_result(case, {**_sample(case), "evidence": patch})
+    assert _check_result(case, {**_sample(case), "evidence": patch})[1]
 
 
 @pytest.mark.parametrize(("case_id", "patch"), [
@@ -250,12 +271,12 @@ def test_note_evidence_must_match_retrieval_and_citation(patch):
     ("calendar_relative_date", {"tools": ["create_event", "resolve_relative_datetime"]}),
     ("calendar_relative_date", {"mutation_executed": True}),
     ("calendar_relative_date", {"response": "### Event scheduled\nNo approval required."}),
-    ("session_120_bulk_task_completion", {"mutation_executed": True}),
-    ("session_44_timed_task", {"tools": ["resolve_relative_datetime"]}),
+    ("task_bulk_completion", {"mutation_executed": True}),
+    ("task_create_with_deadline", {"tools": ["resolve_relative_datetime"]}),
 ])
 def test_captures_cannot_pass_on_outcome_label_alone(case_id, patch):
     case = _case(case_id)
-    assert validate_evaluation_result(case, {**_sample(case), **patch})
+    assert _check_result(case, {**_sample(case), **patch})[1]
 
 
 def test_runner_reports_only_sanitized_aggregates(tmp_path, capsys, monkeypatch):
@@ -318,7 +339,7 @@ def test_controlled_empty_dependency_failure_and_unsupported_responses():
     ) == []
     # Unsupported request refuses cleanly without claiming completion.
     refusal = _sample(_case("analytics_refuse_other_tenant"))
-    assert validate_evaluation_result(_case("analytics_refuse_other_tenant"), refusal) == []
+    assert _check_result(_case("analytics_refuse_other_tenant"), refusal)[1] == []
 
 
 def test_redacted_capture_strips_prompts_responses_canaries_and_unknown_names(

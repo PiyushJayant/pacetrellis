@@ -5,30 +5,25 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Header, HTTPException, Path, Query
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+from fastapi import APIRouter, HTTPException, Path, Query
+from pydantic import AwareDatetime, Field, model_validator
 
+from productivity_intelligence.api_types import ApiModel, BrowserId, OperationKey, PositiveId
 from productivity_intelligence.config import settings
 from productivity_intelligence.identity import (
     current_subject_token,
     current_tenant_token,
     require_identity,
 )
-from productivity_intelligence.learning_api import PositiveID, StudyRequest, learning_plan
+from productivity_intelligence.learning_api import StudyRequest, learning_plan
 from productivity_intelligence.runtime_store import StorageUnavailable, execute
 
 router = APIRouter(prefix="/api/bookings", tags=["bookings"])
-Key = Annotated[UUID, Header(alias="Idempotency-Key")]
-BrowserID = Annotated[int, Field(strict=True, gt=0, lt=2**53)]
 Title = Annotated[str, Field(min_length=1, max_length=180)]
 Minutes = Annotated[int, Field(strict=True, ge=1, le=1440)]
 
 
-class _Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-
-class _ChatEvent(_Strict):
+class _ChatEvent(ApiModel):
     title: Title
     date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
     time: str = Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
@@ -36,21 +31,21 @@ class _ChatEvent(_Strict):
     description: str = Field(default="", max_length=1000)
 
 
-class _Study(_Strict):
+class _Study(ApiModel):
     goal_id: UUID
-    version: PositiveID
-    task_id: PositiveID
+    version: PositiveId
+    task_id: PositiveId
 
 
 class StudySlot(StudyRequest):
-    version: PositiveID
-    task_id: PositiveID
+    version: PositiveId
+    task_id: PositiveId
     title: Title
     start: AwareDatetime
     timezone: str = Field(min_length=1, max_length=64)
 
 
-class _Slot(_Strict):
+class _Slot(ApiModel):
     title: Title
     description: str = Field(max_length=1000)
     start: AwareDatetime
@@ -63,7 +58,7 @@ class _Booking(_Slot):
     booking_id: UUID
     expires_at: AwareDatetime
     state: Literal["pending", "approved", "declined"]
-    event_id: BrowserID | None
+    event_id: BrowserId | None
 
     @model_validator(mode="after")
     def validate_booking(self):
@@ -73,25 +68,25 @@ class _Booking(_Slot):
         return self
 
 
-class _Inbox(_Strict):
+class _Inbox(ApiModel):
     bookings: list[_Booking] = Field(max_length=50)
 
 
-class LegacyEvent(_Strict):
-    version: BrowserID
-    event_id: BrowserID
+class LegacyEvent(ApiModel):
+    version: BrowserId
+    event_id: BrowserId
     title: str = Field(max_length=180)
     wall_time: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$")
-    duration_minutes: PositiveID
+    duration_minutes: PositiveId
 
 
-class LegacyPage(_Strict):
+class LegacyPage(ApiModel):
     events: list[LegacyEvent] = Field(max_length=20)
-    next_before_id: BrowserID | None
+    next_before_id: BrowserId | None
 
 
-class ResolveTime(_Strict):
-    version: BrowserID
+class ResolveTime(ApiModel):
+    version: BrowserId
     confirmation: Literal["CONFIRM_TIMEZONE"]
     start: str = Field(
         pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:[0-5]\d)$"
@@ -111,11 +106,11 @@ class ResolveTime(_Strict):
         return self
 
 
-class Book(_Strict):
+class Book(ApiModel):
     confirmation: Literal["BOOK_EVENT"]
 
 
-class Decline(_Strict):
+class Decline(ApiModel):
     confirmation: Literal["DECLINE"]
 
 
@@ -252,14 +247,14 @@ async def offer_study_slot(body: StudySlot):
 
 
 @router.post("/{booking_id}/approve")
-async def approve(booking_id: UUID, body: Book, key: Key):
+async def approve(booking_id: UUID, body: Book, key: OperationKey):
     return await _command("approve", {
         "booking_id": str(booking_id), "key": str(key), **body.model_dump(),
     })
 
 
 @router.post("/{booking_id}/decline")
-async def decline(booking_id: UUID, body: Decline, key: Key):
+async def decline(booking_id: UUID, body: Decline, key: OperationKey):
     return await _command("decline", {
         "booking_id": str(booking_id), "key": str(key), **body.model_dump(),
     })

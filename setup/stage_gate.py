@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from setup import rollout, runtime_probe, shutdown
-from setup.cloud_guard import require_phase5
+from setup.cloud_guard import require_cloud_approval
 from setup.runtime_release import _require
 
 
@@ -54,9 +54,9 @@ def main() -> None:
     args = parser.parse_args()
     args.component = "assistant"
     args.action = "stage"
-    require_phase5(os.getenv("GOOGLE_CLOUD_PROJECT", ""), "runtime-promote")
+    require_cloud_approval(os.getenv("GOOGLE_CLOUD_PROJECT", ""), "runtime-promote")
     try:
-        if os.getenv("PHASE5_TARGET") != f"{args.run_id}/{args.percent}":
+        if os.getenv("CLOUD_OPERATION_TARGET") != f"{args.run_id}/{args.percent}":
             raise ValueError()
         if any(os.getenv(k) != v for k, v in runtime_probe.GATES.items()):
             raise ValueError()

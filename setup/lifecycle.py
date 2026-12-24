@@ -13,14 +13,8 @@ from dataclasses import dataclass
 import google.auth
 from google.auth.transport.requests import Request
 
+from setup.env_values import required
 from setup.job_guard import RESOURCE_NAME, require_job
-
-
-def required_env(name: str) -> str:
-    value = os.getenv(name, "").strip()
-    if not value:
-        raise ValueError(f"{name} is required")
-    return value
 
 
 @dataclass(frozen=True)
@@ -63,8 +57,8 @@ def build_lifecycle_update(
 def execute_update(action: str, instance: str) -> dict[str, object]:
     project = require_job(action)
     update = build_lifecycle_update(
-        project=project, region=required_env("ALLOYDB_REGION"),
-        cluster=required_env("ALLOYDB_CLUSTER"), instance=instance, action=action,
+        project=project, region=required("ALLOYDB_REGION"),
+        cluster=required("ALLOYDB_CLUSTER"), instance=instance, action=action,
     )
     credentials, _ = google.auth.default(
         scopes=["https://www.googleapis.com/auth/cloud-platform"]
@@ -104,7 +98,7 @@ def main() -> None:
     parser.add_argument("--action", choices=("resume", "suspend"), required=True)
     args = parser.parse_args()
     instances = configured_instances(
-        required_env("ALLOYDB_INSTANCE"),
+        required("ALLOYDB_INSTANCE"),
         os.getenv("ALLOYDB_ADDITIONAL_INSTANCES", ""),
     )
     operations = []

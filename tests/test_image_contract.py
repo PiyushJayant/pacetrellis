@@ -55,7 +55,7 @@ def test_ci_checks_all_built_tags_and_the_complete_requirements_graph():
     for path in (".dockerignore", ".gcloudignore", ".gitignore"):
         ignored = (images.ROOT / path).read_text().splitlines()
         assert {"runtime-probe.json", "runtime-restore.json", "staging-probe.json",
-                "phase3-evidence.json", "release-manifest.txt"} <= set(ignored)
+                "offline-release-evidence.json", "release-manifest.txt"} <= set(ignored)
     exclusions = (images.ROOT / ".dockerignore").read_text().splitlines()
     assert {"**/.env", "**/.env.*", "**/gha-creds-*.json", "**/__pycache__"} <= set(exclusions)
 
@@ -83,7 +83,7 @@ def test_every_packaged_application_file_matches_the_checkout(image):
 
 
 @pytest.mark.parametrize("name", [
-    "app/phase3-evidence.json", "tmp/staging-probe.json",
+    "app/offline-release-evidence.json", "tmp/staging-probe.json",
     "app/.env", "app/agents/.env.local", "tmp/gha-creds-test.json",
     "root/.config/gcloud/application_default_credentials.json", "tmp/service-account.json",
     "app/dispatch.yaml", "app/toolbox", "app/agents/unreviewed.py", "app/tools.yaml", "../escape",

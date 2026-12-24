@@ -11,8 +11,17 @@ import subprocess
 from datetime import UTC, datetime
 from typing import Any
 
-from setup.cloud_guard import require_phase5
-from setup.observability_contract import LOG_METRICS, POLICIES, from_environment
+from setup.cloud_guard import require_cloud_approval
+from setup.monitoring_spec import (
+    EXCLUSION_NAME,
+    LOG_METRICS,
+    POLICIES,
+    UPTIME_NAME,
+    conflicts_with_analytics_cpu,
+    desired_resources,
+    monitoring_enabled,
+)
+from setup.observability_contract import from_environment
 
 Resource = dict[str, Any]
 Inventory = dict[str, list[Resource]]
@@ -105,8 +114,8 @@ def check_resources(actual: Inventory, expected: Inventory) -> list[str]:
     faults: list[str] = []
     managed = {
         "policies": POLICIES, "metrics": LOG_METRICS,
-        "uptime": {"Productivity Intelligence hosted liveness"},
-        "exclusions": {"productivity-health-success"},
+        "uptime": {UPTIME_NAME},
+        "exclusions": {EXCLUSION_NAME},
     }
     for kind in KINDS:
         observed = actual.get(kind)
@@ -123,7 +132,9 @@ def check_resources(actual: Inventory, expected: Inventory) -> list[str]:
                 continue
             if key in targets:
                 indexed.setdefault(key, []).append(row)
-            elif key in managed.get(kind, set()):
+            elif key in managed.get(kind, set()) or (
+                kind == "policies" and conflicts_with_analytics_cpu(key)
+            ):
                 faults.append(f"{kind}:unexpected")
         for index, (key, wanted) in enumerate(targets.items()):
             found = indexed.get(key, [])
@@ -182,16 +193,16 @@ def fetch_inventory(project: str) -> Inventory:
 
 
 def main() -> None:
-    from setup.monitoring_spec import desired_resources
-
     project = os.getenv("GOOGLE_CLOUD_PROJECT", "")
-    require_phase5(project, "monitoring-validate")
+    require_cloud_approval(project, "monitoring-validate")
     contract = from_environment()
-    host = assistant_host(project) if contract.uptime_enabled else ""
+    enabled = monitoring_enabled()
+    host = assistant_host(project) if enabled and contract.uptime_enabled else ""
     expected = desired_resources(contract, host)
-    issues = check_resources(fetch_inventory(project), expected)
-    if not expected["policies"]:
-        issues.append("monitoring:disabled")
+    issues = (
+        check_resources(fetch_inventory(project), expected)
+        if enabled else ["monitoring:disabled"]
+    )
     print(json.dumps({
         "schema_version": 2,
         "evidence_type": "deployed_observability_inventory",

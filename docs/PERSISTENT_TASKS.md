@@ -145,7 +145,7 @@ task mutation capability.
 
 ### Review before any activation
 
-GCP remains suspended and Phase 11 is locked. For any future authorized
+Keep dispatch off under the [release hold](RELEASE_READINESS.md). In an authorized
 window, require the complete migration manifest and digest-pinned application
 and Toolbox images. Use distinct private origins for the worker and both
 Toolboxes. The worker entry point is `uvicorn productivity_intelligence.dispatch:app --app-dir /app/agents --host 0.0.0.0 --port 8080`.

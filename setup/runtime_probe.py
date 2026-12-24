@@ -24,7 +24,7 @@ from productivity_intelligence.guardrails import (
     DESTRUCTIVE_TOOL_ID_ARGUMENT,
     TASK_STATES,
 )
-from setup.cloud_guard import BILLING_GATES, require_phase5
+from setup.cloud_guard import BILLING_GATES, require_cloud_approval
 from setup.migration_runner import discover_migrations, migration_manifest_sha256
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -283,6 +283,26 @@ def _shape(path: str, raw: bytes) -> bool:
     return all(check(r) for r in rows) and len({r[field] for r in rows}) == len(rows)
 
 
+def run_read_checks(result: dict, host: str, token: str, invoker_token: str) -> bool:
+    """Collect bounded, redacted checks for an already authorized probe target."""
+    for path in PATHS:
+        result["failure"] = "transport"
+        start = time.monotonic()
+        status, raw = _read(host, path, token, invoker_token)
+        elapsed = round((time.monotonic() - start) * 1000, 3)
+        check = {"path": path, "status": status, "valid": False, "latency_ms": elapsed}
+        result["checks"].append(check)
+        result["failure"] = "response"
+        if status != 200 or not _shape(path, raw):
+            return False
+        check["valid"] = True
+        if elapsed > result["latency_limit_ms"]:
+            result["failure"] = "latency"
+            return False
+    result["failure"] = None
+    return True
+
+
 def probe(execute: bool = False) -> dict:
     result: dict = {
         "schema_version": PROBE_VERSION,
@@ -305,7 +325,7 @@ def probe(execute: bool = False) -> dict:
         return result
     failure = "gate"
     try:
-        require_phase5(os.getenv("GOOGLE_CLOUD_PROJECT", ""), "runtime-probe")
+        require_cloud_approval(os.getenv("GOOGLE_CLOUD_PROJECT", ""), "runtime-probe")
         if any(os.getenv(k) != v for k, v in GATES.items()):
             raise ValueError()
         token = os.environ["SMOKE_ID_TOKEN"]
@@ -336,27 +356,15 @@ def probe(execute: bool = False) -> dict:
         target = _candidate(sha)
         result["candidate_revision"] = target[0]
         result["release_manifest_sha256"] = target[2]
-        for path in PATHS:
-            failure = "transport"
-            start = time.monotonic()
-            status, raw = _read(target[1], path, token, invoker_token)
-            elapsed = round((time.monotonic() - start) * 1000, 3)
-            check = {"path": path, "status": status, "valid": False, "latency_ms": elapsed}
-            result["checks"].append(check)
-            failure = "response"
-            if status != 200 or not _shape(path, raw):
-                raise ValueError()
-            check["valid"] = True
-            failure = "latency"
-            if elapsed > limit:
-                raise ValueError()
+        if not run_read_checks(result, target[1], token, invoker_token):
+            return result
         failure = "candidate_changed"
         if _candidate(sha) != target:
             raise ValueError()
         result["passed"] = True
     except Exception:
         # Provider errors, request values and response bodies never become evidence.
-        result["failure"] = failure
+        result["failure"] = result["failure"] or failure
     return result
 
 

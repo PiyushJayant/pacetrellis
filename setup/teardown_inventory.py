@@ -13,8 +13,9 @@ from pathlib import Path
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from setup.monitoring_spec import LOG_METRICS, POLICIES, conflicts_with_analytics_cpu
 from setup.monitoring_spec import UPTIME_NAME as UPTIME
-from setup.observability_contract import LOG_METRICS, POLICIES, ObservabilityContract
+from setup.observability_contract import ObservabilityContract
 from setup.runtime_monitoring import manifest
 
 TARGETS = """
@@ -112,7 +113,7 @@ def monitoring_targets(resources: dict, region: str) -> tuple[set[str], set[str]
     policies = set(POLICIES)
     dashboards: set[str] = set()
     if resources["WORKER_SERVICE_NAME"]:
-        # Include historical resources even when monitoring has since been disabled.
+        # Find deployed resources even when monitoring is disabled.
         plan = manifest(
             resources["WORKER_SERVICE_NAME"], resources["DISPATCH_QUEUE"], region,
             ObservabilityContract(300, 0, 2000, 80, 70, False, True, False),
@@ -215,6 +216,7 @@ def resolve(kind: str, data: list[dict], plan: dict) -> list[str]:
             require(expected_ids.get(display) == name)
             selected.append(name)
         else:
+            require(kind != "policies" or not conflicts_with_analytics_cpu(display))
             require(name not in expected_ids.values())
     require(len(selected) == len(set(selected)))
     return selected

@@ -2,19 +2,19 @@
 
 import re
 from datetime import date
-from typing import Annotated, Literal
+from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, HTTPException
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
+from pydantic import AwareDatetime, Field, ValidationError
 
+from productivity_intelligence.api_types import ApiModel, PositiveId
 from productivity_intelligence.config import settings
 from productivity_intelligence.identity import require_identity
 from productivity_intelligence.runtime_store import StorageUnavailable, execute
 
 router = APIRouter(prefix="/api/memories", tags=["memory"])
 Topic = Literal["timezone", "language", "time_format", "work_hours"]
-Version = Annotated[int, Field(ge=1, le=2**63 - 1, strict=True)]
 _TIME = r"(?:[01][0-9]|2[0-3]):[0-5][0-9]"
 _TOPICS = {
     "timezone": r"\b(?:time ?zone|local time|deadline|schedule|calendar)\b",
@@ -40,26 +40,22 @@ def _allowed(topic: str, value: str) -> bool:
     return False
 
 
-class _Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-
-class SaveMemory(_Strict):
+class SaveMemory(ApiModel):
     value: str = Field(min_length=1, max_length=64)
     version: int = Field(ge=0, le=2**63 - 1, strict=True)
     confirmation: Literal["SAVE_MEMORY", "RECORD_OBSERVATION"]
     ttl_days: int = Field(default=30, ge=1, le=90, strict=True)
 
 
-class ForgetMemory(_Strict):
-    version: Version
+class ForgetMemory(ApiModel):
+    version: PositiveId
     confirmation: Literal["FORGET_MEMORY"]
 
 
-class _Memory(_Strict):
+class _Memory(ApiModel):
     topic: Topic
     value: str = Field(min_length=1, max_length=64)
-    version: Version
+    version: PositiveId
     kind: Literal["fact", "preference", "observation", "inference"]
     source: Literal["user_confirmed", "user_observations"]
     evidence_days: list[date] = Field(max_length=3)
@@ -67,7 +63,7 @@ class _Memory(_Strict):
     expires_at: AwareDatetime
 
 
-class _Records(_Strict):
+class _Records(ApiModel):
     memories: list[_Memory] = Field(max_length=4)
 
 

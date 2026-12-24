@@ -123,7 +123,7 @@ def _version(data: dict, scope: dict) -> dict:
 
 def _build(data: dict) -> None:
     _require(data["repository"] == "PiyushJayant/productivity-intelligence-platform")
-    _require(data["workflow"] == ".github/workflows/phase5-cloud-validation.yml")
+    _require(data["workflow"] == ".github/workflows/cloud-validation.yml")
     _require(data["event"] == "workflow_dispatch" and data["conclusion"] == "success")
     _require(data["build_action"] in {"build", "full"})
     _require(_integer(data["run_id"], 1) and _hex(data["release_sha"], 40))
@@ -282,7 +282,7 @@ def plan(args: argparse.Namespace, now: datetime) -> dict:
 def _emit(valid: bool, **details) -> None:
     print(json.dumps({
         "schema_version": 1, "evidence_type": "offline_rollout_plan", "valid": valid,
-        "execution_authorized": False, "requires_phase5_approval": True,
+        "execution_authorized": False, "requires_cloud_approval": True,
         "cloud_accessed": False, "cloud_change_performed": False, **details,
     }, sort_keys=True))
 

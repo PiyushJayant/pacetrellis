@@ -19,12 +19,11 @@ gha-creds-*.json
 **/*.pfx
 **/*.key
 **/*.pem
-.deploy-build-tag
 release-manifest.txt
 runtime-probe.json
 runtime-restore.json
 staging-probe.json
-phase3-evidence.json
+offline-release-evidence.json
 .coverage
 .mypy_cache
 .pytest_cache
@@ -41,6 +40,7 @@ cloudbuild.*.yaml
 setup/*
 !setup/migrate.py
 !setup/job_guard.py
+!setup/env_values.py
 !setup/__init__.py
 !setup/migration_runner.py
 !setup/privacy_job.py

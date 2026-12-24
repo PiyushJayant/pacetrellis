@@ -77,7 +77,7 @@ def clients(monkeypatch):
 def test_no_ambient_or_local_authority(monkeypatch, clients, action, missing):
     configure(monkeypatch, action)
     monkeypatch.delenv(missing)
-    monkeypatch.setenv("PHASE5_ACTIVE", "true")
+    monkeypatch.setenv("CLOUD_OPERATION_ACTIVE", "true")
     with pytest.raises(RuntimeError, match="job approval"):
         invoke(monkeypatch, action)
     clients.assert_not_called()
@@ -240,7 +240,8 @@ deploy_privacy_job
         if kind == "deploy":
             assert settings["GOOGLE_CLOUD_PROJECT"] == PROJECT
             assert not (
-                {"BILLING_ACK", "ENABLE_BILLABLE_PHASE", "PHASE5_ACTIVE"} & set(settings)
+                {"BILLING_ACK", "ENABLE_BILLABLE_OPERATIONS", "CLOUD_OPERATION_ACTIVE"}
+                & set(settings)
             )
             if job in {"privacy", "schema"}:
                 assert settings["ALLOYDB_INSTANCE_URI"] == TARGET

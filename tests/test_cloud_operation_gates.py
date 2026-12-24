@@ -9,7 +9,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMON = (ROOT / "setup/common.sh").read_text(encoding="utf-8")
-GUARD = COMMON[COMMON.index("require_phase5() {"):COMMON.index("require_boolean() {")]
+GUARD = COMMON[COMMON.index("require_cloud_approval() {"):COMMON.index("require_boolean() {")]
 BASH = shutil.which("bash")
 if os.name == "nt":
     BASH = shutil.which(str(Path(os.environ["ProgramFiles"]) / "Git/bin/bash.exe"))
@@ -19,8 +19,8 @@ pytestmark = pytest.mark.skipif(not BASH, reason="Bash is required for approval 
 STUBS = r"""
 set -euo pipefail
 SCRIPT_DIR=fixture REPO_ROOT=. PROJECT_ID=test-project GOOGLE_CLOUD_PROJECT=test-project
-ENABLE_BILLABLE_PHASE=true BILLING_ACK=I_ACKNOWLEDGE_GCP_CHARGES
-PHASE5_ACTIVE=true PHASE5_APPROVED_PROJECT=test-project PHASE5_APPROVED_ACTION=other
+ENABLE_BILLABLE_OPERATIONS=true BILLING_ACK=I_ACKNOWLEDGE_GCP_CHARGES
+CLOUD_OPERATION_ACTIVE=true CLOUD_APPROVED_PROJECT=test-project CLOUD_APPROVED_ACTION=other
 AUTH_MODE=identity_platform ENVIRONMENT=demo COST_PROFILE=demo
 REGION=nowhere AR_REPO=repo ASSISTANT_SERVICE_NAME=assistant TOOLBOX_SERVICE_NAME=toolbox
 MIGRATION_JOB_NAME=migration
@@ -46,14 +46,14 @@ gcloud() {
 git() { echo git >>calls; exit 94; }
 curl() { echo curl >>calls; exit 95; }
 bq() { echo bq >>calls; exit 96; }
-python_stub() { echo "python $* ${PHASE5_APPROVED_ACTION:-none}" >>calls; }
+python_stub() { echo "python $* ${CLOUD_APPROVED_ACTION:-none}" >>calls; }
 bash() {
-  echo "child $* ${PHASE5_ACTIVE:-none} ${PHASE5_APPROVED_PROJECT:-none}" \
-    "${PHASE5_APPROVED_ACTION:-none}" >>calls
-  if [[ "${PHASE5_ACTIVE:-}" == true ]]; then
-    [[ "$(printenv PHASE5_ACTIVE)" == true ]]
-    [[ "$(printenv PHASE5_APPROVED_PROJECT)" == test-project ]]
-    [[ "$(printenv PHASE5_APPROVED_ACTION)" == "$ACTION" ]]
+  echo "child $* ${CLOUD_OPERATION_ACTIVE:-none} ${CLOUD_APPROVED_PROJECT:-none}" \
+    "${CLOUD_APPROVED_ACTION:-none}" >>calls
+  if [[ "${CLOUD_OPERATION_ACTIVE:-}" == true ]]; then
+    [[ "$(printenv CLOUD_OPERATION_ACTIVE)" == true ]]
+    [[ "$(printenv CLOUD_APPROVED_PROJECT)" == test-project ]]
+    [[ "$(printenv CLOUD_APPROVED_ACTION)" == "$ACTION" ]]
   fi
 }
 """
@@ -83,23 +83,23 @@ def invoke(tmp_path, name, args, overrides=""):
     ("setup/dr_drill.sh", "cleanup-restore"), ("setup/security_setup.sh", ""),
     ("setup/monitoring.sh", "apply"), ("setup/provision.sh", ""),
     ("setup/deploy.sh", "build"), ("setup/deploy.sh", "analytics"),
-    ("cleanup/cleanup_all.sh", ""),
+    ("cleanup/teardown_platform.sh", ""),
 ])
 def test_other_action_cannot_authorize_child(tmp_path, name, args):
     result, calls = invoke(tmp_path, name, args)
-    assert result.returncode == 1 and "Phase 5" in result.stderr
+    assert result.returncode == 1 and "Cloud operation" in result.stderr
     assert calls == []
 
 
 @pytest.mark.parametrize("name,args,approval", [
     ("setup/provision.sh", "", "full"), ("setup/monitoring.sh", "apply", "full"),
-    ("setup/monitoring.sh", "apply", "resume"), ("cleanup/cleanup_all.sh", "", "cleanup"),
+    ("setup/monitoring.sh", "apply", "resume"), ("cleanup/teardown_platform.sh", "", "cleanup"),
     ("setup/security_setup.sh", "", "provision"), ("setup/security_setup.sh", "", "full"),
 ])
 def test_approved_parent_allows_only_required_child_steps(tmp_path, name, args, approval):
     result, calls = invoke(
         tmp_path, name, args,
-        f"PHASE5_APPROVED_ACTION={approval} ENABLE_CMEK=false ENABLE_VPC_SC=false",
+        f"CLOUD_APPROVED_ACTION={approval} ENABLE_CMEK=false ENABLE_VPC_SC=false",
     )
     if name == "setup/security_setup.sh":
         assert result.returncode == 0 and not calls
@@ -108,49 +108,52 @@ def test_approved_parent_allows_only_required_child_steps(tmp_path, name, args, 
 
 
 @pytest.mark.parametrize("override", [
-    "PHASE5_ACTIVE=false", "unset PHASE5_APPROVED_PROJECT", "PHASE5_APPROVED_PROJECT=other",
-    "ENABLE_BILLABLE_PHASE=false", "BILLING_ACK=NOT_ACKNOWLEDGED", "unset PHASE5_APPROVED_ACTION",
+    "CLOUD_OPERATION_ACTIVE=false", "unset CLOUD_APPROVED_PROJECT", "CLOUD_APPROVED_PROJECT=other",
+    "ENABLE_BILLABLE_OPERATIONS=false",
+    "BILLING_ACK=NOT_ACKNOWLEDGED", "unset CLOUD_APPROVED_ACTION",
     "GOOGLE_CLOUD_PROJECT=other",
 ])
 def test_missing_or_stale_approval_cannot_use_matching_action(tmp_path, override):
     result, calls = invoke(
         tmp_path, "setup/datastream_setup.sh", "status",
-        "PHASE5_APPROVED_ACTION=cdc-status\n" + override,
+        "CLOUD_APPROVED_ACTION=cdc-status\n" + override,
     )
     assert result.returncode == 1 and not calls
 
 
 @pytest.mark.parametrize("action,child", [
     ("cdc-status", "fixture/datastream_setup.sh status"),
-    ("cleanup", "fixture/../cleanup/cleanup_all.sh"),
+    ("cleanup", "fixture/../cleanup/teardown_platform.sh"),
     ("monitoring-apply", "fixture/monitoring.sh apply"),
     ("dr-ha", "fixture/dr_drill.sh ha-failover"), ("resume", "fixture/deploy.sh resume"),
     ("full", "fixture/deploy.sh full"), ("security", "fixture/security_setup.sh"),
 ])
 def test_wrapper_exports_scoped_approval_only_after_checks(tmp_path, action, child):
-    args = [action, ""] if action == "full" else [action]
-    result, calls = invoke(tmp_path, "setup/phase5.sh", args)
+    result, calls = invoke(tmp_path, "setup/cloud_operations.sh", action)
     assert result.returncode == 0, result.stderr
     assert calls == ["gcloud billing", "gcloud config", f"child {child} true test-project {action}"]
 
 
 @pytest.mark.parametrize("override,expected", [
-    ("ENABLE_BILLABLE_PHASE=false", []), ("BILLING_ACK=NOT_ACKNOWLEDGED", []),
+    ("ENABLE_BILLABLE_OPERATIONS=false", []), ("BILLING_ACK=NOT_ACKNOWLEDGED", []),
     ("BILLING_RESULT=false", ["gcloud billing"]), ("BILLING_RC=1", ["gcloud billing"]),
     ("ACTIVE_PROJECT=other", ["gcloud billing", "gcloud config"]),
     ("CONFIG_RC=1", ["gcloud billing", "gcloud config"]),
 ])
 def test_cdc_status_rejects_missing_approval_and_lookup_failures(tmp_path, override, expected):
-    result, calls = invoke(tmp_path, "setup/phase5.sh", "cdc-status", override)
+    result, calls = invoke(tmp_path, "setup/cloud_operations.sh", "cdc-status", override)
     assert result.returncode != 0 and calls == expected
 
 
 @pytest.mark.parametrize("name,args", [
     ("setup/deploy.sh", ""), ("setup/deploy.sh", "unknown"),
-    ("setup/phase5.sh", "runtime-promote missing"), ("setup/phase5.sh", "rollback"),
-    ("setup/phase5.sh", "cdc-reconcile incomplete"), ("setup/phase5.sh", "load --execute"),
+    ("setup/cloud_operations.sh", "runtime-promote missing"),
+    ("setup/cloud_operations.sh", "rollback"),
+    ("setup/cloud_operations.sh", "cdc-reconcile incomplete"),
+    ("setup/cloud_operations.sh", "load --execute"),
+    ("setup/cloud_operations.sh", ["full", ""]),
     ("setup/monitoring.sh", "plam"), ("setup/dr_drill.sh", "ha-failover extra"),
-    ("setup/datastream_setup.sh", "status extra"), ("cleanup/cleanup_all.sh", "plan"),
+    ("setup/datastream_setup.sh", "status extra"), ("cleanup/teardown_platform.sh", "plan"),
 ])
 def test_unsupported_or_missing_action_cannot_fall_through_to_cloud(tmp_path, name, args):
     result, calls = invoke(tmp_path, name, args)
@@ -158,15 +161,15 @@ def test_unsupported_or_missing_action_cannot_fall_through_to_cloud(tmp_path, na
 
 
 @pytest.mark.parametrize("name,args", [
-    ("setup/phase5.sh", "plan"), ("setup/phase5.sh", "cdc-plan"),
-    ("setup/phase5.sh", "monitoring-plan"), ("setup/phase5.sh", "dr-plan"),
+    ("setup/cloud_operations.sh", "plan"), ("setup/cloud_operations.sh", "cdc-plan"),
+    ("setup/cloud_operations.sh", "monitoring-plan"), ("setup/cloud_operations.sh", "dr-plan"),
     ("setup/datastream_setup.sh", ""), ("setup/monitoring.sh", ""),
 ])
 def test_plan_paths_remain_offline(tmp_path, name, args):
-    result, calls = invoke(tmp_path, name, args, "ENABLE_BILLABLE_PHASE=false")
+    result, calls = invoke(tmp_path, name, args, "ENABLE_BILLABLE_OPERATIONS=false")
     assert result.returncode == 0, result.stderr
     assert calls and all(line.startswith(("python ", "child ")) for line in calls)
-    if name == "setup/phase5.sh":
+    if name == "setup/cloud_operations.sh":
         assert all(line.endswith(" none") for line in calls)
 
 
@@ -174,7 +177,7 @@ def test_plan_paths_remain_offline(tmp_path, name, args):
 def test_shutdown_and_cost_inspection_still_require_project_access(tmp_path, action):
     result, calls = invoke(
         tmp_path, "setup/deploy.sh", action,
-        "ENABLE_BILLABLE_PHASE=false ENVIRONMENT=production COST_PROFILE=lean\n"
+        "ENABLE_BILLABLE_OPERATIONS=false ENVIRONMENT=production COST_PROFILE=lean\n"
         "validate_config() { exit 99; }",
     )
     assert result.returncode == 92 and calls == ["project-access"]
@@ -191,24 +194,27 @@ def test_shutdown_fails_closed_on_failed_project_lookup_with_stdout(tmp_path):
 
 
 @pytest.mark.parametrize("assignment", [
-    "PHASE5_ACTIVE=true", "PHASE5_APPROVED_ACTION=cleanup", "PHASE5_APPROVED_PROJECT=other",
+    "CLOUD_OPERATION_ACTIVE=true", "CLOUD_APPROVED_ACTION=cleanup", "CLOUD_APPROVED_PROJECT=other",
     "ROLLOUT_BASELINE_SHA256=other", "ROLLOUT_CHANGE_SHA256=other", "SHUTDOWN_DRAIN_SHA256=new",
     "APPROVED_JOB_SCOPE=test-project/privacy/retention", "CLOUD_RUN_JOB=privacy",
     "CLOUD_RUN_EXECUTION=privacy-1", "GITHUB_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "RELEASE_SHA=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "SMOKE_ID_TOKEN=forged",
-    "ASSISTANT_INVOKER_TOKEN=forged", "STAGING_SMOKE_ID_TOKEN=forged", "PHASE5_TARGET=other",
-    "PHASE5_APPROVAL_SHA256=new", "ANALYTICS_OPERATION=promote", "ANALYTICS_APPROVAL_SHA256=new",
+    "ASSISTANT_INVOKER_TOKEN=forged",
+    "STAGING_SMOKE_ID_TOKEN=forged", "CLOUD_OPERATION_TARGET=other",
+    "CLOUD_APPROVAL_SHA256=new", "ANALYTICS_OPERATION=promote", "ANALYTICS_APPROVAL_SHA256=new",
     "CLEANUP_INVENTORY_SHA256=new", "LOAD_INVENTORY_SHA256=new",
 ])
 def test_configuration_cannot_issue_or_change_approval(tmp_path, assignment):
-    block = COMMON[COMMON.index("phase5_scope=("):COMMON.index("unset phase5_scope")]
+    block = COMMON[
+        COMMON.index("protected_operation_keys=("):COMMON.index("unset protected_operation_keys")
+    ]
     assert 'source "${ENV_FILE}"' in block
     fixture = block.replace('source "${ENV_FILE}"', assignment)
     result, calls = invoke(
-        tmp_path, "setup/phase5.sh", "plan",
-        "unset PHASE5_ACTIVE SMOKE_ID_TOKEN ASSISTANT_INVOKER_TOKEN\n" + fixture,
+        tmp_path, "setup/cloud_operations.sh", "plan",
+        "unset CLOUD_OPERATION_ACTIVE SMOKE_ID_TOKEN ASSISTANT_INVOKER_TOKEN\n" + fixture,
     )
-    assert result.returncode == 1 and "execution markers" in result.stderr
+    assert result.returncode == 1 and "Cloud operation markers" in result.stderr
     assert not calls
 
 
@@ -222,7 +228,7 @@ def test_promotion_wrapper_checks_full_stage_shape_before_contact(tmp_path, bad)
         "run": ". -1 25", "percent": ". 22 10", "legacy": "probe.json restore.json",
     }.get(bad, ". 22 25")
     result, calls = invoke(
-        tmp_path, "setup/phase5.sh", "runtime-promote " + values,
+        tmp_path, "setup/cloud_operations.sh", "runtime-promote " + values,
         hashes if bad != "unapproved" else "unset ROLLOUT_CHANGE_SHA256",
     )
     if bad:
@@ -242,7 +248,7 @@ def test_promotion_wrapper_checks_full_stage_shape_before_contact(tmp_path, bad)
 def test_private_profile_mismatch_stops_before_provider(tmp_path, environment, profile):
     validators = COMMON[COMMON.index("require_boolean() {"):COMMON.index("preflight() {")]
     result, calls = invoke(
-        tmp_path, "setup/phase5.sh", "provision",
+        tmp_path, "setup/cloud_operations.sh", "provision",
         validators + f"\nENVIRONMENT='{environment}' COST_PROFILE={profile}",
     )
     assert result.returncode and "ENVIRONMENT and COST_PROFILE" in result.stderr
@@ -256,7 +262,7 @@ def test_matching_private_and_nonproduction_profiles(tmp_path, environment, prof
     start = COMMON.index("validate_release_profile() {")
     check = COMMON[start:COMMON.index("validate_config() {")]
     result, calls = invoke(
-        tmp_path, "setup/phase5.sh", "plan",
+        tmp_path, "setup/cloud_operations.sh", "plan",
         check + f"\nENVIRONMENT={environment} COST_PROFILE={profile}\nvalidate_release_profile",
     )
     assert result.returncode == 0, result.stderr
@@ -299,7 +305,7 @@ ENABLE_MONITORING=false ENABLE_UPTIME_CHECK=false ENABLE_LOG_METRICS=false
 ALLOW_ALLOYDB_RESIZE=false EXCLUDE_HEALTH_CHECK_LOGS=false
 AUTO_SUSPEND_AFTER_DEPLOY=true STRUCTURED_LOGGING=true
 ENABLE_REQUEST_LOGGING=false ENABLE_SCHEDULED_LIFECYCLE=false
-ENABLE_CMEK=false ENABLE_VPC_SC=false ENABLE_BILLABLE_PHASE=true
+ENABLE_CMEK=false ENABLE_VPC_SC=false ENABLE_BILLABLE_OPERATIONS=true
 MONITORING_REQUIRE_NOTIFICATION_CHANNELS=false ENABLE_SCHEDULED_PRIVACY=false
 ASSISTANT_MIN_INSTANCES=0 ASSISTANT_MAX_INSTANCES=1 ASSISTANT_CPU=1
 ASSISTANT_CONCURRENCY=10 ASSISTANT_TIMEOUT=60
@@ -317,7 +323,7 @@ DEFAULT_PAGE_SIZE=20 AGENT_CONTEXT_MAX_EVENTS=64
 VPC_SC_MODE=dry-run
 """
     result, calls = invoke(
-        tmp_path, "setup/phase5.sh", "cdc-status",
+        tmp_path, "setup/cloud_operations.sh", "cdc-status",
         validators + "\n" + base + "\n" + override,
     )
     assert result.returncode != 0
@@ -325,12 +331,12 @@ VPC_SC_MODE=dry-run
 
 
 @pytest.mark.parametrize("name,args", [
-    ("setup/phase5.sh", "cdc-status"),
+    ("setup/cloud_operations.sh", "cdc-status"),
     ("setup/deploy.sh", "suspend"),
 ])
 def test_missing_cli_dependency_fails_before_cloud_calls(tmp_path, name, args):
     start = COMMON.index("require_command() {")
-    require_cmd = COMMON[start:COMMON.index("require_phase5() {")]
+    require_cmd = COMMON[start:COMMON.index("require_cloud_approval() {")]
     preflight_start = COMMON.index("preflight_project_access() {")
     preflight_access = COMMON[preflight_start:COMMON.index("secret_version() {")]
     overrides = (
@@ -347,7 +353,7 @@ def test_missing_cli_dependency_fails_before_cloud_calls(tmp_path, name, args):
 def test_incomplete_smoke_credentials_reject_before_side_effects(tmp_path, action):
     result, calls = invoke(
         tmp_path, "setup/deploy.sh", action,
-        f"PHASE5_APPROVED_ACTION={action} AUTH_MODE=identity_platform\nunset SMOKE_ID_TOKEN",
+        f"CLOUD_APPROVED_ACTION={action} AUTH_MODE=identity_platform\nunset SMOKE_ID_TOKEN",
     )
     assert result.returncode == 1
     assert "SMOKE_ID_TOKEN" in result.stderr
@@ -382,22 +388,47 @@ curl() {
     assert all("print-identity-token" not in c for c in calls)
 
 
-def test_deploy_resumes_and_migrates_and_full_only_promotes_nonproduction(tmp_path):
+@pytest.mark.parametrize("app_mode,expected", [
+    ("analytics_only", "requires APP_MODE=full"),
+    ("full", "use runtime-promote with an approved stage bundle"),
+])
+def test_direct_production_promotion_reports_mode_requirement(tmp_path, app_mode, expected):
+    result, calls = invoke(
+        tmp_path, "setup/deploy.sh", "promote",
+        "CLOUD_APPROVED_ACTION=promote ENVIRONMENT=production COST_PROFILE=production "
+        f"APP_MODE={app_mode}",
+    )
+    assert result.returncode == 1 and expected in result.stderr
+    assert not calls
+    if app_mode == "analytics_only":
+        assert "runtime-promote" not in result.stderr
+
+
+def test_deploy_resumes_and_migrates_and_full_only_promotes_demo_or_lean(tmp_path):
     deploy = (ROOT / "setup/deploy.sh").read_text(encoding="utf-8")
     start = deploy.index("  deploy)\n")
     cases = deploy[start:deploy.index("  *)\n", start)]
-    for mode, env_name, expect_promote in [
-        ("deploy", "demo", False),
-        ("full", "demo", True),
-        ("full", "production", False),
+    profile = deploy.split("is_private_release_profile() {", 1)[1].split("\n}", 1)[0]
+    steps_body = deploy.split("deploy_application() {", 1)[1].split("\n}", 1)[0]
+    for action, env_name, app_mode, expect_promote in [
+        ("deploy", "demo", "full", False),
+        ("full", "demo", "full", True),
+        ("full", "lean", "full", True),
+        ("full", "staging", "full", False),
+        ("full", "production", "full", False),
+        ("full", "production", "analytics_only", False),
     ]:
-        log = tmp_path / f"side_effects_{mode}_{env_name}"
-        script = f"ACTION={mode} ENVIRONMENT={env_name} COST_PROFILE={env_name}\n" + f"""
+        log = tmp_path / f"side_effects_{action}_{env_name}_{app_mode}"
+        script = f"""
 set -euo pipefail
+ACTION={action} ENVIRONMENT={env_name} COST_PROFILE={env_name} APP_MODE={app_mode}
 SCRIPT_DIR=fixture PYTHON_BIN=python_stub AUTH_MODE=disabled
 ENABLE_MONITORING=false AUTO_SUSPEND_AFTER_DEPLOY=false
-production_release() {{
-  [[ "${{ENVIRONMENT}}" == production || "${{COST_PROFILE}}" == production ]]
+is_private_release_profile() {{
+{profile}
+}}
+deploy_application() {{
+{steps_body}
 }}
 bash() {{ echo "bash $*" >>"{log}"; }}
 python_stub() {{ echo "python $*" >>"{log}"; }}
@@ -424,10 +455,23 @@ esac
         assert result.returncode == 0, result.stderr
         steps = log.read_text().splitlines()
         assert "ensure_bigquery_connection" not in steps
-        assert steps.index("resume_alloydb") < steps.index("run_migration")
+        first = steps.index("resume_alloydb")
+        assert steps[first:first + 7] == [
+            "resume_alloydb", "run_migration", "deploy_toolbox", "setup_analytics",
+            "deploy_assistant", "deploy_lifecycle_automation", "deploy_privacy_job",
+        ]
         assert ("promote" in steps) is expect_promote
-        if mode == "full" and env_name == "production":
-            assert "[PENDING]" in result.stdout
+        if action == "full" and env_name == "production":
+            if app_mode == "analytics_only":
+                assert "requires APP_MODE=full" in result.stdout
+                assert "runtime-probe" not in result.stdout
+                assert "runtime-promote" not in result.stdout
+            else:
+                assert "runtime-probe" in result.stdout
+                assert "runtime-promote" in result.stdout
+        if action == "full" and env_name == "staging":
+            assert "staging-probe" in result.stdout
+            assert "runtime-promote" not in result.stdout
 
 
 def test_emergency_suspend_fails_closed_when_network_denied(tmp_path):
@@ -439,7 +483,7 @@ def test_emergency_suspend_fails_closed_when_network_denied(tmp_path):
     )
     result, calls = invoke(
         tmp_path, "setup/deploy.sh", "suspend",
-        "ENABLE_BILLABLE_PHASE=false BILLING_ACK=NOT_ACKNOWLEDGED\n" + overrides,
+        "ENABLE_BILLABLE_OPERATIONS=false BILLING_ACK=NOT_ACKNOWLEDGED\n" + overrides,
     )
     assert result.returncode != 0
     assert calls == ["gcloud projects"]
@@ -450,7 +494,7 @@ def test_private_bootstrap_requires_absence_and_readback(tmp_path, failure):
     import sys
 
     deploy = (ROOT / "setup/deploy.sh").read_text(encoding="utf-8")
-    definitions = deploy[deploy.index("production_release() {"):deploy.index(
+    definitions = deploy[deploy.index("is_private_release_profile() {"):deploy.index(
         'if [[ "${ACTION}" == "promote"'
     )]
     start = deploy.index("assistant_revision() {")
@@ -509,7 +553,7 @@ gcloud() {
 
 @pytest.mark.parametrize("action", ["resume", "provision", "cleanup", "suspend", "cost-status"])
 def test_review_denial_has_zero_cli_calls(tmp_path, action):
-    entry = "deploy" if action in {"suspend", "cost-status"} else "phase5"
+    entry = "deploy" if action in {"suspend", "cost-status"} else "cloud_operations"
     result, calls = invoke(
         tmp_path, f"setup/{entry}.sh", action, "verify_operation() { return 1; }",
     )
@@ -520,7 +564,7 @@ def test_review_denial_has_zero_cli_calls(tmp_path, action):
 def test_reporting_approval_precedes_deployment(tmp_path, action):
     result, calls = invoke(
         tmp_path, "setup/deploy.sh", action,
-        f"PHASE5_APPROVED_ACTION={action} ANALYTICS_OPERATION=promote\n"
+        f"CLOUD_APPROVED_ACTION={action} ANALYTICS_OPERATION=promote\n"
         'python_stub() { echo "python $*" >>calls; return 1; }',
     )
     assert result.returncode and calls == ["python fixture/bigquery_setup.py --preflight-promotion"]
@@ -587,7 +631,7 @@ curl() {
 @pytest.mark.parametrize("stage", [True, False])
 def test_probe_forwards_only_its_own_credentials(tmp_path, stage):
     action = "staging-probe" if stage else "runtime-probe"
-    result, calls = invoke(tmp_path, "setup/phase5.sh", action, r"""
+    result, calls = invoke(tmp_path, "setup/cloud_operations.sh", action, r"""
 export STAGING_SMOKE_ID_TOKEN=staging-user STAGING_ASSISTANT_INVOKER_TOKEN=staging-invoker
 gcloud() {
   if env | grep -qE '(SMOKE_ID_TOKEN|ASSISTANT_INVOKER_TOKEN)='; then exit 77; fi
@@ -622,11 +666,31 @@ python_stub() {
 
 @pytest.mark.parametrize("missing", ["SMOKE_ID_TOKEN", "ASSISTANT_INVOKER_TOKEN"])
 def test_private_probe_missing_credential_has_no_provider_calls(tmp_path, missing):
-    result, calls = invoke(tmp_path, "setup/phase5.sh", "runtime-probe", f"unset {missing}")
+    result, calls = invoke(
+        tmp_path, "setup/cloud_operations.sh", "runtime-probe", f"unset {missing}"
+    )
     assert result.returncode and not calls
 
 
 @pytest.mark.parametrize("action", ["runtime-probe", "staging-probe"])
 def test_unsafe_probe_destination_precedes_billing(tmp_path, action):
-    result, calls = invoke(tmp_path, "setup/phase5.sh", action, "python_stub() { return 2; }")
+    result, calls = invoke(
+        tmp_path, "setup/cloud_operations.sh", action, "python_stub() { return 2; }"
+    )
     assert result.returncode == 2 and not calls
+
+
+@pytest.mark.parametrize("script,action,code", [
+    ("setup/cloud_operations.sh", "monitoring-validate", 1),
+    ("setup/cloud_operations.sh", "monitoring-apply", 0),
+    ("setup/monitoring.sh", "apply", 0),
+])
+def test_disabled_monitoring_stops_before_provider_calls(tmp_path, script, action, code):
+    result, calls = invoke(
+        tmp_path, script, action, "ENABLE_MONITORING=false CLOUD_APPROVED_ACTION=monitoring-apply",
+    )
+    assert result.returncode == code and not calls
+    if code:
+        assert "monitoring:disabled" in result.stderr
+    else:
+        assert "[SKIP]" in result.stdout

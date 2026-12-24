@@ -39,9 +39,9 @@ def provider(approved_operation, monkeypatch):
         "IDENTITY_PASSWORD_MAX_LENGTH": "128",
         "IDENTITY_CONTROLLED_REGISTRATION": "true",
         "IDENTITY_BEFORE_CREATE_URL": HOOK,
-        "PHASE5_ACTIVE": "true", "ENABLE_BILLABLE_PHASE": "true",
+        "CLOUD_OPERATION_ACTIVE": "true", "ENABLE_BILLABLE_OPERATIONS": "true",
         "BILLING_ACK": "I_ACKNOWLEDGE_GCP_CHARGES",
-        "PHASE5_APPROVED_PROJECT": "example-project", "PHASE5_APPROVED_ACTION": "identity",
+        "CLOUD_APPROVED_PROJECT": "example-project", "CLOUD_APPROVED_ACTION": "identity",
         "GOOGLE_CLOUD_PROJECT": "example-project",
     }.items():
         monkeypatch.setenv(name, value)
@@ -186,10 +186,10 @@ def test_mismatched_or_failed_writes_are_never_reported_as_validated(provider, f
 
 
 def test_plan_and_closed_gate_never_touch_credentials(provider, monkeypatch):
-    monkeypatch.setenv("PHASE5_ACTIVE", "false")
+    monkeypatch.setenv("CLOUD_OPERATION_ACTIVE", "false")
     plan = identity_setup.configure(apply=False)
     assert plan["before_create_url_configured"] and not plan["public_signup_disabled"]
-    with pytest.raises(RuntimeError, match="Phase 5"):
+    with pytest.raises(RuntimeError, match="Cloud operation"):
         identity_setup.configure(apply=True)
     provider.adc.assert_not_called()
 

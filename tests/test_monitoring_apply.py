@@ -10,7 +10,7 @@ import pytest
 
 from setup import monitoring_apply as apply
 from setup.cloud_guard import BILLING_GATES
-from setup.monitoring_spec import EXCLUSION_NAME, UPTIME_NAME, desired_resources
+from setup.monitoring_spec import ANALYTICS_CPU, EXCLUSION_NAME, UPTIME_NAME, desired_resources
 from setup.observability_contract import from_environment
 
 PROJECT = "test-project"
@@ -23,8 +23,8 @@ def configure(monkeypatch, **overrides):
     settings = {
         **BILLING_GATES,
         "GOOGLE_CLOUD_PROJECT": PROJECT,
-        "PHASE5_APPROVED_PROJECT": PROJECT,
-        "PHASE5_APPROVED_ACTION": "monitoring-apply",
+        "CLOUD_APPROVED_PROJECT": PROJECT,
+        "CLOUD_APPROVED_ACTION": "monitoring-apply",
         "REGION": "us-central1",
         "ALLOYDB_INSTANCE": "primary",
         "ANALYTICS_ALLOYDB_INSTANCE": "analytics",
@@ -67,12 +67,13 @@ def config_file(args, flag="config"):
 
 
 @pytest.mark.parametrize(("key", "value"), [
-    ("PHASE5_APPROVED_PROJECT", "wrong-project"), ("PHASE5_APPROVED_ACTION", "monitoring-validate"),
-    ("PHASE5_ACTIVE", "false"), ("ENABLE_BILLABLE_PHASE", "false"), ("BILLING_ACK", "disabled"),
+    ("CLOUD_APPROVED_PROJECT", "wrong-project"), ("CLOUD_APPROVED_ACTION", "monitoring-validate"),
+    ("CLOUD_OPERATION_ACTIVE", "false"),
+    ("ENABLE_BILLABLE_OPERATIONS", "false"), ("BILLING_ACK", "disabled"),
 ])
 def test_apply_refuses_unapproved_execution_before_any_contact(monkeypatch, offline, key, value):
     configure(monkeypatch, **{key: value})
-    with pytest.raises(RuntimeError, match="Phase 5"):
+    with pytest.raises(RuntimeError, match="Cloud operation"):
         apply.main([])
     for operation in offline:
         operation.assert_not_called()
@@ -89,7 +90,7 @@ def test_disabled_monitoring_or_unrecognized_arguments_never_contact_cloud(monke
 
 @pytest.mark.parametrize("action", ["monitoring-apply", "full", "resume"])
 def test_matching_controls_need_no_writes_and_are_reread(monkeypatch, offline, action):
-    expected = configure(monkeypatch, PHASE5_APPROVED_ACTION=action)
+    expected = configure(monkeypatch, CLOUD_APPROVED_ACTION=action)
     host, fetch, run = offline
     initial = deepcopy(expected)
     initial["metrics"][0]["description"] = "operator note"
@@ -154,7 +155,7 @@ def test_create_missing_resources_from_full_spec_in_dependency_order(monkeypatch
 
 @pytest.mark.parametrize("fault", [
     "policy", "dashboard", "duplicate", "channel_disabled", "channel_missing", "unverified",
-    "descriptor", "uptime_host", "uptime_protocol",
+    "descriptor", "uptime_host", "uptime_protocol", "conflicting_cpu",
 ])
 def test_unsafe_drift_blocks_all_writes_including_earlier_changes(monkeypatch, offline, fault):
     rows = configure(monkeypatch)
@@ -164,6 +165,9 @@ def test_unsafe_drift_blocks_all_writes_including_earlier_changes(monkeypatch, o
         rows["policies"][0]["conditions"][0]["conditionThreshold"]["thresholdValue"] += 1
     elif fault == "dashboard":
         rows["dashboards"][0]["gridLayout"]["widgets"].pop()
+    elif fault == "conflicting_cpu":
+        cpu = next(p for p in rows["policies"] if p["displayName"] == ANALYTICS_CPU)
+        cpu["displayName"] = "Productivity Intelligence analytics replica CPU"
     elif fault == "duplicate":
         rows["policies"].append(rows["policies"][0])
     elif fault == "channel_disabled":
@@ -246,3 +250,25 @@ def test_failed_command_stops_without_leaking_provider_output(monkeypatch, offli
         apply.main([])
     assert "secret" not in str(failure.value)
     run.assert_called_once()
+
+
+def test_disabled_validation_reports_failure_without_inventory(monkeypatch, offline, capsys):
+    configure(monkeypatch, ENABLE_MONITORING="false", CLOUD_APPROVED_ACTION="monitoring-validate")
+    with pytest.raises(SystemExit) as exit_info:
+        apply.inventory.main()
+    assert exit_info.value.code == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "fail"
+    assert result["missing_controls"] == ["monitoring:disabled"]
+    assert not any(result["expected_counts"].values())
+    for operation in offline:
+        operation.assert_not_called()
+
+
+def test_conflicting_cpu_alert_is_reported_even_with_the_expected_alert(monkeypatch):
+    expected = configure(monkeypatch)
+    actual = deepcopy(expected)
+    actual["policies"].append({"displayName": "Productivity Intelligence analytics replica CPU"})
+    assert apply.inventory.check_resources(actual, expected) == ["policies:unexpected"]
+    actual["policies"][-1]["displayName"] = "Other service analytics replica CPU"
+    assert not apply.inventory.check_resources(actual, expected)

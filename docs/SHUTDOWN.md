@@ -1,12 +1,12 @@
 # Verified suspension
 
-**Phase 11 is locked.** Keep billing disabled and the deployment suspended. Independent approval is pending. This procedure applies only during a separately authorized shutdown. Offline rehearsals use synthetic responses. See [the operator checklist](OPERATOR_CHECKLIST.md) for authorization, deadlines and escalation.
+**Keep billing disabled and the deployment suspended.** This procedure applies only during a separately authorized shutdown. Offline rehearsals use synthetic responses. See [the operator checklist](OPERATOR_CHECKLIST.md) for authorization, deadlines and escalation.
 
 ## Before the window
 
 Identify the approved project, region and resources. Review inherited IAM, external traffic sources, scheduled writers, active maintenance and replication slots. Stop unrelated writers and reconcile any active CDC stream separately. A paused stream can still retain WAL. Record the responsible operator and escalation path.
 
-Keep `ENABLE_BILLABLE_PHASE=false`, `BILLING_ACK=NOT_ACKNOWLEDGED` and `ALLOYDB_ACTIVATION_POLICY=NEVER` for a manual shutdown. Both `suspend` and `cost-status` require separate [operation records](PHASE_5_AUTH_CONTROLS.md#operation-records) with `spend_cap_minor=0` and `stop_at_minor=0`. Neither requires activating billing. Bind each action to the exact operator, clean checkout, protected configuration and resources. Verify project access and the matching active project. Billing and API restrictions can block inspection. Escalate such failures without enabling billing.
+Keep `ENABLE_BILLABLE_OPERATIONS=false`, `BILLING_ACK=NOT_ACKNOWLEDGED` and `ALLOYDB_ACTIVATION_POLICY=NEVER` for a manual shutdown. Both `suspend` and `cost-status` require separate [operation records](CLOUD_AUTHORIZATION.md#operation-records) with `spend_cap_minor=0` and `stop_at_minor=0`. Neither requires activating billing. Bind each action to the exact operator, clean checkout, protected configuration and resources. Verify project access and the matching active project. Billing and API restrictions can block inspection. Escalate such failures without enabling billing.
 
 For a deployed worker, configure all three values even when dispatch is already disabled.
 

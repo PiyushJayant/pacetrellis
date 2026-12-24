@@ -115,9 +115,9 @@ onboarding that account to a different tenant.
 Password exchange is off until the assistant receives
 `IDENTITY_PLATFORM_WEB_API_KEY`. An approved deployment can reference the
 restricted key by `IDENTITY_PLATFORM_WEB_API_KEY_SECRET` in Secret Manager.
-The [deployment configuration](../setup/deploy.sh) requires this secret in
-production full mode and resolves a numeric version. Membership and invitation
-functions and the matching private Toolbox must be in place before traffic moves.
+Full staging and production deployments require this secret. The
+[deployer](../setup/deploy.sh) resolves its numeric version. Install membership
+and invitation functions and the matching private Toolbox before routing traffic.
 Drain callers that lack version and revocation checks before changing grants.
 
 ## Permission boundaries
@@ -136,7 +136,7 @@ serialize conflicting changes. No user role confers cloud IAM permissions.
 
 ### Identity Platform access by mode
 
-The [operation record](PHASE_5_AUTH_CONTROLS.md#identity-resources) binds the
+The [operation record](CLOUD_AUTHORIZATION.md#identity-resources) binds the
 assistant's service account, project, provider realm and API operations.
 The [runtime adapter](../productivity_intelligence/identity_provider.py)
 uses the assistant's application default credentials for both account operations.
@@ -152,7 +152,7 @@ The [infrastructure template](../setup/provision.sh) grants access to the
 selected secret. It does not create Identity Platform account permissions.
 An approval record documents the required access and cannot establish actual IAM
 bindings. Before live use, obtain independent least-privilege review. In a
-separately authorized Phase 11 window, verify effective access and denials
+separately authorized live window, verify effective access and denials
 for the exact runtime principal. Stop if lookup is unavailable, a lookup-only
 principal can write, or the claim writer has unreviewed privileges. Verify
 bootstrap operator privileges separately and keep a single claim writer active.
@@ -171,5 +171,4 @@ bootstrap operator privileges separately and keep a single claim writer active.
 | `DEPLOYER_MEMBER` | Review token creation on the assistant identity and use of the scheduler identity. Treat both as impersonation privileges. |
 
 [Console behavior](CONSOLE.md) covers local sign-out and retries.
-[Release readiness](RELEASE_READINESS.md) tracks qualification. GCP remains
-suspended and Phase 11 is locked.
+Keep access closed under the [release hold](RELEASE_READINESS.md).

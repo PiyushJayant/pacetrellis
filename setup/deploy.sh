@@ -22,22 +22,28 @@ esac
 # propagate it to build helpers, registry clients, or deployment commands.
 export -n SMOKE_ID_TOKEN ASSISTANT_INVOKER_TOKEN STAGING_SMOKE_ID_TOKEN STAGING_ASSISTANT_INVOKER_TOKEN
 case "${ACTION}" in
-  rollback|privacy-erase) export PHASE5_TARGET="$2" ;;
-  runtime-promote) export PHASE5_TARGET="$3/$4" ;;
-  *) unset PHASE5_TARGET ;;
+  rollback|privacy-erase) export CLOUD_OPERATION_TARGET="$2" ;;
+  runtime-promote) export CLOUD_OPERATION_TARGET="$3/$4" ;;
+  *) unset CLOUD_OPERATION_TARGET ;;
 esac
 if [[ "${ACTION}" != "suspend" && "${ACTION}" != "cost-status" ]]; then
-  require_phase5 "${ACTION}"
+  require_cloud_approval "${ACTION}"
 else
   verify_operation "${ACTION}" || exit 1
 fi
-# A partial production configuration must never fall through to the demo path.
-production_release() {
+# A partial private deployment configuration must never fall through to the demo path.
+is_private_release_profile() {
   [[ "${ENVIRONMENT,,}" =~ ^(production|staging)$ || "${COST_PROFILE,,}" =~ ^(production|staging)$ ]]
 }
 
-if [[ "${ACTION}" == "promote" ]] && production_release; then
-  echo "Error: use runtime-promote with an approved stage bundle in production." >&2
+if [[ "${ACTION}" == "promote" ]] && is_private_release_profile; then
+  if [[ "${ENVIRONMENT,,}" == staging || "${COST_PROFILE,,}" == staging ]]; then
+    echo "Error: staging does not allow traffic promotion." >&2
+  elif [[ "${APP_MODE}" == analytics_only ]]; then
+    echo "Error: production promotion requires APP_MODE=full." >&2
+  else
+    echo "Error: use runtime-promote with an approved stage bundle in production." >&2
+  fi
   exit 1
 fi
 if [[ "${ACTION}" =~ ^(full|verify|promote|runtime-promote)$ && "${AUTH_MODE}" == "identity_platform" &&
@@ -405,7 +411,7 @@ assistant_revision() {
 }
 
 require_assistant_baseline() {
-  # A first Cloud Run deployment receives traffic immediately. In production
+  # A first Cloud Run deployment receives traffic immediately. For private profiles
   # require an independently approved serving baseline before staging upgrades.
   local revision public
   revision="$(assistant_revision baseline)" || return 1
@@ -421,7 +427,7 @@ require_assistant_baseline() {
 
 bootstrap_assistant() {
   # A denied describe is ambiguous. Only a successful scoped inventory can prove absence.
-  production_release && [[ "${AUTH_MODE}" == identity_platform &&
+  is_private_release_profile && [[ "${AUTH_MODE}" == identity_platform &&
       "${APP_MODE}" == full && "${ASSISTANT_MIN_INSTANCES}" == 0 ]] || return 1
   local -a scope=("--project=${PROJECT_ID}" "--region=${REGION}" --format=json)
   gcloud run services list "${scope[@]}" | "${PYTHON_BIN}" -c '
@@ -488,9 +494,9 @@ deploy_assistant() {
     echo "Error: no numeric pseudonymization secret version is available." >&2
     exit 1
   }
-  if production_release && [[ "${AUTH_MODE}" == "identity_platform" && "${APP_MODE}" == "full" &&
+  if is_private_release_profile && [[ "${AUTH_MODE}" == "identity_platform" && "${APP_MODE}" == "full" &&
         -z "${IDENTITY_PLATFORM_WEB_API_KEY_SECRET:-}" ]]; then
-    echo "Error: production full Identity Platform mode requires IDENTITY_PLATFORM_WEB_API_KEY_SECRET." >&2
+    echo "Error: staging and production full mode require IDENTITY_PLATFORM_WEB_API_KEY_SECRET." >&2
     return 1
   fi
   if [[ -n "${IDENTITY_PLATFORM_WEB_API_KEY_SECRET:-}" ]]; then
@@ -502,7 +508,7 @@ deploy_assistant() {
 
   if [[ "${ACTION:-}" == bootstrap-assistant ]]; then
     traffic_args+=(--no-allow-unauthenticated --invoker-iam-check --quiet)
-  elif production_release; then
+  elif is_private_release_profile; then
     # Repeat after any migration and shared-service changes, before staging the assistant.
     require_assistant_baseline || return 1
     traffic_args+=(--no-traffic --quiet)
@@ -522,9 +528,9 @@ deploy_assistant() {
     --concurrency="${ASSISTANT_CONCURRENCY}" --timeout="${ASSISTANT_TIMEOUT}" \
     --cpu-throttling --labels="${RESOURCE_LABELS}" \
     "${traffic_args[@]}" \
-    --set-env-vars="APP_MODE=${APP_MODE},GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=${VERTEX_LOCATION},REGION=${REGION},GOOGLE_GENAI_USE_VERTEXAI=${GOOGLE_GENAI_USE_VERTEXAI},MODEL=${MODEL},EMBEDDING_MODEL=${EMBEDDING_MODEL},TOOLBOX_URL=${toolbox_url},TOOLBOX_AUDIENCE=${toolbox_url},ENVIRONMENT=${ENVIRONMENT},COST_PROFILE=${COST_PROFILE},BIGQUERY_DATASET=${BIGQUERY_DATASET},BIGQUERY_CONNECTION_ID=${BIGQUERY_CONNECTION_ID},BIGQUERY_ANALYTICS_PROCEDURE=${BIGQUERY_ANALYTICS_PROCEDURE},ANALYTICS_BACKEND=${ANALYTICS_BACKEND},BIGQUERY_NATIVE_TVF=${BIGQUERY_NATIVE_TVF},ANALYTICS_RETRY_ATTEMPTS=${ANALYTICS_RETRY_ATTEMPTS},ANALYTICS_RETRY_BASE_SECONDS=${ANALYTICS_RETRY_BASE_SECONDS},ANALYTICS_RETRY_MAX_SECONDS=${ANALYTICS_RETRY_MAX_SECONDS},PRIVACY_RETENTION_DAYS=${PRIVACY_RETENTION_DAYS},TAXONOMY_VERSION=${TAXONOMY_VERSION},ROUTER_MAX_OUTPUT_TOKENS=${ROUTER_MAX_OUTPUT_TOKENS},ROUTER_THINKING_BUDGET=${ROUTER_THINKING_BUDGET},SPECIALIST_MAX_OUTPUT_TOKENS=${SPECIALIST_MAX_OUTPUT_TOKENS},SPECIALIST_THINKING_BUDGET=${SPECIALIST_THINKING_BUDGET},ANALYTICS_MAX_OUTPUT_TOKENS=${ANALYTICS_MAX_OUTPUT_TOKENS},ANALYTICS_THINKING_BUDGET=${ANALYTICS_THINKING_BUDGET},ANALYTICS_MAX_RANGE_DAYS=${ANALYTICS_MAX_RANGE_DAYS},ANALYTICS_QUERY_TIMEOUT_SECONDS=${ANALYTICS_QUERY_TIMEOUT_SECONDS},ANALYTICS_MAX_BYTES_BILLED=${ANALYTICS_MAX_BYTES_BILLED},AGENT_CONTEXT_MAX_EVENTS=${AGENT_CONTEXT_MAX_EVENTS}${budget_env},MODEL_TEMPERATURE=${MODEL_TEMPERATURE},DEFAULT_TIMEZONE=${DEFAULT_TIMEZONE},DEFAULT_PAGE_SIZE=${DEFAULT_PAGE_SIZE},LOG_LEVEL=${LOG_LEVEL},STRUCTURED_LOGGING=${STRUCTURED_LOGGING},ENABLE_REQUEST_LOGGING=${ENABLE_REQUEST_LOGGING},REQUEST_ID_HEADER=${REQUEST_ID_HEADER},AUTH_MODE=${AUTH_MODE},IDENTITY_PLATFORM_PROJECT_ID=${IDENTITY_PLATFORM_PROJECT_ID},IDENTITY_PLATFORM_TENANT_ID=${IDENTITY_PLATFORM_TENANT_ID:-},IDENTITY_TENANT_CLAIM=${IDENTITY_TENANT_CLAIM},IDENTITY_ROLE_CLAIM=${IDENTITY_ROLE_CLAIM},DEFAULT_TENANT_ID=${DEFAULT_TENANT_ID},DEMO_SUBJECT_ID=${DEMO_SUBJECT_ID},AUTH_CLOCK_SKEW_SECONDS=${AUTH_CLOCK_SKEW_SECONDS}" \
+    --set-env-vars="APP_MODE=${APP_MODE},GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=${VERTEX_LOCATION},REGION=${REGION},GOOGLE_GENAI_USE_VERTEXAI=${GOOGLE_GENAI_USE_VERTEXAI},MODEL=${MODEL},EMBEDDING_MODEL=${EMBEDDING_MODEL},TOOLBOX_URL=${toolbox_url},TOOLBOX_AUDIENCE=${toolbox_url},ENVIRONMENT=${ENVIRONMENT},COST_PROFILE=${COST_PROFILE},BIGQUERY_DATASET=${BIGQUERY_DATASET},BIGQUERY_ANALYTICS_PROCEDURE=${BIGQUERY_ANALYTICS_PROCEDURE},ANALYTICS_BACKEND=${ANALYTICS_BACKEND},BIGQUERY_NATIVE_TVF=${BIGQUERY_NATIVE_TVF},ANALYTICS_RETRY_ATTEMPTS=${ANALYTICS_RETRY_ATTEMPTS},ANALYTICS_RETRY_BASE_SECONDS=${ANALYTICS_RETRY_BASE_SECONDS},ANALYTICS_RETRY_MAX_SECONDS=${ANALYTICS_RETRY_MAX_SECONDS},PRIVACY_RETENTION_DAYS=${PRIVACY_RETENTION_DAYS},ROUTER_MAX_OUTPUT_TOKENS=${ROUTER_MAX_OUTPUT_TOKENS},ROUTER_THINKING_BUDGET=${ROUTER_THINKING_BUDGET},SPECIALIST_MAX_OUTPUT_TOKENS=${SPECIALIST_MAX_OUTPUT_TOKENS},SPECIALIST_THINKING_BUDGET=${SPECIALIST_THINKING_BUDGET},ANALYTICS_MAX_OUTPUT_TOKENS=${ANALYTICS_MAX_OUTPUT_TOKENS},ANALYTICS_THINKING_BUDGET=${ANALYTICS_THINKING_BUDGET},ANALYTICS_MAX_RANGE_DAYS=${ANALYTICS_MAX_RANGE_DAYS},ANALYTICS_QUERY_TIMEOUT_SECONDS=${ANALYTICS_QUERY_TIMEOUT_SECONDS},ANALYTICS_MAX_BYTES_BILLED=${ANALYTICS_MAX_BYTES_BILLED},AGENT_CONTEXT_MAX_EVENTS=${AGENT_CONTEXT_MAX_EVENTS}${budget_env},MODEL_TEMPERATURE=${MODEL_TEMPERATURE},DEFAULT_TIMEZONE=${DEFAULT_TIMEZONE},DEFAULT_PAGE_SIZE=${DEFAULT_PAGE_SIZE},LOG_LEVEL=${LOG_LEVEL},STRUCTURED_LOGGING=${STRUCTURED_LOGGING},ENABLE_REQUEST_LOGGING=${ENABLE_REQUEST_LOGGING},REQUEST_ID_HEADER=${REQUEST_ID_HEADER},AUTH_MODE=${AUTH_MODE},IDENTITY_PLATFORM_PROJECT_ID=${IDENTITY_PLATFORM_PROJECT_ID},IDENTITY_PLATFORM_TENANT_ID=${IDENTITY_PLATFORM_TENANT_ID:-},IDENTITY_TENANT_CLAIM=${IDENTITY_TENANT_CLAIM},IDENTITY_ROLE_CLAIM=${IDENTITY_ROLE_CLAIM},DEFAULT_TENANT_ID=${DEFAULT_TENANT_ID},DEMO_SUBJECT_ID=${DEMO_SUBJECT_ID},AUTH_CLOCK_SKEW_SECONDS=${AUTH_CLOCK_SKEW_SECONDS}" \
     --set-secrets="PSEUDONYMIZATION_KEY=${PSEUDONYMIZATION_SECRET}:${pseudonymization_version}${web_key_secret}" || return 1
-  if production_release && [[ "${ACTION:-}" != bootstrap-assistant ]]; then
+  if is_private_release_profile && [[ "${ACTION:-}" != bootstrap-assistant ]]; then
     require_assistant_baseline || return 1
   fi
 }
@@ -728,10 +734,10 @@ suspend_application() {
   local -a schedulers=("${LIFECYCLE_JOB_NAME}-resume" "${LIFECYCLE_JOB_NAME}-suspend"
     "${PRIVACY_JOB_NAME}-retention")
   local -a dispatch_services=()
-  if production_release && [[ "${ACTION:-}" == full && "${AUTO_SUSPEND_AFTER_DEPLOY:-}" == true ]]; then
-    require_phase5 full
-  elif production_release; then
-    read -r -p "Type ${PROJECT_ID} to suspend the production application: " confirmation
+  if is_private_release_profile && [[ "${ACTION:-}" == full && "${AUTO_SUSPEND_AFTER_DEPLOY:-}" == true ]]; then
+    require_cloud_approval full
+  elif is_private_release_profile; then
+    read -r -p "Type ${PROJECT_ID} to suspend the ${ENVIRONMENT} application: " confirmation
     [[ "${confirmation}" == "${PROJECT_ID}" ]] || { echo "Suspension cancelled." >&2; exit 1; }
   fi
   gcloud run services list --region="${REGION}" --project="${PROJECT_ID}" \
@@ -780,7 +786,7 @@ resume_application() {
     "${TOOLBOX_SERVICE_NAME}" "${TOOLBOX_MIN_INSTANCES}" "${TOOLBOX_MAX_INSTANCES}"
   set_service_min_instances \
     "${ASSISTANT_SERVICE_NAME}" "${ASSISTANT_MIN_INSTANCES}" "${ASSISTANT_MAX_INSTANCES}"
-  if ! production_release; then
+  if ! is_private_release_profile; then
     restore_assistant_public_access
   fi
   if [[ "${ENABLE_SCHEDULED_LIFECYCLE}" == "true" ]]; then
@@ -866,7 +872,7 @@ verify_candidate() {
   unset identity_token
 
   local health_status readiness_file assistant_invoker_token=""
-  if production_release; then
+  if is_private_release_profile; then
     local canonical
     unauth_status="$(curl -sS -o /dev/null -w '%{http_code}' "${assistant_url}/health" || true)"
     [[ "${unauth_status}" == "401" || "${unauth_status}" == "403" ]] || {
@@ -921,7 +927,7 @@ import json, sys
 data = json.load(open(sys.argv[1], encoding="utf-8"))
 expected = (
     ["analytics_agent"]
-    if sys.argv[2] == "prototype"
+    if sys.argv[2] == "analytics_only"
     else ["analytics_agent", "calendar_agent", "notes_agent", "task_agent"]
 )
 if not data.get("ready") or sorted(data.get("loaded_agents", [])) != expected:
@@ -954,8 +960,8 @@ PY
 
 promote() {
   local target
-  if production_release; then
-    echo "Error: production requires evidence for a separately approved stage." >&2
+  if is_private_release_profile; then
+    echo "Error: Direct promotion is disabled in staging. Production requires evidence for an approved stage." >&2
     return 1
   fi
   target="$(candidate_target)" || return 1
@@ -1014,14 +1020,14 @@ rollback() {
     echo "Usage: $0 rollback REVISION" >&2
     exit 1
   }
-  if production_release && [[ "$(assistant_revision rollback)" != "${revision}" ]]; then
-    echo "Error: production rollback must match the prior tagged baseline." >&2
+  if is_private_release_profile && [[ "$(assistant_revision rollback)" != "${revision}" ]]; then
+    echo "Error: private rollback must match the prior tagged baseline." >&2
     return 1
   fi
   gcloud run services update-traffic "${ASSISTANT_SERVICE_NAME}" \
     --region="${REGION}" --project="${PROJECT_ID}" \
     --to-revisions="${revision}=100" || return 1
-  if production_release && [[ "$(assistant_revision rolled-back)" != "${revision}" ]]; then
+  if is_private_release_profile && [[ "$(assistant_revision rolled-back)" != "${revision}" ]]; then
     echo "Rollback outcome uncertain. Reconcile the serving revision and traffic." >&2
     return 1
   fi
@@ -1035,9 +1041,19 @@ fi
 if [[ "${ACTION}" =~ ^(toolbox|migrate|assistant|bootstrap-assistant|lifecycle|privacy|deploy|verify|promote|runtime-promote)$ ]]; then
   verify_release
 fi
-if [[ "${ACTION}" =~ ^(assistant|deploy|full)$ ]] && production_release; then
+if [[ "${ACTION}" =~ ^(assistant|deploy|full)$ ]] && is_private_release_profile; then
   require_assistant_baseline
 fi
+deploy_application() {
+  resume_alloydb
+  run_migration
+  deploy_toolbox
+  setup_analytics
+  deploy_assistant
+  deploy_lifecycle_automation
+  deploy_privacy_job
+}
+
 case "${ACTION}" in
   preflight) ;;
   provision) bash "${SCRIPT_DIR}/provision.sh" ;;
@@ -1055,13 +1071,7 @@ case "${ACTION}" in
   analytics-connection) ensure_bigquery_connection ;;
   analytics) setup_analytics ;;
   deploy)
-    resume_alloydb
-    run_migration
-    deploy_toolbox
-    setup_analytics
-    deploy_assistant
-    deploy_lifecycle_automation
-    deploy_privacy_job
+    deploy_application
     ;;
   verify) verify_candidate ;;
   promote) verify_candidate; promote ;;
@@ -1073,19 +1083,19 @@ case "${ACTION}" in
       "${PYTHON_BIN}" "${SCRIPT_DIR}/identity_setup.py" --apply
     fi
     build_images
-    resume_alloydb
-    run_migration
-    deploy_toolbox
-    setup_analytics
-    deploy_assistant
-    deploy_lifecycle_automation
-    deploy_privacy_job
+    deploy_application
     verify_candidate
     if [[ "${ENABLE_MONITORING}" == "true" ]]; then
       bash "${SCRIPT_DIR}/monitoring.sh" apply
     fi
-    if production_release; then
-      echo "[PENDING] Use runtime-probe and runtime-promote to release this candidate."
+    if is_private_release_profile; then
+      if [[ "${ENVIRONMENT}" == staging ]]; then
+        echo "[PENDING] Use staging-probe for approved reads. Staging cannot promote."
+      elif [[ "${APP_MODE}" == analytics_only ]]; then
+        echo "[PENDING] Production promotion requires APP_MODE=full. The active release is unchanged."
+      else
+        echo "[PENDING] Use runtime-probe and runtime-promote to release this candidate."
+      fi
     else
       promote
     fi

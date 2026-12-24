@@ -102,7 +102,8 @@ def test_ambiguous_request_headers_fail_before_identity_lookup(monkeypatch, head
     assert TestClient(app).post("/api/approvals", headers=headers).status_code == expected
 
 
-def test_identity_mode_rejects_missing_token_and_cross_user_scope(monkeypatch):
+@pytest.fixture
+def verified_actor(monkeypatch):
     configured = replace(
         identity.settings,
         auth_mode="identity_platform",
@@ -117,6 +118,10 @@ def test_identity_mode_rejects_missing_token_and_cross_user_scope(monkeypatch):
         role="member",
     )
     monkeypatch.setattr(identity._verifier, "verify", lambda _token: expected)
+    return expected
+
+
+def test_identity_mode_rejects_missing_token_and_cross_user_scope(monkeypatch, verified_actor):
     monkeypatch.setattr(identity.membership_store, "authorize", lambda **_kwargs: "admin")
 
     app = FastAPI()
@@ -128,7 +133,7 @@ def test_identity_mode_rejects_missing_token_and_cross_user_scope(monkeypatch):
 
     client = TestClient(app)
     users = "/apps/productivity_intelligence/users"
-    sessions_path = f"{users}/{expected.subject_id}/sessions"
+    sessions_path = f"{users}/{verified_actor.subject_id}/sessions"
     assert client.get(sessions_path).status_code == 401
     headers = {"Authorization": "Bearer valid"}
     assert client.get(sessions_path, headers=headers).status_code == 200
@@ -157,23 +162,8 @@ def test_identity_platform_requires_tenant_claim(monkeypatch):
     ],
 )
 def test_identity_mode_fails_closed_on_membership_failure(
-    monkeypatch, failure, expected_status
+    monkeypatch, verified_actor, failure, expected_status
 ):
-    configured = replace(
-        identity.settings,
-        auth_mode="identity_platform",
-        identity_platform_project_id="test-project",
-    )
-    monkeypatch.setattr(identity, "settings", configured)
-    expected = identity.RequestIdentity(
-        tenant_id=uuid.UUID("11111111-1111-4111-8111-111111111111"),
-        subject_id=uuid.UUID("22222222-2222-4222-8222-222222222222"),
-        external_subject="user",
-        issuer="https://securetoken.google.com/test-project",
-        role="member",
-    )
-    monkeypatch.setattr(identity._verifier, "verify", lambda _token: expected)
-
     def reject(**_kwargs):
         raise failure
 

@@ -1,4 +1,4 @@
-"""Phase 1 Identity Platform configuration and bootstrap-user validation."""
+"""Identity Platform configuration and bootstrap-user validation."""
 
 from __future__ import annotations
 
@@ -20,17 +20,11 @@ from google.auth.transport.requests import AuthorizedSession
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from setup.cloud_guard import require_phase5  # noqa: E402
+from setup.cloud_guard import require_cloud_approval  # noqa: E402
+from setup.env_values import bounded_integer, required  # noqa: E402
 
 API = "https://identitytoolkit.googleapis.com"
 BINDING = "app_membership_id"
-
-
-def required(name: str) -> str:
-    value = os.getenv(name, "").strip()
-    if not value:
-        raise ValueError(f"{name} is required")
-    return value
 
 
 def boolean(name: str) -> bool:
@@ -38,16 +32,6 @@ def boolean(name: str) -> bool:
     if value not in {"true", "false"}:
         raise ValueError(f"{name} must be true or false")
     return value == "true"
-
-
-def integer(name: str, minimum: int, maximum: int) -> int:
-    try:
-        value = int(required(name))
-    except ValueError as error:
-        raise ValueError(f"{name} must be an integer") from error
-    if not minimum <= value <= maximum:
-        raise ValueError(f"{name} must be between {minimum} and {maximum}")
-    return value
 
 
 def _response(response: requests.Response) -> dict[str, Any]:
@@ -144,8 +128,8 @@ def configure(*, apply: bool) -> dict[str, object]:
     owner = {tenant_key: str(UUID(required("DEFAULT_TENANT_ID"))), role_key: "owner"}
     controlled_registration = boolean("IDENTITY_CONTROLLED_REGISTRATION")
     before_create_url = os.getenv("IDENTITY_BEFORE_CREATE_URL", "").strip()
-    min_password_length = integer("IDENTITY_PASSWORD_MIN_LENGTH", 6, 30)
-    max_password_length = integer("IDENTITY_PASSWORD_MAX_LENGTH", 6, 4096)
+    min_password_length = bounded_integer("IDENTITY_PASSWORD_MIN_LENGTH", 6, 30)
+    max_password_length = bounded_integer("IDENTITY_PASSWORD_MAX_LENGTH", 6, 4096)
     if min_password_length > max_password_length:
         raise ValueError("IDENTITY_PASSWORD_MIN_LENGTH cannot exceed the maximum")
     password_policy = {
@@ -173,7 +157,7 @@ def configure(*, apply: bool) -> dict[str, object]:
     }
     if not apply:
         return desired
-    require_phase5(project, "identity", "full")
+    require_cloud_approval(project, "identity", "full")
     if controlled_registration and not before_create_url:
         raise ValueError(
             "IDENTITY_BEFORE_CREATE_URL is required for controlled registration"

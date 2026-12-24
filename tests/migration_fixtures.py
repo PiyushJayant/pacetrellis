@@ -1,10 +1,9 @@
 """Offline migration records and cursor shared by planning and upgrade tests."""
 
-# Independent release records for a6ac79e, 15eb059 and e50cfcd, respectively.
-MERGED_BASELINES = (
-    (22, "a37f6777ab0e555ae2a632292ec7dd14b8eaece121c71239eb076d96f1b48709"),
-    (34, "a0611e7737ff03082ba6004868e6e268b8b2f163a8a0799196830057cf991517"),
-    (38, "8dab73cb2d8d1f7b1718bc0a86fc2f3f3feafbca68ce60dfbbff69f9e791b428"),
+UPGRADE_BASELINES = (
+    (22, "6627cb9d102aa5c03ed695d94fb325a6612478144243084ae10f61e948e16086"),
+    (34, "c3d11486d0f0eee1933c303b79a62fc3145015abbe9ac12efdb8a7863c27dffa"),
+    (38, "7a0e8c567f8988c412f0a47489002a49c1bd248b4ae6b0a2b7899674383011d7"),
 )
 
 

@@ -9,7 +9,7 @@ from threading import Barrier
 
 import pytest
 import yaml
-from test_release_postgres import OWNER, TENANT, connect, operational_database
+from test_release_postgres import OWNER, TENANT, add_member_and_tenant, connect
 from test_task_goal_postgres import key, scalar
 
 pytestmark = pytest.mark.skipif(
@@ -20,12 +20,6 @@ TASK = {
     "due_date": "2028-01-01", "due_at": "2027-12-31T23:30:00Z",
 }
 NOTE = {"title": "Private notes", "content": "Learn linear algebra", "tags": "math"}
-
-
-@pytest.fixture
-def db():
-    with operational_database() as connection:
-        yield connection
 
 
 def payload(values):
@@ -95,14 +89,9 @@ def test_db_validates_both_operations_before_writing(db):
 def test_keys_are_tenant_and_owner_bound_membership_checked_and_erased(db):
     learner, other = key(), key()
     cursor = db.cursor()
-    cursor.execute(
-        "SELECT * FROM provision_tenant_member(%s,%s,%s,'test','student','member')",
-        (TENANT, OWNER, learner),
-    )
-    cursor.execute("INSERT INTO tenants(id,name) VALUES(%s,'other')", (other,))
-    cursor.execute(
-        "INSERT INTO tenant_memberships(tenant_id,subject_id,role) VALUES(%s,%s,'owner')",
-        (other, learner),
+    add_member_and_tenant(
+        cursor, member=learner, external_subject="student", other_tenant=other,
+        other_owner=learner,
     )
     data = payload(TASK)
     items = [

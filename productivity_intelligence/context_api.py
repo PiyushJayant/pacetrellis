@@ -6,6 +6,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
 
+from productivity_intelligence.api_types import ApiModel, PositiveId
 from productivity_intelligence.config import settings
 from productivity_intelligence.identity import require_identity
 from productivity_intelligence.runtime_store import StorageUnavailable, execute
@@ -20,9 +21,8 @@ class Search(BaseModel):
     semantic: bool = Field(default=False, strict=True)
 
 
-class Match(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    note_id: int = Field(gt=0, lt=2**63, strict=True)
+class Match(ApiModel):
+    note_id: PositiveId
     title: str = Field(max_length=180)
     excerpt: str = Field(max_length=300)
     created_at: AwareDatetime
@@ -30,8 +30,7 @@ class Match(BaseModel):
     source: Literal["lexical", "semantic", "hybrid"]
 
 
-class Results(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class Results(ApiModel):
     matches: list[Match] = Field(max_length=10)
 
 

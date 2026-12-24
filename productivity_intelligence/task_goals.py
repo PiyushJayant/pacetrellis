@@ -10,10 +10,11 @@ import time
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Body, Header, HTTPException
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from fastapi import APIRouter, Body, HTTPException
+from pydantic import AwareDatetime, Field, StringConstraints, field_validator
 from toolbox_core import ToolboxSyncClient
 
+from productivity_intelligence.api_types import ApiModel, OperationKey, PositiveId
 from productivity_intelligence.config import settings
 from productivity_intelligence.google_auth_headers import RefreshingGoogleAuthHeaders
 from productivity_intelligence.identity import require_identity
@@ -23,15 +24,8 @@ router = APIRouter(prefix="/api/task-goals", tags=["task-goals"])
 _LOG = logging.getLogger(__name__)
 _ERRORS = {"forbidden": 403, "not_found": 404, "conflict": 409, "invalid": 422, "expired": 409}
 
-PositiveId = Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]
-OperationKey = Annotated[UUID, Header(alias="Idempotency-Key")]
 
-
-class _Payload(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-
-class _Plan(_Payload):
+class _Plan(ApiModel):
     outcome: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
     deadline: AwareDatetime
 
@@ -71,18 +65,18 @@ class UpdateGoal(_Plan):
     version: PositiveId
 
 
-class Transition(_Payload):
+class Transition(ApiModel):
     action: Literal["pause", "resume", "cancel", "complete"]
     version: PositiveId
 
 
-class ProposeTaskCompletion(_Payload):
+class ProposeTaskCompletion(ApiModel):
     action: Literal["propose"]
     version: PositiveId
     task_id: PositiveId
 
 
-class ApproveTaskCompletion(_Payload):
+class ApproveTaskCompletion(ApiModel):
     action: Literal["approve"]
     version: PositiveId
     task_id: PositiveId
@@ -206,7 +200,7 @@ def command_goal(goal_id: UUID, payload: Command, key: OperationKey):
 
 
 @router.post("/check-due")
-def check_due(payload: _Payload | None = None):
+def check_due(payload: ApiModel | None = None):
     """One claim and at most one checkpoint. A crash leaves recovery to lease expiry."""
     claim = invoke("claim", {})
     if claim.get("idle"):

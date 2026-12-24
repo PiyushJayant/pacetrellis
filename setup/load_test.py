@@ -32,7 +32,7 @@ from productivity_intelligence.analytics_contract import (  # noqa: E402
     require_retained_start,
     validate_rows,
 )
-from setup.cloud_guard import require_phase5  # noqa: E402
+from setup.cloud_guard import require_cloud_approval  # noqa: E402
 from setup.load_inventory import seed_inventory  # noqa: E402
 from setup.runtime_probe import evidence_file  # noqa: E402
 
@@ -213,7 +213,7 @@ def _run(args: argparse.Namespace, stack: ExitStack) -> tuple[dict[str, object],
     }
     if not args.execute:
         return plan, reserve()
-    require_phase5(args.project, "load")
+    require_cloud_approval(args.project, "load")
     if (args.region != os.environ["REGION"] or args.dataset != os.environ["BIGQUERY_DATASET"]
             or args.procedure != os.environ["BIGQUERY_ANALYTICS_PROCEDURE"]
             or args.tenant_id != os.environ["LOAD_TEST_TENANT_ID"]

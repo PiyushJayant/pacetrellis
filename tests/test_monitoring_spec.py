@@ -5,8 +5,15 @@ from dataclasses import replace
 
 import pytest
 
-from setup.monitoring_spec import EXCLUSION_NAME, LOG_POLICY_NAMES, UPTIME_NAME, desired_resources
-from setup.observability_contract import LOG_METRICS, POLICIES, ObservabilityContract
+from setup.monitoring_spec import (
+    EXCLUSION_NAME,
+    LOG_METRICS,
+    LOG_POLICY_NAMES,
+    POLICIES,
+    UPTIME_NAME,
+    desired_resources,
+)
+from setup.observability_contract import ObservabilityContract
 from setup.runtime_monitoring import manifest
 
 HOST = "assistant.example.run.app"
@@ -45,7 +52,7 @@ def test_provider_resources_are_deterministic_and_policy_thresholds_follow_contr
         "5xx rate": (3, "RATE", "SUM", 'metric.labels.response_code_class="5xx"'),
         "p95 latency": (1710, "PERCENTILE_95", "MAX", "run.googleapis.com/request_latencies"),
         "AlloyDB connections": (86, "MAX", "MAX", 'resource.labels.instance_id="primary-db"'),
-        "analytics read pool CPU": (72, "MAX", "MAX", 'resource.labels.instance_id="analytics-db"'),
+        "analytics instance CPU": (72, "MAX", "MAX", 'resource.labels.instance_id="analytics-db"'),
         "privacy job failures": (
             0, "RATE", "SUM", "run.googleapis.com/job/completed_execution_count",
         ),
@@ -216,4 +223,22 @@ def test_dispatch_requires_valid_dedicated_targets(monkeypatch, worker, queue):
     monkeypatch.setenv("WORKER_SERVICE_NAME", worker)
     monkeypatch.setenv("DISPATCH_QUEUE", queue)
     with pytest.raises(ValueError):
+        desired_resources(CONTRACT, HOST)
+
+
+def test_disabled_monitoring_produces_no_effective_requirements(monkeypatch):
+    monkeypatch.setenv("ENABLE_MONITORING", "false")
+    monkeypatch.setenv("ENABLE_WORKFLOW_DISPATCH", "true")
+    evidence = CONTRACT.manifest()
+    assert not any(desired_resources(CONTRACT, HOST).values())
+    assert evidence["required_alert_policies"] == []
+    assert evidence["required_log_metrics"] == []
+
+
+@pytest.mark.parametrize("flag", ["ENABLE_MONITORING", "ENABLE_WORKFLOW_DISPATCH"])
+def test_mixed_case_flags_are_invalid_in_both_plan_and_manifest(monkeypatch, flag):
+    monkeypatch.setenv(flag, "False")
+    with pytest.raises(ValueError, match=flag):
+        CONTRACT.manifest()
+    with pytest.raises(ValueError, match=flag):
         desired_resources(CONTRACT, HOST)

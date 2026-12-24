@@ -1,11 +1,11 @@
-name: Phase 5 - Billing-gated cloud validation
-run-name: Phase 5 ${{ inputs.action }} at ${{ github.sha }}
+name: Cloud validation with billing approval
+run-name: Cloud validation ${{ inputs.action }} at ${{ github.sha }}
 
 on:
   workflow_dispatch:
     inputs:
       action:
-        description: Approved Phase 5 action
+        description: Approved cloud action
         required: true
         type: choice
         options: [identity, provision, build, migrate, deploy, verify, promote, runtime-probe, runtime-promote, rollback, native, load, monitoring-plan, monitoring-validate, dr-plan, dr-ha, dr-pitr, dr-cleanup, full]
@@ -30,7 +30,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: phase5-production
+  group: cloud-validation-production
   cancel-in-progress: false
 
 jobs:
@@ -94,9 +94,9 @@ jobs:
               (.id | tostring) == $id and .repository.full_name == $repo and
               .head_repository.full_name == $repo and .status == "completed" and
               .head_sha == $sha and .event == "workflow_dispatch" and
-              .path == ".github/workflows/phase5-cloud-validation.yml" and
-              (.display_title == ("Phase 5 build at " + $sha) or
-               .display_title == ("Phase 5 full at " + $sha)) and
+              .path == ".github/workflows/cloud-validation.yml" and
+              (.display_title == ("Cloud validation build at " + $sha) or
+               .display_title == ("Cloud validation full at " + $sha)) and
               .conclusion == "success"' >/dev/null
       - name: Download the commit-specific release manifest
         if: contains(fromJSON('["migrate","deploy","verify","promote","runtime-probe","runtime-promote"]'), inputs.action)
@@ -149,17 +149,17 @@ jobs:
       - name: Materialize protected deployment configuration
         shell: bash
         env:
-          PHASE5_ENV_FILE: ${{ secrets.PHASE5_ENV_FILE }}
+          CLOUD_DEPLOYMENT_ENV_FILE: ${{ secrets.CLOUD_DEPLOYMENT_ENV_FILE }}
         run: |
           umask 077
-          printf '%s' "${PHASE5_ENV_FILE}" > .env
+          printf '%s' "${CLOUD_DEPLOYMENT_ENV_FILE}" > .env
       - name: Check reviewer-installed scope before cloud authentication
         if: ${{ !contains(inputs.action, '-plan') }}
         shell: bash
         env:
           PRIVATE_PROBE_READY: ${{ secrets.SMOKE_ID_TOKEN != '' && secrets.ASSISTANT_INVOKER_TOKEN != '' }}
-          APPROVAL: ${{ secrets.PHASE5_APPROVAL_JSON }}
-          PHASE5_APPROVAL_SHA256: ${{ secrets.PHASE5_APPROVAL_SHA256 }}
+          APPROVAL: ${{ secrets.CLOUD_APPROVAL_JSON }}
+          CLOUD_APPROVAL_SHA256: ${{ secrets.CLOUD_APPROVAL_SHA256 }}
           ACTION: ${{ inputs.action }}
           REVISION: ${{ inputs.revision }}
           BUILD_RUN_ID: ${{ inputs.build_run_id }}
@@ -174,16 +174,16 @@ jobs:
           umask 077
           export -n APPROVAL PRIOR PRIOR_SQL LOAD_INVENTORY
           [[ "$ACTION" != runtime-probe || "$PRIVATE_PROBE_READY" == true ]]
-          [[ "$PHASE5_APPROVAL_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$CLOUD_APPROVAL_SHA256" =~ ^[0-9a-f]{64}$ ]]
           store=/etc/productivity-intelligence/approvals
           sudo install -d -o root -g root -m 755 "$store"
-          printf %s "$APPROVAL" | sudo install -o root -g "$(id -gn)" -m 440 /dev/stdin "$store/$PHASE5_APPROVAL_SHA256.json"
+          printf %s "$APPROVAL" | sudo install -o root -g "$(id -gn)" -m 440 /dev/stdin "$store/$CLOUD_APPROVAL_SHA256.json"
           unset APPROVAL
-          echo "PHASE5_APPROVAL_SHA256=$PHASE5_APPROVAL_SHA256" >> "$GITHUB_ENV"
+          echo "CLOUD_APPROVAL_SHA256=$CLOUD_APPROVAL_SHA256" >> "$GITHUB_ENV"
           case "$ACTION" in
-            rollback) export PHASE5_TARGET="$REVISION" ;;
+            rollback) export CLOUD_OPERATION_TARGET="$REVISION" ;;
             runtime-promote)
-              export PHASE5_TARGET="$BUILD_RUN_ID/$PERCENT"
+              export CLOUD_OPERATION_TARGET="$BUILD_RUN_ID/$PERCENT"
               export ROLLOUT_BASELINE_SHA256="$(sha256sum "$RUNNER_TEMP/approved-rollout/baseline.json" | cut -d' ' -f1)"
               export ROLLOUT_CHANGE_SHA256="$(sha256sum "$RUNNER_TEMP/approved-rollout/change.json" | cut -d' ' -f1)"
               ;;
@@ -210,7 +210,7 @@ jobs:
           unset PRIOR PRIOR_SQL LOAD_INVENTORY
           source setup/common.sh
           validate_config
-          [[ "$ENABLE_BILLABLE_PHASE" == true && "$BILLING_ACK" == I_ACKNOWLEDGE_GCP_CHARGES ]]
+          [[ "$ENABLE_BILLABLE_OPERATIONS" == true && "$BILLING_ACK" == I_ACKNOWLEDGE_GCP_CHARGES ]]
           verify_operation "$ACTION"
           if [[ "$ACTION" == deploy || "$ACTION" == full ]]; then
             "$PYTHON_BIN" setup/bigquery_setup.py --preflight-promotion
@@ -231,9 +231,9 @@ jobs:
           SMOKE_ID_TOKEN: ${{ contains(fromJSON('["verify","promote","full"]'), inputs.action) && secrets.SMOKE_ID_TOKEN || '' }}
         run: |
           if [[ "$APPROVED_ACTION" == rollback ]]; then
-            bash setup/phase5.sh rollback "$REVISION"
+            bash setup/cloud_operations.sh rollback "$REVISION"
           else
-            bash setup/phase5.sh "$APPROVED_ACTION"
+            bash setup/cloud_operations.sh "$APPROVED_ACTION"
           fi
       - name: Probe the approved candidate
         if: inputs.action == 'runtime-probe' && github.event.repository.private
@@ -243,7 +243,7 @@ jobs:
           SMOKE_ID_TOKEN: ${{ secrets.SMOKE_ID_TOKEN }}
         run: |
           umask 077
-          bash setup/phase5.sh runtime-probe "$RUNNER_TEMP/probe.json" >/dev/null
+          bash setup/cloud_operations.sh runtime-probe "$RUNNER_TEMP/probe.json" >/dev/null
       - name: Apply one independently approved stage
         if: inputs.action == 'runtime-promote'
         shell: bash
@@ -255,7 +255,7 @@ jobs:
           SMOKE_ID_TOKEN: ${{ secrets.SMOKE_ID_TOKEN }}
         run: |
           bundle="$RUNNER_TEMP/approved-rollout"
-          bash setup/phase5.sh runtime-promote "$bundle" "$BUILD_RUN_ID" "$PERCENT"
+          bash setup/cloud_operations.sh runtime-promote "$bundle" "$BUILD_RUN_ID" "$PERCENT"
       - name: Publish release manifest
         if: inputs.action == 'build' || inputs.action == 'full'
         uses: actions/upload-artifact@v6
@@ -285,7 +285,7 @@ jobs:
             rm -f -- "$LOAD_INVENTORY_PATH"
             rmdir /tmp/reviewed-load
           fi
-          if [[ "${PHASE5_APPROVAL_SHA256:-}" =~ ^[0-9a-f]{64}$ ]]; then
-            sudo rm -f -- "/etc/productivity-intelligence/approvals/$PHASE5_APPROVAL_SHA256.json"
+          if [[ "${CLOUD_APPROVAL_SHA256:-}" =~ ^[0-9a-f]{64}$ ]]; then
+            sudo rm -f -- "/etc/productivity-intelligence/approvals/$CLOUD_APPROVAL_SHA256.json"
           fi
           rm -f -- "$RUNNER_TEMP/probe.json" "$RUNNER_TEMP/approved-rollout/"{baseline,change,probe,restore,load,cleanup}.json

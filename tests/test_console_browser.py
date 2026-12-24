@@ -1,4 +1,4 @@
-"""Optional offline console interactions using a disposable Chromium test profile.
+"""Offline console interactions using disposable Chromium. CI requires these tests.
 
 Point TEST_CHROMIUM at a Chromium headless shell to run these tests. The loopback
 server exposes only the static console and test code. All API data is synthetic.

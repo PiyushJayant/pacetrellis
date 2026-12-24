@@ -40,8 +40,8 @@ DATASTREAM_PRIVATE_CONNECTION DATASTREAM_PUBLICATION DATASTREAM_REPLICATION_SLOT
 STAGING_PROJECT PRODUCTION_PROJECT STAGING_ASSISTANT_HOST PRODUCTION_ASSISTANT_HOST
 """.split()
 BILLING_GATES = {
-    "PHASE5_ACTIVE": "true",
-    "ENABLE_BILLABLE_PHASE": "true",
+    "CLOUD_OPERATION_ACTIVE": "true",
+    "ENABLE_BILLABLE_OPERATIONS": "true",
     "BILLING_ACK": "I_ACKNOWLEDGE_GCP_CHARGES",
 }
 
@@ -123,7 +123,7 @@ def _identity_scope(action: str, values: dict[str, str]) -> None:
         app = os.environ["APP_MODE"]
         secret = os.getenv("IDENTITY_PLATFORM_WEB_API_KEY_SECRET", "")
         if (not re.fullmatch(r"[a-z][a-z0-9-]*[a-z0-9]", account)
-                or app not in {"prototype", "full"}
+                or app not in {"analytics_only", "full"}
                 or account in {values.get(key) for key in (
                     "TOOLBOX_SA_NAME", "MIGRATION_SA_NAME", "PRIVACY_SA_NAME",
                     "LIFECYCLE_SA_NAME", "SCHEDULER_SA_NAME",
@@ -195,8 +195,8 @@ def _resources(action: str) -> dict[str, str]:
 def verify_operation(action: str) -> None:
     """Require exact scope, including the configuration bytes and externally pinned evidence."""
     try:
-        data = _reviewed_bytes(os.environ["PHASE5_APPROVAL_SHA256"])
-        target = os.getenv("PHASE5_TARGET", "")
+        data = _reviewed_bytes(os.environ["CLOUD_APPROVAL_SHA256"])
+        target = os.getenv("CLOUD_OPERATION_TARGET", "")
         if action in {"rollback", "privacy-erase", "cdc-reconcile", "runtime-promote"}:
             if not target:
                 raise ValueError()
@@ -211,7 +211,7 @@ def verify_operation(action: str) -> None:
         record = json.loads(data, object_pairs_hook=_unique)
         expected = {
             "schema": "operation/v1", "action": action,
-            "target": os.getenv("PHASE5_TARGET", ""), "operator": _operator(),
+            "target": os.getenv("CLOUD_OPERATION_TARGET", ""), "operator": _operator(),
             "resources": _resources(action), "release": _release(),
             "config_sha256": hashlib.sha256((ROOT / ".env").read_bytes()).hexdigest(),
         }
@@ -243,24 +243,24 @@ def verify_operation(action: str) -> None:
             raise ValueError()
     except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError,
             subprocess.SubprocessError):
-        raise RuntimeError("Phase 5 requires an independent, current operation approval") from None
+        raise RuntimeError("Cloud operation requires current independent approval") from None
 
 
-def require_phase5(project: str, *actions: str) -> None:
+def require_cloud_approval(project: str, *actions: str) -> None:
     if (
         any(os.getenv(name) != expected for name, expected in BILLING_GATES.items())
         or not re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", project)
         or project != os.getenv("GOOGLE_CLOUD_PROJECT")
-        or project != os.getenv("PHASE5_APPROVED_PROJECT")
-        or not os.getenv("PHASE5_APPROVED_ACTION")
-        or os.getenv("PHASE5_APPROVED_ACTION") not in actions
+        or project != os.getenv("CLOUD_APPROVED_PROJECT")
+        or not os.getenv("CLOUD_APPROVED_ACTION")
+        or os.getenv("CLOUD_APPROVED_ACTION") not in actions
     ):
-        raise RuntimeError("Phase 5 requires explicit approval for this action and project")
-    verify_operation(os.environ["PHASE5_APPROVED_ACTION"])
+        raise RuntimeError("Cloud operation requires explicit approval for this action and project")
+    verify_operation(os.environ["CLOUD_APPROVED_ACTION"])
 
 
 if __name__ == "__main__":
     try:
         verify_operation(sys.argv[1])
     except (RuntimeError, IndexError):
-        sys.exit("Phase 5 approval missing, invalid or out of scope.")
+        sys.exit("Cloud operation approval missing, invalid or out of scope.")

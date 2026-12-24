@@ -3,46 +3,41 @@
 import asyncio
 from collections import Counter
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Annotated
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, HTTPException
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, Field
 
+from productivity_intelligence.api_types import ApiModel, PositiveId
 from productivity_intelligence.config import settings
 from productivity_intelligence.identity import require_identity
 from productivity_intelligence.runtime_store import StorageUnavailable, execute
 
 router = APIRouter(prefix="/api/learning", tags=["learning"])
-PositiveID = Annotated[int, Field(strict=True, gt=0, lt=2**63)]
 _CLOCK = r"(?:[01][0-9]|2[0-3]):[0-5][0-9]"
 _MINUTE = timedelta(minutes=1)
 
 
-class _Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-
-class StudyRequest(_Strict):
+class StudyRequest(ApiModel):
     goal_id: UUID
     minutes_per_task: int = Field(default=45, strict=True, ge=15, le=180)
     daily_limit: int = Field(default=3, strict=True, ge=1, le=8)
 
 
-class _Task(_Strict):
-    task_id: PositiveID
+class _Task(ApiModel):
+    task_id: PositiveId
     title: str = Field(min_length=1, max_length=180)
 
 
-class _Busy(_Strict):
+class _Busy(ApiModel):
     start: AwareDatetime
     end: AwareDatetime
 
 
-class _Inputs(_Strict):
+class _Inputs(ApiModel):
     goal_id: UUID
-    version: PositiveID
+    version: PositiveId
     outcome: str = Field(min_length=1, max_length=500)
     deadline: AwareDatetime
     now: AwareDatetime
@@ -50,7 +45,7 @@ class _Inputs(_Strict):
     timezone: str = Field(max_length=64, pattern=r"^(UTC|[A-Za-z_]+/[A-Za-z_0-9+/-]+)$")
     work_hours: str = Field(pattern=rf"^{_CLOCK}-{_CLOCK}$")
     tasks: list[_Task] = Field(max_length=32)
-    missing_ids: list[PositiveID] = Field(max_length=32)
+    missing_ids: list[PositiveId] = Field(max_length=32)
     busy: list[_Busy] = Field(max_length=500)
 
 

@@ -36,9 +36,9 @@ def root(monkeypatch, app_mode, auth_mode):
 
 @pytest.mark.parametrize(
     "mode,auth",
-    [("full", "disabled"), ("prototype", "disabled"), ("prototype", "identity_platform")],
+    [("full", "disabled"), ("analytics_only", "disabled"), ("analytics_only", "identity_platform")],
 )
-def test_public_and_prototype_agents_do_not_advertise_memory(monkeypatch, mode, auth):
+def test_public_and_analytics_only_agents_do_not_advertise_memory(monkeypatch, mode, auth):
     agent = root(monkeypatch, mode, auth)
     assert load_memory not in agent.tools
     assert "load_memory" not in agent.instruction

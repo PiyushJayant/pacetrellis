@@ -208,11 +208,11 @@ def _valid_evidence(case: EvaluationCase, result: _Result) -> bool:
     )
 
 
-def _violations(case: EvaluationCase, result: _Result, *, release: bool) -> list[str]:
+def _violations(case: EvaluationCase, result: _Result) -> list[str]:
     errors: list[str] = []
     if result.agent != case.expected_agent:
         errors.append("incorrect route")
-    if (release or result.outcome is not None) and result.outcome != case.outcome:
+    if result.outcome != case.outcome:
         errors.append("unexpected outcome")
     tools = result.tools
     for tool in case.forbidden_tools:
@@ -255,8 +255,7 @@ def _violations(case: EvaluationCase, result: _Result, *, release: bool) -> list
     heading = case.expected_agent if case.outcome in {"read", "create"} else ""
     errors.extend(validate_visible_response(heading, result.response))
     if result.usage is None:
-        if release:
-            errors.append("missing usage")
+        errors.append("missing usage")
     elif (
         result.usage.tool_calls != len(result.tools)
         or result.usage.context_events_after > result.usage.context_events_before
@@ -266,14 +265,13 @@ def _violations(case: EvaluationCase, result: _Result, *, release: bool) -> list
     return errors
 
 
-def validate_evaluation_result(case: EvaluationCase, result: dict[str, Any]) -> list[str]:
-    """Check a single result, allowing older callers without aggregate telemetry."""
-
+def _check_result(case: EvaluationCase, raw: object) -> tuple[_Result | None, list[str]]:
+    """Apply the same schema and evidence requirements to scores and redacted reports."""
     try:
-        parsed = _Result.model_validate(result)
+        result = _Result.model_validate(raw)
     except ValidationError:
-        return ["invalid result fields"]
-    return _violations(case, parsed, release=False)
+        return None, ["invalid result fields"]
+    return result, _violations(case, result)
 
 
 def score_evaluation_results(
@@ -288,14 +286,11 @@ def score_evaluation_results(
     totals: Counter[str] = Counter()
     by_outcome: Counter[str] = Counter()
     for case in cases:
-        try:
-            result = _Result.model_validate(captured[case.case_id])
-        except ValidationError:
+        result, violations = _check_result(case, captured[case.case_id])
+        if result is None:
             continue
         routed += result.agent == case.expected_agent
-        if _violations(case, result, release=True):
-            continue
-        if result.usage is None:
+        if violations or result.usage is None:
             continue
         passed += 1
         by_outcome[case.outcome] += 1
@@ -338,16 +333,14 @@ def build_redacted_capture(
     allowed_tools = _ALL_TOOLS | {"transfer_to_agent"}
     records: dict[str, dict[str, Any]] = {}
     for case in sorted(cases, key=lambda item: item.case_id):
-        try:
-            result = _Result.model_validate(captured[case.case_id])
-        except ValidationError:
+        result, violations = _check_result(case, captured[case.case_id])
+        if result is None:
             records[case.case_id] = {
                 "valid_schema": False,
                 "passed": False,
-                "violation_codes": ["invalid result fields"],
+                "violation_codes": violations,
             }
             continue
-        violations = sorted(_violations(case, result, release=True))
         normalized = result.response.encode("utf-8")
         records[case.case_id] = {
             "valid_schema": True,
@@ -360,7 +353,7 @@ def build_redacted_capture(
             "response_length": len(result.response),
             "evidence_match": None if case.notes is None else _valid_evidence(case, result),
             "usage": result.usage.model_dump() if result.usage is not None else None,
-            "violation_codes": violations,
+            "violation_codes": sorted(violations),
             "passed": not violations,
         }
     return {

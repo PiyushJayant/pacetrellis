@@ -19,7 +19,6 @@ toolbox-*
 # OS
 .DS_Store
 Thumbs.db
-.deploy-build-tag
 release-manifest.txt
 gha-creds-*.json
 .coverage
@@ -29,5 +28,5 @@ gha-creds-*.json
 .adk/
 runtime-probe.json
 staging-probe.json
-phase3-evidence.json
+offline-release-evidence.json
 runtime-restore.json

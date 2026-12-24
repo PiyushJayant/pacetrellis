@@ -6,8 +6,9 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import FileResponse
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
+from pydantic import AwareDatetime, Field, ValidationError
 
+from productivity_intelligence.api_types import ApiModel, BrowserId
 from productivity_intelligence.config import settings
 from productivity_intelligence.identity import require_identity
 from productivity_intelligence.runtime_store import StorageUnavailable, execute
@@ -28,8 +29,7 @@ _HEADERS = {
 }
 
 
-class GoalSummary(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class GoalSummary(ApiModel):
     goal_id: UUID
     run_id: UUID | None
     version: int = Field(ge=1, strict=True)
@@ -42,31 +42,24 @@ class GoalSummary(BaseModel):
     checks_left: int = Field(ge=0, le=1000, strict=True)
 
 
-class Overview(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class Overview(ApiModel):
     goals: list[GoalSummary] = Field(max_length=100)
     updated_at: AwareDatetime
 
 
-BrowserTaskId = Annotated[int, Field(strict=True, ge=1, le=2**53 - 1)]
-
-
-class TaskQuery(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class TaskQuery(ApiModel):
     before_id: int | None = Field(default=None, ge=1, le=2**53 - 1)
 
 
-class TaskChoice(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    task_id: BrowserTaskId
+class TaskChoice(ApiModel):
+    task_id: BrowserId
     title: str = Field(min_length=1, max_length=180)
     status: Literal["pending", "in_progress"]
 
 
-class TaskPage(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class TaskPage(ApiModel):
     tasks: list[TaskChoice] = Field(max_length=20)
-    next_before_id: BrowserTaskId | None
+    next_before_id: BrowserId | None
 
 
 @router.get("/console", include_in_schema=False)

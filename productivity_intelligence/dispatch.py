@@ -20,9 +20,10 @@ from google.auth.exceptions import GoogleAuthError, TransportError
 from google.auth.transport.requests import AuthorizedSession
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2 import id_token
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import Field
 
 from productivity_intelligence import runtime_store
+from productivity_intelligence.api_types import ApiModel
 from productivity_intelligence.config import settings
 from productivity_intelligence.observability import (
     configure_logging,
@@ -72,13 +73,11 @@ class DispatchConfig:
         return cls(url, f"projects/{project}/locations/{region}/queues/{queue}", scheduler, worker)
 
 
-class Scan(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class Scan(ApiModel):
     limit: int = Field(default=10, ge=1, le=20, strict=True)
 
 
-class Work(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class Work(ApiModel):
     job_id: UUID
 
 

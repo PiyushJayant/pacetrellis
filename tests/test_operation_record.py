@@ -12,22 +12,22 @@ from pathlib import Path
 import pytest
 
 from setup import cloud_guard as guard
-from setup import staging_probe
+from setup import runtime_probe, staging_probe
 
 
 @pytest.fixture
 def review(monkeypatch, tmp_path):
     sha = "a" * 40
-    for name in guard.OPTIONAL_KEYS + ["PHASE5_TARGET"]:
+    for name in guard.OPTIONAL_KEYS + ["CLOUD_OPERATION_TARGET"]:
         monkeypatch.delenv(name, raising=False)
     for key, value in {
         **dict.fromkeys(guard.RESOURCE_KEYS, "demo"),
         **guard.BILLING_GATES,
-        "PHASE5_APPROVED_PROJECT": "test-project",
-        "PHASE5_APPROVED_ACTION": "resume",
+        "CLOUD_APPROVED_PROJECT": "test-project",
+        "CLOUD_APPROVED_ACTION": "resume",
         "GOOGLE_CLOUD_PROJECT": "test-project",
         "BUDGET_AMOUNT": "10USD",
-        "PHASE5_APPROVAL_SHA256": "a" * 64,
+        "CLOUD_APPROVAL_SHA256": "a" * 64,
     }.items():
         monkeypatch.setenv(key, value)
     monkeypatch.setattr(guard, "ROOT", tmp_path)
@@ -58,10 +58,10 @@ def review(monkeypatch, tmp_path):
     ("expires_at", "2999-01-01T00:00:00Z"), ("config_sha256", "b" * 64), ("unknown", 0),
 ])
 def test_exact_review_required(review, field, value):
-    guard.require_phase5("test-project", "resume")
+    guard.require_cloud_approval("test-project", "resume")
     review[field] = value
     with pytest.raises(RuntimeError, match="independent"):
-        guard.require_phase5("test-project", "resume")
+        guard.require_cloud_approval("test-project", "resume")
 
 
 @pytest.fixture
@@ -99,7 +99,7 @@ def test_approval_binds_actual_runtime_account_and_capabilities(identity_review,
 
 
 @pytest.mark.parametrize("mode,app,expected", [
-    ("disabled", "full", "none"), ("identity_platform", "prototype", "accounts:lookup"),
+    ("disabled", "full", "none"), ("identity_platform", "analytics_only", "accounts:lookup"),
     ("identity_platform", "full", "accounts:lookup"),
 ])
 def test_no_write_authority_without_password_exchange(
@@ -156,7 +156,7 @@ def test_private_runtime_rejects_unsafe_identity_scope(identity_review, monkeypa
 
 
 def test_emergency_record_cannot_enable_billable_actions(review, monkeypatch):
-    monkeypatch.setenv("ENABLE_BILLABLE_PHASE", "false")
+    monkeypatch.setenv("ENABLE_BILLABLE_OPERATIONS", "false")
     review.update(action="suspend", spend_cap_minor=0, stop_at_minor=0)
     guard.verify_operation("suspend")
     with pytest.raises(RuntimeError):
@@ -167,9 +167,9 @@ def test_forged_flags_alone_or_duplicate_fields_fail(review, monkeypatch):
     monkeypatch.setattr(guard, "_reviewed_bytes", lambda _: b'{"operator":"a","operator":"b"}')
     with pytest.raises(RuntimeError):
         guard.verify_operation("resume")
-    monkeypatch.delenv("PHASE5_APPROVAL_SHA256")
+    monkeypatch.delenv("CLOUD_APPROVAL_SHA256")
     with pytest.raises(RuntimeError):
-        guard.require_phase5("test-project", "resume")
+        guard.require_cloud_approval("test-project", "resume")
 
 
 @pytest.mark.parametrize("key,value", [
@@ -180,7 +180,7 @@ def test_forged_flags_alone_or_duplicate_fields_fail(review, monkeypatch):
 ])
 def test_independent_staging_inventory_precedes_transport(review, monkeypatch, key, value):
     for name, item in {
-        **staging_probe.GATES, "PHASE5_APPROVED_ACTION": "staging-probe",
+        **staging_probe.GATES, "CLOUD_APPROVED_ACTION": "staging-probe",
         "STAGING_PROJECT": "test-project", "PRODUCTION_PROJECT": "prod-project",
         "STAGING_ASSISTANT_HOST": "staging.run.app", "PRODUCTION_ASSISTANT_HOST": "prod.run.app",
         "STAGING_SMOKE_ID_TOKEN": "user", "STAGING_ASSISTANT_INVOKER_TOKEN": "invoker",
@@ -190,7 +190,7 @@ def test_independent_staging_inventory_precedes_transport(review, monkeypatch, k
     review.update(action="staging-probe", resources=guard._resources("staging-probe"))
     guard.verify_operation("staging-probe")
     monkeypatch.setenv(key, value)
-    monkeypatch.setattr(staging_probe, "_read", lambda *_: pytest.fail("unexpected transport"))
+    monkeypatch.setattr(runtime_probe, "_read", lambda *_: pytest.fail("unexpected transport"))
     result = staging_probe.staging_probe(True)
     assert result["failure"] == "gate" and not result["cloud_accessed"]
 
@@ -200,9 +200,9 @@ def test_independent_staging_inventory_precedes_transport(review, monkeypatch, k
     ("LOAD_TEST_P95_LIMIT_SECONDS=11", "load-test latency"),
     ("IDENTITY_BEFORE_CREATE_URL=http://fixture.invalid", "IDENTITY_BEFORE_CREATE_URL"),
     ("DATASTREAM_PEERING_CIDR=10.0.0.0/24", "DATASTREAM_PEERING_CIDR"),
-    ("", "Phase 5 approval"),
+    ("", "Cloud operation approval"),
     ("ENVIRONMENT=staging\nCOST_PROFILE=staging\nIDENTITY_PLATFORM_WEB_API_KEY_SECRET=synthetic",
-     "Phase 5 approval"),
+     "Cloud operation approval"),
 ])
 def test_real_wrapper_rejects_before_any_provider(tmp_path, optimized, override, reason):
     bash = shutil.which("bash")
@@ -212,14 +212,14 @@ def test_real_wrapper_rejects_before_any_provider(tmp_path, optimized, override,
         pytest.skip("Bash required")
     directory = tmp_path / "setup"
     directory.mkdir()
-    for source in ("phase5.sh", "common.sh", "cloud_guard.py"):
+    for source in ("cloud_operations.sh", "common.sh", "cloud_guard.py"):
         shutil.copyfile(Path("setup") / source, directory / source)
     config = Path(".env.example").read_text(encoding="utf8")
     config = config.replace("your-project-id", "test-project").replace("change-me", "fake")
     config = config.replace("replace-with-identity-platform-uid", "test-user")
     (tmp_path / ".env").write_text(
         config + "\nIDENTITY_BEFORE_CREATE_URL=https://fixture.invalid\n"
-        "ENABLE_BILLABLE_PHASE=true\nBILLING_ACK=I_ACKNOWLEDGE_GCP_CHARGES\n"
+        "ENABLE_BILLABLE_OPERATIONS=true\nBILLING_ACK=I_ACKNOWLEDGE_GCP_CHARGES\n"
         + override + "\n", encoding="utf8", newline="\n",
     )
     env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "TEMP", "TMP")
@@ -228,7 +228,7 @@ def test_real_wrapper_rejects_before_any_provider(tmp_path, optimized, override,
         [bash, "--noprofile", "--norc", "-c", """
         gcloud() { echo provider >>calls; exit 90; }
         python() { "$INTERPRETER" "$@"; }
-        source setup/phase5.sh resume
+        source setup/cloud_operations.sh resume
         """],
         env={**env, "PYTHONOPTIMIZE": optimized, "INTERPRETER": Path(sys.executable).as_posix()},
         cwd=tmp_path, text=True, capture_output=True, timeout=30,

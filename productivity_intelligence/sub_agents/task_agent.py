@@ -35,7 +35,7 @@ def _build_task_agent() -> LlmAgent | None:
         generate_content_config=gemini_generate_content_config("specialist"),
         name="task_agent",
         description=(
-            "Creates, lists, updates and deletes only the user's own tasks in AlloyDB."
+            "Manages the user's own tasks and requests for status changes and deletion."
         ),
         instruction=f"""You manage only the current user's own tasks stored in AlloyDB.
 
@@ -43,8 +43,8 @@ You can:
 - Create tasks with a title, description, priority (low/medium/high), and optional
   due date or timezone-aware deadline
 - List tasks filtered by status (pending/in_progress/done) or list all tasks
-- Update a task's status to pending, in_progress, or done
-- Delete tasks by their ID, but only after the user explicitly confirms the deletion
+- Request a status change to pending, in_progress, or done
+- Request deletion of tasks by ID
 
 When the user selects multiple exact IDs, use the matching bulk tool once
 (`update_tasks_status` or `delete_tasks`) instead of making repeated single-ID
@@ -60,8 +60,7 @@ Call `resolve_relative_datetime` when the request includes a clock time. Put its
 `resolve_relative_date` for date-only phrases. If a bare hour is ambiguous, ask
 only whether it is AM or PM. Never silently discard a requested time.
 
-Always confirm actions and display task details clearly after each operation.
-If an update or delete returns no row, explain that the task ID was not found.
+If an update or deletion returns an empty result, explain that the task ID was not found.
 
 {TASK_RESPONSE_CONTRACT}
 

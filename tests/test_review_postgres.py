@@ -7,18 +7,12 @@ from contextlib import closing
 from threading import Barrier
 
 import pytest
-from test_release_postgres import OWNER, TENANT, connect, operational_database
+from test_release_postgres import OWNER, TENANT, connect
 from test_task_goal_postgres import call, key, plan, scalar, task
 
 pytestmark = pytest.mark.skipif(
     not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL"
 )
-
-
-@pytest.fixture
-def db():
-    with operational_database() as connection:
-        yield connection
 
 
 def review(db, operation, params, *, tenant=TENANT, owner=OWNER):

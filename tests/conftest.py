@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import os
+from contextlib import ExitStack
+from dataclasses import replace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -25,7 +28,6 @@ TEST_ENV = {
     "ANALYTICS_RETRY_MAX_SECONDS": "0",
     "PSEUDONYMIZATION_KEY": "test-only-pseudonymization-key-00000000",
     "PRIVACY_RETENTION_DAYS": "90",
-    "TAXONOMY_VERSION": "taxonomy_v1",
     "ROUTER_MAX_OUTPUT_TOKENS": "512",
     "ROUTER_THINKING_BUDGET": "0",
     "SPECIALIST_MAX_OUTPUT_TOKENS": "768",
@@ -63,3 +65,60 @@ def approved_operation(monkeypatch):
     from setup import cloud_guard
 
     monkeypatch.setattr(cloud_guard, "verify_operation", lambda action: None)
+
+
+@pytest.fixture
+def db():
+    """Use an isolated, migrated database for each PostgreSQL test."""
+    from test_release_postgres import operational_database
+
+    with operational_database() as connection:
+        yield connection
+
+
+@pytest.fixture
+def identity_client():
+    """Make clients for a caller's role without authenticating against a provider."""
+    from fastapi import FastAPI, Request
+    from fastapi.testclient import TestClient
+
+    from productivity_intelligence.identity import RequestIdentity
+
+    def build(router, *, tenant_id, subject_id, role):
+        app = FastAPI()
+
+        @app.middleware("http")
+        async def install_identity(request: Request, call_next):
+            request.state.identity = RequestIdentity(
+                tenant_id=tenant_id, subject_id=subject_id, external_subject="actor",
+                issuer="https://securetoken.google.com/test-project", role=role,
+            )
+            return await call_next(request)
+
+        app.include_router(router)
+        return clients.enter_context(TestClient(app))
+
+    with ExitStack() as clients:
+        yield build
+
+
+@pytest.fixture
+def command_service(monkeypatch):
+    """Bind a command router to a scoped identity and a test-local async store."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from productivity_intelligence.identity import identity_scope
+
+    def build(api, actor, *, response):
+        app = FastAPI()
+        app.include_router(api.router)
+        store = AsyncMock(return_value=response)
+        monkeypatch.setattr(api, "execute", store)
+        settings = replace(api.settings, app_mode="full", auth_mode="identity_platform")
+        monkeypatch.setattr(api, "settings", settings)
+        stack.enter_context(identity_scope(actor))
+        return stack.enter_context(TestClient(app)), store
+
+    with ExitStack() as stack:
+        yield build

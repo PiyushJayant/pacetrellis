@@ -5,19 +5,59 @@ import uuid
 
 import pytest
 
-from productivity_intelligence import membership
+from productivity_intelligence import membership, privacy, toolbox_store
+from productivity_intelligence.toolbox_store import decode_rows
 
 TENANT_ID = uuid.UUID("11111111-1111-4111-8111-111111111111")
 SUBJECT_ID = uuid.UUID("22222222-2222-4222-8222-222222222222")
 
 
 def test_decode_rows_accepts_toolbox_result_shapes():
-    assert membership._decode_rows(json.dumps([{"role": "member"}])) == [
+    assert decode_rows(json.dumps([{"role": "member"}])) == [
         {"role": "member"}
     ]
-    assert membership._decode_rows(json.dumps({"rows": [{"role": "viewer"}]})) == [
+    assert decode_rows(json.dumps({"rows": [{"role": "viewer"}]})) == [
         {"role": "viewer"}
     ]
+
+
+@pytest.mark.parametrize("invalid", ["42", '"row"', "[null]", '{"result":[true]}'])
+def test_both_private_stores_reject_malformed_rows(monkeypatch, invalid):
+    for store, error in (
+        (membership.ToolboxMembershipStore(), membership.MembershipUnavailableError),
+        (privacy.ToolboxPrivacyStore(), privacy.PrivacyUnavailableError),
+    ):
+        monkeypatch.setattr(store, "_tool", lambda name: lambda: invalid)
+        with pytest.raises(error):
+            store._invoke("read")
+
+
+def test_private_stores_cache_and_close_independently(monkeypatch):
+    clients = []
+
+    class Client:
+        def __init__(self, url, client_headers):
+            clients.append(self)
+            self.closed = False
+
+        def load_tool(self, name):
+            return object()
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setattr(toolbox_store, "ToolboxSyncClient", Client)
+    members = membership.ToolboxMembershipStore()
+    requests = privacy.ToolboxPrivacyStore()
+    first = members._tool("read")
+    assert first is members._tool("read")
+    assert first is not requests._tool("read")
+    members.close()
+    assert clients[0].closed and not clients[1].closed
+    assert first is not members._tool("read")
+    members.close()
+    requests.close()
+    assert all(client.closed for client in clients)
 
 
 def test_authorize_requires_one_active_valid_role(monkeypatch):

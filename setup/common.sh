@@ -15,8 +15,8 @@ if [[ ! -f "${ENV_FILE}" ]]; then
 fi
 
 # Configuration must not mint or change a wrapper's per-invocation authorization.
-phase5_scope=(PHASE5_ACTIVE PHASE5_APPROVED_PROJECT PHASE5_APPROVED_ACTION PHASE5_TARGET
-  PHASE5_APPROVAL_SHA256 ROLLOUT_BASELINE_SHA256 ROLLOUT_CHANGE_SHA256 SHUTDOWN_DRAIN_SHA256
+protected_operation_keys=(CLOUD_OPERATION_ACTIVE CLOUD_APPROVED_PROJECT CLOUD_APPROVED_ACTION CLOUD_OPERATION_TARGET
+  CLOUD_APPROVAL_SHA256 ROLLOUT_BASELINE_SHA256 ROLLOUT_CHANGE_SHA256 SHUTDOWN_DRAIN_SHA256
   APPROVED_JOB_SCOPE CLOUD_RUN_JOB CLOUD_RUN_EXECUTION GITHUB_SHA RELEASE_SHA
   GITHUB_ACTIONS GITHUB_ACTOR GITHUB_TRIGGERING_ACTOR
   SMOKE_ID_TOKEN ASSISTANT_INVOKER_TOKEN STAGING_SMOKE_ID_TOKEN STAGING_ASSISTANT_INVOKER_TOKEN
@@ -24,18 +24,18 @@ phase5_scope=(PHASE5_ACTIVE PHASE5_APPROVED_PROJECT PHASE5_APPROVED_ACTION PHASE
   ANALYTICS_CONNECTION_USER ANALYTICS_CONNECTION_SECRET ANALYTICS_CONNECTION_SECRET_VERSION
   ANALYTICS_APPROVAL_SHA256 LOAD_INVENTORY_PATH LOAD_INVENTORY_SHA256)
 declare -A original_scope=()
-for key in "${phase5_scope[@]}"; do original_scope[$key]="${!key-}"; done
+for key in "${protected_operation_keys[@]}"; do original_scope[$key]="${!key-}"; done
 set -a
 # shellcheck disable=SC1090
 source "${ENV_FILE}"
 set +a
-for key in "${phase5_scope[@]}"; do
+for key in "${protected_operation_keys[@]}"; do
   if [[ "${!key-}" != "${original_scope[$key]}" ]]; then
-    echo "Error: Phase 5 execution markers cannot be set by deployment configuration." >&2
+    echo "Error: Cloud operation markers cannot be set by deployment configuration." >&2
     exit 1
   fi
 done
-unset phase5_scope original_scope key
+unset protected_operation_keys original_scope key
 
 if [[ -x "${REPO_ROOT}/.venv/Scripts/python.exe" ]]; then
   PYTHON_BIN="${REPO_ROOT}/.venv/Scripts/python.exe"
@@ -122,7 +122,7 @@ REQUIRED_CONFIG=(
   CDC_TRIGGER_EVIDENCE_PATH CDC_TRIGGER_EVIDENCE_SHA256
   CDC_RECONCILIATION_EVIDENCE_PATH CDC_RECONCILIATION_EVIDENCE_SHA256
   CDC_PROVISION_ACK CDC_START_ACK
-  ENABLE_BILLABLE_PHASE BILLING_ACK
+  ENABLE_BILLABLE_OPERATIONS BILLING_ACK
 )
 
 for config_name in "${REQUIRED_CONFIG[@]}"; do
@@ -158,23 +158,23 @@ require_command() {
   }
 }
 
-require_phase5() {
+require_cloud_approval() {
   local allowed
-  if [[ "${PHASE5_ACTIVE:-}" == "true" &&
-        "${ENABLE_BILLABLE_PHASE:-}" == "true" &&
+  if [[ "${CLOUD_OPERATION_ACTIVE:-}" == "true" &&
+        "${ENABLE_BILLABLE_OPERATIONS:-}" == "true" &&
         "${BILLING_ACK:-}" == "I_ACKNOWLEDGE_GCP_CHARGES" &&
-        -n "${PHASE5_APPROVED_PROJECT:-}" &&
-        "${PHASE5_APPROVED_PROJECT}" == "${PROJECT_ID}" &&
+        -n "${CLOUD_APPROVED_PROJECT:-}" &&
+        "${CLOUD_APPROVED_PROJECT}" == "${PROJECT_ID}" &&
         "${PROJECT_ID}" == "${GOOGLE_CLOUD_PROJECT}" ]]; then
     for allowed in "$@"; do
-      if [[ -n "${allowed}" && "${PHASE5_APPROVED_ACTION:-}" == "${allowed}" ]]; then
+      if [[ -n "${allowed}" && "${CLOUD_APPROVED_ACTION:-}" == "${allowed}" ]]; then
         verify_operation "${allowed}" || exit 1
         return 0
       fi
     done
   fi
-  echo "Error: Phase 5 approval required for this action and project." >&2
-  echo "Run it only through setup/phase5.sh after explicit billing approval." >&2
+  echo "Error: Cloud operation approval required for this action and project." >&2
+  echo "Run it only through setup/cloud_operations.sh after explicit billing approval." >&2
   exit 1
 }
 
@@ -214,8 +214,8 @@ validate_config() {
     echo "Error: GOOGLE_CLOUD_PROJECT must be a valid project ID." >&2
     exit 1
   }
-  [[ "${APP_MODE}" == "full" || "${APP_MODE}" == "prototype" ]] || {
-    echo "Error: APP_MODE must be full or prototype." >&2
+  [[ "${APP_MODE}" == "full" || "${APP_MODE}" == "analytics_only" ]] || {
+    echo "Error: APP_MODE must be full or analytics_only." >&2
     exit 1
   }
   [[ "${ANALYTICS_BACKEND}" == "federated" ||
@@ -279,7 +279,7 @@ validate_config() {
   }
   if [[ ( "${ENVIRONMENT,,}" =~ ^(production|staging)$ || "${COST_PROFILE,,}" =~ ^(production|staging)$ ) &&
         "${AUTH_MODE}" != "identity_platform" ]]; then
-    echo "Error: production requires AUTH_MODE=identity_platform." >&2
+    echo "Error: staging and production require AUTH_MODE=identity_platform." >&2
     return 1
   fi
   local uuid_pattern='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$'
@@ -324,7 +324,7 @@ validate_config() {
   if [[ ( "${ENVIRONMENT,,}" =~ ^(production|staging)$ || "${COST_PROFILE,,}" =~ ^(production|staging)$ ) &&
         "${AUTH_MODE}" == "identity_platform" && "${APP_MODE}" == "full" ]]; then
     [[ "${IDENTITY_PLATFORM_WEB_API_KEY_SECRET:-}" =~ ^[A-Za-z0-9_-]{1,255}$ ]] || {
-      echo "Error: production full Identity Platform mode requires IDENTITY_PLATFORM_WEB_API_KEY_SECRET." >&2
+      echo "Error: staging and production full mode require IDENTITY_PLATFORM_WEB_API_KEY_SECRET." >&2
       return 1
     }
   fi
@@ -385,7 +385,7 @@ validate_config() {
       EXCLUDE_HEALTH_CHECK_LOGS AUTO_SUSPEND_AFTER_DEPLOY STRUCTURED_LOGGING \
       ENABLE_REQUEST_LOGGING ENABLE_SCHEDULED_LIFECYCLE \
       ENABLE_ALLOYDB_READ_POOL ENABLE_CMEK ENABLE_VPC_SC ENABLE_DATASTREAM \
-      ENABLE_BILLABLE_PHASE IDENTITY_CONTROLLED_REGISTRATION \
+      ENABLE_BILLABLE_OPERATIONS IDENTITY_CONTROLLED_REGISTRATION \
       MONITORING_REQUIRE_NOTIFICATION_CHANNELS ENABLE_SCHEDULED_PRIVACY; do
     require_boolean "${boolean_name}"
   done
@@ -625,14 +625,14 @@ validate_config() {
   case "${COST_PROFILE}" in
     demo|staging)
       [[ "${ALLOYDB_AVAILABILITY_TYPE}" == "ZONAL" ]] || {
-        echo "Error: demo profile requires zonal AlloyDB." >&2
+        echo "Error: $COST_PROFILE profile requires zonal AlloyDB." >&2
         exit 1
       }
       [[ "${ASSISTANT_MIN_INSTANCES}" == "0" &&
           "${TOOLBOX_MIN_INSTANCES}" == "0" &&
           "${ASSISTANT_MAX_INSTANCES}" == "1" &&
           "${TOOLBOX_MAX_INSTANCES}" == "1" ]] || {
-        echo "Error: demo profile requires min=0 and max=1 for both Cloud Run services." >&2
+        echo "Error: $COST_PROFILE profile requires min=0 and max=1 for both Cloud Run services." >&2
         exit 1
       }
       ;;

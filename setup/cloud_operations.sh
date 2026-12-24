@@ -10,19 +10,25 @@ source "${SCRIPT_DIR}/common.sh"
 
 # Billing and project lookups do not need the synthetic end-user credential.
 export -n SMOKE_ID_TOKEN ASSISTANT_INVOKER_TOKEN STAGING_SMOKE_ID_TOKEN STAGING_ASSISTANT_INVOKER_TOKEN
-unset PHASE5_TARGET PHASE5_ACTIVE PHASE5_APPROVED_PROJECT PHASE5_APPROVED_ACTION
+unset CLOUD_OPERATION_TARGET CLOUD_OPERATION_ACTIVE CLOUD_APPROVED_PROJECT CLOUD_APPROVED_ACTION
 
-require_phase5_acknowledgement() {
-  [[ "${ENABLE_BILLABLE_PHASE}" == "true" ]] || {
-    echo "Phase 5 disabled: set ENABLE_BILLABLE_PHASE=true in .env." >&2
+verify_billing_and_approval() {
+  [[ "${ENABLE_BILLABLE_OPERATIONS}" == "true" ]] || {
+    echo "Cloud operation disabled: set ENABLE_BILLABLE_OPERATIONS=true in .env." >&2
     exit 1
   }
   [[ "${BILLING_ACK}" == "I_ACKNOWLEDGE_GCP_CHARGES" ]] || {
-    echo "Phase 5 disabled: explicit BILLING_ACK is required." >&2
+    echo "Cloud operation disabled: explicit BILLING_ACK is required." >&2
     exit 1
   }
   validate_config
   verify_operation "${ACTION}" || exit 1
+  if [[ "${ENABLE_MONITORING:-true}" == false ]]; then
+    case "${ACTION}" in
+      monitoring-validate) echo "monitoring:disabled" >&2; exit 1 ;;
+      monitoring-apply) echo "[SKIP] Monitoring is disabled."; exit 0 ;;
+    esac
+  fi
   if [[ "${ACTION}" == runtime-probe ]]; then
     [[ "${SMOKE_ID_TOKEN:-}" =~ ^[A-Za-z0-9_.-]+$ && "${#SMOKE_ID_TOKEN}" -le 8192 &&
        "${ASSISTANT_INVOKER_TOKEN:-}" =~ ^[A-Za-z0-9_.-]+$ &&
@@ -40,23 +46,21 @@ require_phase5_acknowledgement() {
   if ! enabled="$(gcloud billing projects describe "${PROJECT_ID}" \
     --format='value(billingEnabled)' 2>/dev/null)" ||
     [[ "${enabled}" != "True" && "${enabled}" != "true" ]]; then
-    echo "Phase 5 stopped: billing is not enabled for ${PROJECT_ID}." >&2
+    echo "Cloud operation stopped: billing is not enabled for ${PROJECT_ID}." >&2
     exit 1
   fi
   local active_project
   if ! active_project="$(gcloud config get-value project 2>/dev/null)" ||
     [[ "${active_project}" != "${PROJECT_ID}" ]]; then
-    echo "Phase 5 stopped: active gcloud project '${active_project}' differs from '${PROJECT_ID}'." >&2
+    echo "Cloud operation stopped: active gcloud project '${active_project}' differs from '${PROJECT_ID}'." >&2
     exit 1
   fi
-  export PHASE5_APPROVED_PROJECT="${PROJECT_ID}"
-  export PHASE5_APPROVED_ACTION="${ACTION}"
-  export PHASE5_ACTIVE=true
+  export CLOUD_APPROVED_PROJECT="${PROJECT_ID}"
+  export CLOUD_APPROVED_ACTION="${ACTION}"
+  export CLOUD_OPERATION_ACTIVE=true
 }
 
 ACTION="${1:-help}"
-# The protected workflow can supply an empty revision placeholder.
-if [[ $# == 2 && -z "$2" ]]; then set -- "$1"; fi
 case "${ACTION}" in
   rollback|privacy-erase) [[ $# == 2 && -n "$2" ]] || {
     echo "Expected one explicit target." >&2; exit 2;
@@ -78,17 +82,17 @@ case "${ACTION}" in
     done
     ;;
   staging-probe|runtime-probe) [[ $# -le 2 ]] || { echo "Expected at most one output path." >&2; exit 2; } ;;
-  *) [[ $# -le 1 ]] || { echo "Unexpected Phase 5 arguments." >&2; exit 2; } ;;
+  *) [[ $# -le 1 ]] || { echo "Unexpected cloud operation arguments." >&2; exit 2; } ;;
 esac
 case "${ACTION}" in
-  rollback|privacy-erase) export PHASE5_TARGET="$2" ;;
-  runtime-promote) export PHASE5_TARGET="$3/$4" ;;
-  cdc-reconcile) export PHASE5_TARGET="$2/$3" ;;
+  rollback|privacy-erase) export CLOUD_OPERATION_TARGET="$2" ;;
+  runtime-promote) export CLOUD_OPERATION_TARGET="$3/$4" ;;
+  cdc-reconcile) export CLOUD_OPERATION_TARGET="$2/$3" ;;
 esac
 case "${ACTION}" in
   help)
     cat <<'EOF'
-Usage: setup/phase5.sh ACTION
+Usage: setup/cloud_operations.sh ACTION
   plan       print validated configuration without cloud mutation
   preflight  verify deployment configuration and project access
   resume     resume the application
@@ -98,15 +102,15 @@ Usage: setup/phase5.sh ACTION
   build      build immutable images
   migrate    run authenticated database migrations
   bootstrap-assistant  first private install only after verified absence
-  deploy     deploy candidate revisions without bypassing checks
+  deploy     resume AlloyDB, migrate and deploy the application and jobs
   analytics-connection  create a separate reporting connection with a pinned credential
   toolbox, assistant, lifecycle, analytics  run the named deployment step
   verify     run authenticated cloud smoke tests
   staging-probe [OUTPUT_PATH]  rehearse private staging reads only
   runtime-probe [OUTPUT_PATH]  check the approved candidate's authenticated runtime reads
   runtime-promote BUNDLE BUILD_RUN_ID PERCENT  validate and execute one approved stage
-  promote    smoke and promote a non-production candidate only
-  rollback   send traffic to the explicit prior revision (production requires the rollback tag)
+  promote    smoke and promote a demo or lean candidate only
+  rollback   send traffic to the explicit prior revision (private profiles require the rollback tag)
   security   provision enabled CMEK and VPC-SC controls
   privacy    deploy the disabled-by-default privacy maintenance job
   privacy-erase REQUEST_UUID  execute one confirmed erasure request
@@ -126,10 +130,11 @@ Usage: setup/phase5.sh ACTION
   dr-pitr    execute an approved out-of-place PITR drill
   dr-cleanup delete the explicitly named PITR restore cluster
   full       provision, configure identity, build, migrate, deploy and verify
-             production traffic stays on its baseline until runtime-promote
+             demo and lean can promote after verification. Staging cannot promote.
+             Production promotion requires APP_MODE=full and an approved runtime-promote.
 
-Authenticated actions require an independently installed PHASE5_APPROVAL_SHA256 and both:
-  ENABLE_BILLABLE_PHASE=true
+Authenticated actions require an independently installed CLOUD_APPROVAL_SHA256 and both:
+  ENABLE_BILLABLE_OPERATIONS=true
   BILLING_ACK=I_ACKNOWLEDGE_GCP_CHARGES
 EOF
     ;;
@@ -151,18 +156,18 @@ EOF
     ;;
   cdc-status)
     require_command gcloud
-    require_phase5_acknowledgement
+    verify_billing_and_approval
     bash "${SCRIPT_DIR}/datastream_setup.sh" status
     ;;
   runtime-promote)
     export -n SMOKE_ID_TOKEN
     require_command gcloud
-    require_phase5_acknowledgement
+    verify_billing_and_approval
     SMOKE_ID_TOKEN="${SMOKE_ID_TOKEN:-}" bash "${SCRIPT_DIR}/deploy.sh" runtime-promote "$2" "$3" "$4"
     ;;
   staging-probe)
     require_command gcloud
-    require_phase5_acknowledgement "${2:-staging-probe.json}"
+    verify_billing_and_approval "${2:-staging-probe.json}"
     (
       cd "${REPO_ROOT}"
       export STAGING_SMOKE_ID_TOKEN STAGING_ASSISTANT_INVOKER_TOKEN
@@ -172,7 +177,7 @@ EOF
   runtime-probe)
     export -n SMOKE_ID_TOKEN
     require_command gcloud
-    require_phase5_acknowledgement "${2:-runtime-probe.json}"
+    verify_billing_and_approval "${2:-runtime-probe.json}"
     (
       cd "${REPO_ROOT}"
       export SMOKE_ID_TOKEN ASSISTANT_INVOKER_TOKEN
@@ -181,7 +186,7 @@ EOF
     ;;
   identity|provision|build|migrate|deploy|verify|promote|rollback|security|privacy|privacy-erase|native|cdc-provision|cdc-start|cdc-pause|cdc-reconcile|load|monitoring-validate|monitoring-apply|dr-ha|dr-pitr|dr-cleanup|full|preflight|resume|cleanup|toolbox|assistant|lifecycle|analytics|analytics-connection|bootstrap-assistant)
     require_command gcloud
-    require_phase5_acknowledgement
+    verify_billing_and_approval
     if [[ "${ACTION}" =~ ^(verify|promote|full)$ ]]; then
       export SMOKE_ID_TOKEN
     fi
@@ -189,7 +194,7 @@ EOF
       preflight|resume|toolbox|assistant|lifecycle|analytics|analytics-connection|bootstrap-assistant)
         bash "${SCRIPT_DIR}/deploy.sh" "${ACTION}"
         ;;
-      cleanup) bash "${SCRIPT_DIR}/../cleanup/cleanup_all.sh" ;;
+      cleanup) bash "${SCRIPT_DIR}/../cleanup/teardown_platform.sh" ;;
       identity) "${PYTHON_BIN}" "${SCRIPT_DIR}/identity_setup.py" --apply ;;
       provision) bash "${SCRIPT_DIR}/provision.sh" ;;
       build) bash "${SCRIPT_DIR}/deploy.sh" build ;;
@@ -222,7 +227,7 @@ EOF
     esac
     ;;
   *)
-    echo "Unknown Phase 5 action: ${ACTION}" >&2
+    echo "Unknown cloud action: ${ACTION}" >&2
     exit 2
     ;;
 esac

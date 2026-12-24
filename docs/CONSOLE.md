@@ -2,13 +2,13 @@
 
 The [console](../productivity_intelligence/console/index.html) at `/console`
 uses [same-origin requests](../productivity_intelligence/console/console.js).
-Keep production ingress closed while GCP is suspended. The [identity guide](IDENTITY.md)
+Keep production ingress closed under the [release hold](RELEASE_READINESS.md). The [identity guide](IDENTITY.md)
 describes sign-in, invitations and the separate service and user credentials.
 
 ## Using the console
 
-1. Sign in to the intended tenant. A rejected refresh or expired session
-   requires sign-in again. Sign-out clears in-memory credentials, timers,
+1. Sign in to the intended tenant. Sign in again if the
+   session expires or a refresh fails. Sign-out clears in-memory credentials, timers,
    requests and displayed state. It does not revoke all provider sessions.
 2. Choose existing task IDs in the order you want the workflow to use them.
    Review the outcome and deadline. The deadline label identifies the browser's
@@ -28,6 +28,23 @@ describes sign-in, invitations and the separate service and user credentials.
 
 See [workflow recovery](PERSISTENT_TASKS.md), [consent and scheduling](PERSISTENT_RUNTIME.md)
 and [reporting](REPORTING.md) for the underlying API contracts.
+
+## Rehearse a goal offline
+
+Use a synthetic member, a fake identity provider and local browser and API fixtures.
+
+1. Select **Browse open tasks** and choose two lesson tasks you own. Leave one incomplete.
+2. Open the goal and request a [review](PERSISTENT_RUNTIME.md#reviews-and-study-slots).
+   Check that the review observes both tasks and calendar availability. After a lost response,
+   read the review before retrying.
+3. Preview a study plan, then select **Propose this slot**. Match the UTC instant,
+   displayed zone, duration and title in the inbox. Use **Book event** or **Decline**.
+   Preview again if the calendar changes or the proposal expires.
+4. Ask for a task status change. Verify the target IDs in `GET /api/approvals`
+   and confirm that chat alone leaves the task unchanged. Test a lost decision
+   response using the same request key.
+5. Check [context search](ARCHITECTURE.md#evidence-and-reporting) with a private
+   note. Keep provider calls simulated, including any embedding requests.
 
 ## Session and retry behavior
 
@@ -78,7 +95,7 @@ and revocation, including replay of a captured query.
 
 [Infrastructure smoke](../setup/smoke_test.py) performs direct Toolbox writes
 and queries synthetic activity through federation. It is a live operation
-and remains locked under Phase 11.
+requiring separate [operator approval](OPERATOR_CHECKLIST.md).
 
 The conversation check requires the expected tool call, its matching result
 and a separate final model answer. The note title must match the run in

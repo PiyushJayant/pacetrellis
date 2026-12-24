@@ -23,7 +23,7 @@ def test_offline_command_is_inert_and_ignores_environment(monkeypatch, capsys):
     main()
     result = json.loads(capsys.readouterr().out)
     assert result == plan(**ARGS)
-    assert result["requires_phase5_approval"] and not result["cloud_change_performed"]
+    assert result["requires_cloud_approval"] and not result["cloud_change_performed"]
     service = result["service"]
     assert not service["allow_unauthenticated"] and service["min_instances"] == 0
     assert service["args"][:3] == [
@@ -94,6 +94,7 @@ def test_deploy_full_does_not_apply_optional_worker_plan():
 
     deploy = (Path(__file__).resolve().parents[1] / "setup/deploy.sh").read_text(encoding="utf-8")
     full_block = deploy[deploy.index("  full)"):deploy.index("  *)", deploy.index("  full)"))]
+    full_block += deploy.split("deploy_application() {", 1)[1].split("\n}", 1)[0]
     for forbidden in (
         "dispatch_plan", "WORKER_SERVICE_NAME", "DISPATCH_QUEUE",
         "DISPATCH_SCHEDULER_NAME", "cloudtasks", "tasks queues create",

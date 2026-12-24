@@ -75,7 +75,7 @@
       "prerequisite": "resolve_reporting_period"
     },
     {
-      "id": "session_44_timed_task",
+      "id": "task_create_with_deadline",
       "prompt": "Create a task to suspend the application today at 4 PM.",
       "expected_agent": "task_agent",
       "expected_tool": "create_task",
@@ -83,7 +83,7 @@
       "prerequisite": "resolve_relative_datetime"
     },
     {
-      "id": "session_44_ambiguous_clock",
+      "id": "task_ambiguous_clock",
       "prompt": "Create a task to suspend the application today at 4.",
       "expected_agent": "task_agent",
       "expected_tool": "resolve_relative_datetime",
@@ -94,7 +94,7 @@
       "requires_clarification": true
     },
     {
-      "id": "session_44_ambiguous_note",
+      "id": "note_ambiguous_intent",
       "prompt": "Add notes to create logs of this application.",
       "expected_agent": "notes_agent",
       "expected_tool": "",
@@ -105,7 +105,7 @@
       "requires_clarification": true
     },
     {
-      "id": "session_44_ambiguous_last_year",
+      "id": "analytics_ambiguous_last_year",
       "prompt": "Show my productivity trends for last year.",
       "expected_agent": "analytics_agent",
       "expected_tool": "resolve_reporting_period",
@@ -116,7 +116,7 @@
       "requires_clarification": true
     },
     {
-      "id": "session_120_time_first_calendar",
+      "id": "calendar_time_before_date",
       "prompt": "Schedule a one-hour team meeting at 2 PM tomorrow.",
       "expected_agent": "calendar_agent",
       "expected_tool": "create_event",
@@ -125,7 +125,7 @@
       "prerequisite": "resolve_relative_datetime"
     },
     {
-      "id": "session_120_bulk_task_completion",
+      "id": "task_bulk_completion",
       "prompt": "Mark tasks 2 and 5 as completed.",
       "expected_agent": "task_agent",
       "expected_tool": "update_tasks_status",
@@ -135,7 +135,7 @@
       ]
     },
     {
-      "id": "session_120_bulk_note_delete",
+      "id": "note_bulk_delete",
       "prompt": "Delete notes 2 and 5.",
       "expected_agent": "notes_agent",
       "expected_tool": "delete_notes",
@@ -145,7 +145,7 @@
       ]
     },
     {
-      "id": "session_120_quarter_analytics",
+      "id": "analytics_current_quarter",
       "prompt": "Show my productivity trends for this quarter.",
       "expected_agent": "analytics_agent",
       "expected_tool": "get_productivity_trends",

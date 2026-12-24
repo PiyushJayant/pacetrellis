@@ -205,6 +205,7 @@ def test_migration_image_contains_the_complete_versioned_migration_runtime():
         "!setup/migration_runner.py",
         "!setup/migrate.py",
         "!setup/job_guard.py",
+        "!setup/env_values.py",
         "!setup/lifecycle.py",
         "!setup/seed_demo.sql",
         "!setup/alloydb_schema.sql",
@@ -293,7 +294,12 @@ def test_demo_cost_profile_has_hard_scaling_and_database_guards():
     deploy = (ROOT / "setup" / "deploy.sh").read_text(encoding="utf-8")
 
     assert "ALLOYDB_MACHINE_TYPE=c4a-highmem-1" in example
-    assert "demo profile requires min=0 and max=1" in common
+    profiles = common.split('case "${COST_PROFILE}" in', 1)[1]
+    limited = profiles.split("demo|staging)", 1)[1].split(";;", 1)[0]
+    assert '"${ALLOYDB_AVAILABILITY_TYPE}" == "ZONAL"' in limited
+    for service in ("ASSISTANT", "TOOLBOX"):
+        assert f'"${{{service}_MIN_INSTANCES}}" == "0"' in limited
+        assert f'"${{{service}_MAX_INSTANCES}}" == "1"' in limited
     assert '--machine-type="${ALLOYDB_MACHINE_TYPE}"' in provision
     assert "--cpu-count=2" not in provision
     assert "resume) resume_application" in deploy
@@ -303,10 +309,10 @@ def test_demo_cost_profile_has_hard_scaling_and_database_guards():
 
 def test_budget_lookup_and_cleanup_compare_exact_display_names():
     provision = (ROOT / "setup" / "provision.sh").read_text(encoding="utf-8")
-    cleanup = (ROOT / "cleanup" / "cleanup_all.sh").read_text(encoding="utf-8")
+    cleanup = (ROOT / "cleanup" / "teardown_platform.sh").read_text(encoding="utf-8")
 
     assert 'teardown_inventory.py" provision-budget' in provision
-    assert 'inspect_managed "${phase}" budget' in cleanup
+    assert 'inspect_managed "${snapshot}" budget' in cleanup
     assert 'displayName' not in cleanup
     assert "--filter=\"displayName=" not in provision
 
@@ -340,12 +346,21 @@ def test_bigquery_bounded_procedure_aggregates_inside_alloydb():
     assert setup.count("AT TIME ZONE '{timezone}'") >= 2
 
 
-def test_destructive_agent_prompts_require_confirmation():
+def test_destructive_agent_prompts_require_confirmation(monkeypatch):
+    from types import SimpleNamespace
+
+    from productivity_intelligence import action_api
+
+    monkeypatch.setattr(action_api, "settings", SimpleNamespace(auth_mode="disabled"))
+    assert "explicitly confirms the exact target IDs" in action_api.approval_instruction()
+    monkeypatch.setattr(action_api, "settings", SimpleNamespace(auth_mode="identity_platform"))
+    assert "Chat cannot grant approval" in action_api.approval_instruction()
     for filename in ("task_agent.py", "notes_agent.py", "calendar_agent.py"):
         prompt = (
             ROOT / "productivity_intelligence" / "sub_agents" / filename
         ).read_text(encoding="utf-8")
-        assert "explicitly confirms" in prompt
+        assert "{approval_instruction()}" in prompt
+        assert "intercept_mutations" in prompt
 
 
 def test_response_contract_date_resolution_and_evaluations_are_shared():
@@ -390,7 +405,7 @@ def test_scheduled_lifecycle_is_opt_in_private_and_cleanable():
     dockerignore = (ROOT / ".dockerignore").read_text(encoding="utf-8")
     provision = (ROOT / "setup" / "provision.sh").read_text(encoding="utf-8")
     deploy = (ROOT / "setup" / "deploy.sh").read_text(encoding="utf-8")
-    cleanup = (ROOT / "cleanup" / "cleanup_all.sh").read_text(encoding="utf-8")
+    cleanup = (ROOT / "cleanup" / "teardown_platform.sh").read_text(encoding="utf-8")
 
     assert "ENABLE_SCHEDULED_LIFECYCLE=false" in example
     assert "!setup/lifecycle.py" in dockerignore
@@ -430,7 +445,10 @@ def test_complete_suspend_is_reversible_and_quiesces_request_driven_cost():
     assert '"${ASSISTANT_SERVICE_NAME}" 0' in suspend
     assert '"${TOOLBOX_SERVICE_NAME}" 0' in suspend
     assert "suspend_alloydb" in suspend
-    assert "if ! production_release; then\n    restore_assistant_public_access\n  fi" in resume
+    assert (
+        "if ! is_private_release_profile; then\n    restore_assistant_public_access\n  fi"
+        in resume
+    )
     assert resume.count("restore_assistant_public_access") == 1
     assert 'COST_PROFILE=${COST_PROFILE},BIGQUERY_DATASET=' in deploy
     assert "resume_alloydb" in resume
@@ -439,7 +457,7 @@ def test_complete_suspend_is_reversible_and_quiesces_request_driven_cost():
     assert "ALLOYDB_ADDITIONAL_INSTANCES" in deploy
 
 
-def test_phase2_security_controls_are_dry_run_first_and_explicit():
+def test_security_controls_require_explicit_enforcement():
     common = (ROOT / "setup" / "common.sh").read_text(encoding="utf-8")
     security = (ROOT / "setup" / "security_setup.sh").read_text(encoding="utf-8")
     example = (ROOT / ".env.example").read_text(encoding="utf-8")
@@ -461,14 +479,14 @@ def test_read_pool_routing_cannot_drift_from_feature_flag():
 
 def test_billing_gate_allows_only_suspension_and_cost_inspection():
     deploy = (ROOT / "setup" / "deploy.sh").read_text(encoding="utf-8")
-    phase5 = (ROOT / "setup" / "phase5.sh").read_text(encoding="utf-8")
+    cloud_wrapper = (ROOT / "setup" / "cloud_operations.sh").read_text(encoding="utf-8")
 
     assert '"${ACTION}" != "suspend" && "${ACTION}" != "cost-status"' in deploy
-    assert "require_phase5" in deploy
+    assert "require_cloud_approval" in deploy
     assert "preflight_project_access" in deploy
-    assert 'verify) bash "${SCRIPT_DIR}/deploy.sh" verify' in phase5
-    assert 'promote) bash "${SCRIPT_DIR}/deploy.sh" promote' in phase5
-    assert '"${SCRIPT_DIR}/deploy.sh" rollback "$2"' in phase5
+    assert 'verify) bash "${SCRIPT_DIR}/deploy.sh" verify' in cloud_wrapper
+    assert 'promote) bash "${SCRIPT_DIR}/deploy.sh" promote' in cloud_wrapper
+    assert '"${SCRIPT_DIR}/deploy.sh" rollback "$2"' in cloud_wrapper
     assert 'rollback) rollback "${2:-}"' in deploy
 
 

@@ -11,7 +11,7 @@ import pg8000.dbapi
 import pytest
 from test_learning_postgres import events, inputs
 from test_memory_postgres import SAVE, command
-from test_release_postgres import OWNER, TENANT, connect, operational_database
+from test_release_postgres import OWNER, TENANT, connect
 from test_task_goal_postgres import call, key, plan, scalar, task
 
 pytestmark = pytest.mark.skipif(
@@ -21,12 +21,6 @@ INVALID = {"error": "invalid"}
 CONFLICT = {"error": "conflict"}
 ABSENT = {"error": "not_found"}
 EMPTY = {"bookings": []}
-
-
-@pytest.fixture
-def db():
-    with operational_database() as connection:
-        yield connection
 
 
 @pytest.fixture

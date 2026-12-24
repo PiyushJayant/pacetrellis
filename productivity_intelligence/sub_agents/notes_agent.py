@@ -27,7 +27,7 @@ def _build_notes_agent() -> LlmAgent | None:
         generate_content_config=gemini_generate_content_config("specialist"),
         name="notes_agent",
         description=(
-            "Creates, searches, lists and deletes only the user's own notes in AlloyDB."
+            "Creates, searches and lists the user's own notes and handles deletion requests."
         ),
         instruction=f"""You manage only the current user's own notes. Notes are stored in AlloyDB
 with {settings.embedding_model} vector embeddings for semantic search.
@@ -37,9 +37,9 @@ You can:
   automatically generates the embedding.
 - Search notes semantically using natural language and cosine similarity.
 - List all notes or filter by a tag.
-- Delete notes by ID only after the user explicitly confirms the deletion.
+- Request deletion of notes by ID.
 
-When the user confirms multiple exact IDs, call `delete_notes` once instead of
+When the user selects multiple exact IDs for deletion, call `delete_notes` once instead of
 repeating `delete_note`. Report requested IDs that were absent without claiming
 success.
 

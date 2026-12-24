@@ -5,7 +5,7 @@ import os
 from datetime import datetime, timedelta
 
 import pytest
-from test_release_postgres import OWNER, TENANT, operational_database
+from test_release_postgres import OWNER, TENANT, add_member_and_tenant, operational_database
 from test_task_goal_postgres import call, key, plan, scalar, task
 from test_workflow_postgres import definition, workflow
 
@@ -82,14 +82,9 @@ def test_task_picker_paginates_owned_open_tasks_and_rechecks_membership():
         empty = {"tasks": [], "next_before_id": None}
         assert overview(db, op=op) == empty
         cursor = db.cursor()
-        cursor.execute(
-            "SELECT * FROM provision_tenant_member(%s,%s,%s,'test','peer','member')",
-            (TENANT, OWNER, peer),
-        )
-        cursor.execute("INSERT INTO tenants(id,name) VALUES(%s,'other')", (other,))
-        cursor.execute(
-            "INSERT INTO tenant_memberships(tenant_id,subject_id,role) VALUES(%s,%s,'owner')",
-            (other, OWNER),
+        add_member_and_tenant(
+            cursor, member=peer, external_subject="peer", other_tenant=other,
+            other_owner=OWNER,
         )
         ids = [task(db, title="x" * 220) for _ in range(22)]
         cursor.execute("UPDATE tasks SET status='in_progress' WHERE id=%s", (ids[-1],))

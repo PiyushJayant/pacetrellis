@@ -1,4 +1,4 @@
--- Phase 2 federation isolation, bounded execution, and query-path indexes.
+-- Federation isolation, bounded execution, and query-path indexes.
 CREATE INDEX IF NOT EXISTS activity_events_tenant_period_type_idx
   ON activity_events(tenant_id, occurred_at, event_type)
   INCLUDE (entity_type, entity_id, priority)

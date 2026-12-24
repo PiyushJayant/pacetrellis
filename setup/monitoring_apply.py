@@ -1,4 +1,4 @@
-"""Reconcile managed monitoring resources only after scoped Phase 5 approval."""
+"""Reconcile managed monitoring resources only after scoped cloud approval."""
 
 from __future__ import annotations
 
@@ -14,8 +14,13 @@ from pathlib import Path
 from typing import Any
 
 from setup import observability_inventory as inventory
-from setup.cloud_guard import require_phase5
-from setup.monitoring_spec import EXCLUSION_NAME, UPTIME_NAME, desired_resources
+from setup.cloud_guard import require_cloud_approval
+from setup.monitoring_spec import (
+    EXCLUSION_NAME,
+    UPTIME_NAME,
+    desired_resources,
+    monitoring_enabled,
+)
 from setup.observability_contract import from_environment
 
 Row = dict[str, Any]
@@ -172,9 +177,9 @@ def plan_changes(project: str, actual: Resources, expected: Resources) -> list[C
 def main(argv: list[str] | None = None) -> None:
     argparse.ArgumentParser(description=__doc__).parse_args(argv)
     project = os.getenv("GOOGLE_CLOUD_PROJECT", "")
-    require_phase5(project, "monitoring-apply", "full", "resume")
+    require_cloud_approval(project, "monitoring-apply", "full", "resume")
     contract = from_environment()
-    if os.getenv("ENABLE_MONITORING") == "false":
+    if not monitoring_enabled():
         print("[SKIP] Monitoring is disabled.")
         return
     host = inventory.assistant_host(project) if contract.uptime_enabled else ""

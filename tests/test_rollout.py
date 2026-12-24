@@ -37,7 +37,7 @@ def image(name, number):
 def build(commit, run):
     return dict(
         release_sha=commit, run_id=run, event="workflow_dispatch", build_action="build",
-        workflow=".github/workflows/phase5-cloud-validation.yml",
+        workflow=".github/workflows/cloud-validation.yml",
         repository="PiyushJayant/productivity-intelligence-platform", conclusion="success",
     )
 
@@ -163,7 +163,7 @@ def run(capsys, *, valid):
     plan = json.loads(captured.out)
     assert plan["valid"] is valid and plan["execution_authorized"] is False
     assert plan["cloud_accessed"] is plan["cloud_change_performed"] is False
-    assert plan["requires_phase5_approval"] is True
+    assert plan["requires_cloud_approval"] is True
     return plan
 
 
