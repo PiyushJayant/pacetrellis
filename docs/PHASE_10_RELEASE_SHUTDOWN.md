@@ -1,10 +1,10 @@
 # Phase 10 release, rollback and shutdown
 
-**HOLD.** Keep billing disabled and services suspended. Phase 11 is locked. The [implementation plan](IMPLEMENTATION_PHASES.md) requires complete offline checks and independent approval of the candidate, scope, action list and cleanup plan. Record decisions and verification results only in [release readiness](RELEASE_READINESS.md).
+**Phase 11 is locked.** Keep billing disabled and services suspended. The [single-maintainer process for PR #15](IMPLEMENTATION_PHASES.md#single-maintainer-review-for-pr-15) covers the tested candidate, scope, merge and cleanup. Independent review remains mandatory before live work. Record decisions and verification results only in [release readiness](RELEASE_READINESS.md).
 
 ## Offline acceptance
 
-Release engineering, the DBA and SRE rehearse the paths below with local files, disposable fixtures and simulated CLI responses. Use a synthetic project and identities. Never source deployment secrets or dispatch a workflow during this review. An independent change approver reviews the evidence and the exact candidate.
+Rehearse release, database and reliability operations with local files, disposable fixtures and simulated CLI responses. Use a synthetic project and identities. Never source deployment secrets or dispatch a workflow during this review. For PR #15 the sole maintainer owns the change decision after reviewing the evidence for all four responsibilities. Other candidates require independent review.
 
 | Check | Required evidence |
 |---|---|
@@ -15,7 +15,7 @@ Release engineering, the DBA and SRE rehearse the paths below with local files, 
 | [Rollout](../tests/test_rollout.py), [stage](../tests/test_stage_gate.py), [recovery](../tests/test_runtime_release.py) | Exercise success, stale and incomplete records, incompatible targets, approval substitution, candidate drift after smoke, wrong splits, partial updates and interruption. |
 | [Suspension](../tests/test_shutdown.py) and [teardown](../tests/test_cleanup_all.py) | Rehearse failed and cancelled jobs, stale leases, tagged revisions, public grants, trigger ordering, residual capacity, failed reads, ownership drift and incomplete deletion. Require a recovery path independent of the runner. |
 
-A missing check, unresolved security or recovery defect, unknown resource, unverified cleanup or pending approval keeps the candidate on hold. Only after all gates pass may reviewers record `OFFLINE-QUALIFIED / LIVE-UNVERIFIED`. Stop there. Any cloud access, metered scan, build provenance lookup or change of suspension mandate requires separate authorization.
+A missing check, unresolved security or recovery defect, unknown resource, unverified cleanup or missing offline decision keeps the candidate on hold. Only after all offline gates pass may the release owner record `OFFLINE-QUALIFIED / LIVE-UNVERIFIED`. Stop there. Any cloud access, metered scan, build provenance lookup or change of suspension mandate requires separate authorization.
 
 ## First installation and upgrades
 
@@ -32,7 +32,7 @@ Verify both the serving and candidate clients against the shared schema, Toolbox
 
 ## Release and promotion records
 
-1. Verify one clean source commit and one protected build record for that commit. The [build logic](../setup/deploy.sh) archives the exact commit for all four builds. Its five-line `release-manifest.txt` contains the commit, assistant image, application Toolbox image, migration image and dispatch Toolbox image in that order. Require full digest references and the exact five LF-terminated lines produced by the build. Verification rejects links, missing final line endings and trailing data.
+1. Verify one clean source commit and one protected build record for that commit. The [build logic](../setup/deploy.sh) archives the exact commit for all four builds. Its five-line `release-manifest.txt` contains the commit, assistant image, application Toolbox image, migration image and dispatch Toolbox image in that order. Require full digest references and the exact five LF-terminated lines produced by the build. Deployment, [runtime probes](../setup/runtime_probe.py) and release checks reject symbolic links, CRLF, a missing final LF and trailing data, even if a supplied hash matches.
 2. Bind the approved baseline and requested change to that release. The [stage bundle](ROLLOUT.md#review-the-next-stage) also contains the production probe, restore, load and cleanup reports. Supply a separate owner inventory and independent approval hashes. Check the migration digest, scope, time bounds, measured results and provenance before approval.
 3. Permit one traffic writer and one approved transition at a time. The production sequence is 0 → 5 → 25 → 100%. The [stage gate](../setup/stage_gate.py) verifies the baseline and candidate, repeats smoke, rechecks state before changing traffic and checks the resulting split. Observe every stage including 100%. Staging cannot promote.
 4. A failed postcheck can mean traffic already moved. Freeze further changes. Verify the exact prior tagged revision before an approved traffic reversal. A failing candidate may require emergency recovery. Confirm the reconciled service is ready with 100% on the same rollback revision after the write. Stop on missing, stale or conflicting readback. Use [component recovery](ROLLOUT.md#review-one-rollback) for the worker, both Toolboxes and reporting. Reconcile writes, receipts, leases, IAM and queues separately. Never reverse migration history by editing applied SQL.

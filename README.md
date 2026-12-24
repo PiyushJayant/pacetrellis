@@ -2,7 +2,7 @@
 
 Use the assistant to organize personal tasks, notes and calendar events. The authenticated console turns owned tasks into a goal, checks progress and proposes study slots for approval. Reports summarize personal activity within the retained history.
 
-**Release on hold.** Keep GCP services suspended and billing disabled. Phase 11 is locked. See [release readiness](docs/RELEASE_READINESS.md) for the current candidate and [the implementation plan](docs/IMPLEMENTATION_PHASES.md) for acceptance criteria.
+**Live release on hold.** Keep GCP services suspended and billing disabled. Phase 11 is locked. See [release readiness](docs/RELEASE_READINESS.md) for the current candidate and [the implementation plan](docs/IMPLEMENTATION_PHASES.md) for acceptance criteria.
 
 ## Application
 
@@ -44,6 +44,6 @@ The checker stages reviewed files in a temporary directory. It maps the Dockerfi
 
 ## Release operations
 
-[Phase 10](docs/PHASE_10_RELEASE_SHUTDOWN.md) covers offline release and rollback rehearsals. Independent approval is required even after local checks pass. [Phase 5 controls](docs/PHASE_5_AUTH_CONTROLS.md) guard separately authorized Phase 11 operations. Keep the protected environment file out of tests, builds and version control. The [configuration template](.env.example) documents available settings. The default demo profile is unsuitable for production.
+[Phase 10](docs/PHASE_10_RELEASE_SHUTDOWN.md) covers offline release and rollback rehearsals. The [single-maintainer review](docs/IMPLEMENTATION_PHASES.md#single-maintainer-review-for-pr-15) covers offline acceptance and merge of PR #15. Live work still requires independent approval. [Phase 5 controls](docs/PHASE_5_AUTH_CONTROLS.md) guard separately authorized Phase 11 operations. Keep the protected environment file out of tests, builds and version control. The [configuration template](.env.example) documents available settings. The default demo profile is unsuitable for production.
 
 The [operator checklist](docs/OPERATOR_CHECKLIST.md), [release sequence](docs/RUNTIME_PHASES_6_12.md#operator-release-sequence), [rollout](docs/ROLLOUT.md), [suspension](docs/SHUTDOWN.md) and [teardown inventory](docs/TEARDOWN_INVENTORY.md) describe the controls for an approved window. No live action is authorized.

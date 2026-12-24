@@ -1,6 +1,6 @@
 # Runtime release runbook
 
-**Phase 11 is locked.** Keep GCP services suspended and billing disabled. Independent approval is pending. Use the [release plan](IMPLEMENTATION_PHASES.md) for sequencing and [release readiness](RELEASE_READINESS.md) for evidence. Product behavior is documented in [persistent runtime](PERSISTENT_RUNTIME.md) and the [console guide](CONSOLE.md).
+**Phase 11 is locked.** Keep GCP services suspended and billing disabled. Live actions require separate independent approval. Use the [release plan](IMPLEMENTATION_PHASES.md) for sequencing and [release readiness](RELEASE_READINESS.md) for evidence. Product behavior is documented in [persistent runtime](PERSISTENT_RUNTIME.md) and the [console guide](CONSOLE.md).
 
 ## Try one synthetic goal
 

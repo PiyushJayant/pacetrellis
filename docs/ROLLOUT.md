@@ -1,6 +1,6 @@
 # Offline rollout and component recovery
 
-**HOLD.** Keep services suspended and Phase 11 locked. Independent approval is pending. Every stage requires a [reviewed operation](PHASE_5_AUTH_CONTROLS.md#operation-records), the [owner inventory and cleanup receipt](PHASE_9_MONITORING_EVIDENCE.md#independent-owner-inventory-and-promotion-checks), and a fresh decision for the exact build and percentage.
+**HOLD.** Keep services suspended and Phase 11 locked. Live actions require separate independent approval. Every stage requires a [reviewed operation](PHASE_5_AUTH_CONTROLS.md#operation-records), the [owner inventory and cleanup receipt](PHASE_9_MONITORING_EVIDENCE.md#independent-owner-inventory-and-promotion-checks), and a fresh decision for the exact build and percentage.
 
 Use [setup.rollout](../setup/rollout.py) to review one assistant traffic step or one component rollback. It reads local files and nonsecret environment settings. There is no apply mode. Every result includes `execution_authorized=false`, `cloud_accessed=false` and `requires_phase5_approval=true`. Keep the billing gate closed.
 

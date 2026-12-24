@@ -1,6 +1,6 @@
 # Phase 9 monitoring and evidence
 
-**Hold all live measurements.** Keep services suspended and Phase 11 locked pending independent approval. Use synthetic data, fake transports and local files for [offline validation](IMPLEMENTATION_PHASES.md#local-acceptance-sequence). See [release readiness](RELEASE_READINESS.md) for results.
+**Hold all live measurements.** Keep services suspended and Phase 11 locked pending independent approval of live measurements. Use synthetic data, fake transports and local files for [offline validation](IMPLEMENTATION_PHASES.md#local-acceptance-sequence). See [release readiness](RELEASE_READINESS.md) for results.
 
 ## Signals and alerts
 

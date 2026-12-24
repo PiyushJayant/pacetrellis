@@ -1,6 +1,6 @@
 # Release plan and acceptance gates
 
-**HOLD.** Keep GCP services suspended and billing disabled. Phase 11 is locked. Independent review of the exact offline candidate is still required. The [release ledger](RELEASE_READINESS.md) records results, limitations and decisions. [Architecture](ARCHITECTURE.md) defines the product.
+**Phase 11 is locked.** Keep GCP services suspended and billing disabled. The single-maintainer decision for PR #15 covers offline acceptance and merge only. The [release ledger](RELEASE_READINESS.md) records results, limitations and decisions. [Architecture](ARCHITECTURE.md) defines the product.
 
 ## Scope and execution order
 
@@ -13,7 +13,7 @@
 | 0 → 1 → 2 → 3 | Baseline, access, AI controls, workflow reliability | Existing operations survive denial, contention and retries locally. |
 | 4A → 4B → 5 | Privacy, reporting, authorization tests | Data and spend boundaries pass with synthetic inputs. The billing gate stays closed. |
 | 6 → 7 → 8 | Durable writes, calendar consent, authenticated console | The complete personal journey passes locally. |
-| 9 → 10 | Observability, recovery, cleanup, candidate qualification | Obtain independent sign-off on the offline candidate, then stop. |
+| 9 → 10 | Observability, recovery, cleanup, candidate qualification | Record the offline review and cleanup decision, then stop. |
 | [11](#phase-11-all-billable-and-live-operations) | All live or potentially billable work | **LOCKED.** Separate approval per operation, then verified return to suspension. |
 
 The [Phase 5 wrapper](../setup/phase5.sh) controls operator authorization. Its restrictions apply from the start. Every provider operation requires a separately approved Phase 11 window, even a read-only inspection. No command, passing test or merge opens that phase.
@@ -22,9 +22,18 @@ The [Phase 5 wrapper](../setup/phase5.sh) controls operator authorization. Its r
 
 1. Use synthetic identities and data, disposable loopback PostgreSQL, browser fixtures, fake transports and local images. Deny provider egress and credential discovery. Never source deployment secrets, call GCP, authenticate to providers, run remote workflows, start paid runners, provision infrastructure or use a paid model. Missing local prerequisites block the affected gate.
 2. Hold `ENABLE_BILLABLE_PHASE=false`, `BILLING_ACK=NOT_ACKNOWLEDGED`, `ALLOYDB_ACTIVATION_POLICY=NEVER` and `ANALYTICS_BACKEND=federated`. Keep dispatch, schedules, uptime probes, Datastream and CDC acknowledgments off, Cloud Run minima zero and billing disabled. Never resume services to check their state. Use only the [.env.example template](../.env.example) and consuming code for configuration review. Keep the protected deployment environment and independent approval material separate.
-3. Complete phases in order. Review each numbered item with a domain reviewer independent of the author. Only independent fixtures or reviews may run in parallel within a phase. Use short-lived branches and atomic commits pairing each correction with its regression and documentation. This plan grants no push, merge or release permission.
+3. Complete phases in order. Require independent domain review of each numbered item unless the [PR #15 process](#single-maintainer-review-for-pr-15) applies. Only independent fixtures or reviews may run in parallel within a phase. Use short-lived branches and atomic commits pairing each correction with its regression and documentation. This plan grants no push, merge or release permission.
 4. Record phase, item, owner, reviewer, commit, configuration and test fingerprints, expected and observed results, failures, cleanup and decision in the [ledger](RELEASE_READINESS.md) or a linked restricted record. Label fixtures **offline**. Exclude secrets, identifiable records and raw prompts. Require all checks and review before advancing. Missing evidence, incomplete required coverage or any unresolved blocker means **HOLD**. Repeat affected checks and their dependents. Record approval for any split, scope change or exclusion. Never waive a mandatory gate.
 5. Revert only the isolated correction to roll back offline work. Recreate the disposable fixture. Preserve merged migrations, user work and evidence. Remove run-owned databases, test records, directories and containers after each run, including failures. Unverified cleanup blocks closure.
+
+### Single-maintainer review for PR 15
+
+The sole maintainer authorized [PR #15](https://github.com/PiyushJayant/productivity-intelligence-platform/pull/15) for offline review and merge. For this PR, the maintainer owns the domain, database, reliability and change decisions. The roles below describe review responsibilities. Record one decision and disclose the absence of independent sign-off.
+
+1. Compare the complete change against `master`. Check each of the 32 items against its acceptance criteria and the [evidence table](RELEASE_READINESS.md#audit-against-the-implementation-plan). Review database grants, upgrades and recovery, failure handling, rollback, suspension and cleanup separately.
+2. Run the [local acceptance sequence](#local-acceptance-sequence) on a clean candidate. Record the commit and tree, evidence, scope, limitations, allowed actions and verified cleanup. Hold the merge for a failed or incomplete check, unresolved blocker or uncertain ownership.
+3. Verify the final PR head and base before merging. After testing, permit only the updated evidence page or empty workflow-suppression commits. Check the page, links and secret scan again. A changed candidate or merge input requires renewed review and affected checks. Keep hosted workflows off and verify the merged tree against the reviewed head.
+4. Stop at offline acceptance. The maintainer decision grants no provider access or spending authority. [Phase 11 entry](#phase-11-all-billable-and-live-operations) still requires independent review of the exact candidate and separate written approvals.
 
 ## Phase 0 — Fix the release baseline
 
@@ -148,22 +157,22 @@ The [migration job](../setup/migrate.py) must check authorization, verify the so
 
 ## Phase 10 — Release, rollback and shutdown rehearsal
 
-**Owners** — release engineering, DBA, SRE and an independent change approver. Rehearse [release and recovery](PHASE_10_RELEASE_SHUTDOWN.md), [rollout](ROLLOUT.md) and [shutdown](SHUTDOWN.md) with local fixtures and simulated responses.
+**Review areas** — release engineering, database administration, site reliability and change approval. Rehearse [release and recovery](PHASE_10_RELEASE_SHUTDOWN.md), [rollout](ROLLOUT.md) and [shutdown](SHUTDOWN.md) with local fixtures and simulated responses.
 
 - **10.1** Rehearse bootstrap and upgrades separately. Existing private staging and production services require one known ready revision serving 100%. Stop an ordinary deployment if the baseline is unknown. Only verified absence permits review of a separate private `bootstrap-assistant` action. Its initial revision receives 100% immediately. Require restricted ingress and verify invoker IAM. Test SQL, both Toolboxes, reporting, jobs, worker and assistant compatibility with prior clients before changing shared dependencies. Rehearse credential rollover, interrupted upgrades and recovery per component.
 - **10.2** Bind source, protected build, five-line release manifest, four immutable image digests, migration digest and candidate to the same release. Exercise the [six rollout records](ROLLOUT.md#review-the-next-stage) and separately pinned load inventory. Test independent approval hashes, freshness, single traffic writer, wrong revision, missing records, partial updates and drift after smoke. Retain the prior baseline for rollback even when candidate evidence fails. Reversing traffic leaves writes, schema, IAM and queues to reconcile separately.
 - **10.3** Rehearse [suspension](../tests/test_shutdown.py) and [full teardown](../tests/test_cleanup_all.py) separately. [Bulk teardown](../cleanup/cleanup_all.sh) requires the exact [approved inventory](TEARDOWN_INVENTORY.md) and fails on uncertain ownership, incomplete listings, failed deletion or unverified absence. Never use it for temporary fixtures. Cover failed and cancelled jobs, scheduler pause, queue drain, worker evidence, leftover tags, minimum and actual instance counts. Require an independent deadline and escalation path even if the runner disappears or `full` requests automatic suspension.
 - **10.4** Repeat [local acceptance](#local-acceptance-sequence) on the exact candidate. Verify the five Python lanes independently, inspect all four Linux images built from the reviewed source and pre-staged inputs, and compare repository results to the required CI checks. Require the full suite guard, a successful matrix aggregate in the CI definition and separate baseline-only image checks. Hosted verification stays locked under 11.1. Missing local evidence blocks qualification.
 
-**Pass when** [stage](../tests/test_stage_gate.py), [rollback](../tests/test_rollout.py), [release](../tests/test_runtime_release.py), [upgrade](../tests/test_upgrade_postgres.py) and shutdown rehearsals pass in both success and injected-failure cases. No unknown resources or unresolved offline security, data-loss, spend or recovery blockers. Independent reviewers sign the candidate, scope, action list and cleanup plan.
+**Pass when** [stage](../tests/test_stage_gate.py), [rollback](../tests/test_rollout.py), [release](../tests/test_runtime_release.py), [upgrade](../tests/test_upgrade_postgres.py) and shutdown rehearsals pass in both success and injected-failure cases. No unknown resources or unresolved offline security, data-loss, spend or recovery blockers. Record the decision on the candidate, scope, action list and cleanup plan under the applicable offline review process.
 
-**Mandatory stop.** Only after all offline checks and independent reviews pass may the release owner record `OFFLINE-QUALIFIED / LIVE-UNVERIFIED`. Keep services suspended indefinitely and Phase 11 locked.
+**Mandatory stop.** Only after all offline checks, cleanup and the applicable review pass may the release owner record `OFFLINE-QUALIFIED / LIVE-UNVERIFIED`. Keep services suspended indefinitely and Phase 11 locked.
 
 ## Phase 11. All billable and live operations
 
 **LOCKED. No action in this section is approved.** Keep GCP access, provider authentication, paid runners, hosted builds, live migrations, infrastructure changes, model and embedding calls, telemetry delivery, recovery drills, traffic and live shutdown verification inside this phase. Apply the [operator checklist](OPERATOR_CHECKLIST.md) and [Phase 5 controls](PHASE_5_AUTH_CONTROLS.md) to every applicable action. Each approved window ends with **11.8**, including partial work, failure, cancellation or timeout.
 
-**11.0 — Entry.** Require the independently signed offline candidate and a separate written decision to open a live window. The project owner and FinOps reviewer must approve each exact action in writing. Specify project ID, region, environment, resource list, operator, SHA, UTC start and end, currency, maximum incremental spend, observation frequency, stop threshold, rollback and immediate cleanup authority. Name the billing-disablement operator and an independent verifier before any enablement. Reserve time and budget for shutdown. Reject project substitution. Enabling billing needs its own approval. Never enable it just to inspect state. Missing authority or limits mean stop.
+**11.0 — Entry.** Require independent sign-off on the exact candidate, scope, actions and cleanup, plus a separate written decision to open a live window. A single-maintainer offline decision cannot satisfy this requirement. The project owner and FinOps reviewer must approve each exact action in writing. Specify project ID, region, environment, resource list, operator, SHA, UTC start and end, currency, maximum incremental spend, observation frequency, stop threshold, rollback and immediate cleanup authority. Name the billing-disablement operator and an independent verifier before any enablement. Reserve time and budget for shutdown. Reject project substitution. Enabling billing needs its own approval. Never enable it just to inspect state. Missing authority or limits mean stop.
 
 **11.2–11.6 are isolated staging only.** No production mutation or traffic is part of those steps. Separate paid actions and repeated windows require fresh authorization, even within one row. At any stop, skip directly to 11.8. A new window rechecks the approved target, prior results, resource state and evidence freshness before resuming.
 

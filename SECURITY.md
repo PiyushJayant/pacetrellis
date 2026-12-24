@@ -1,6 +1,6 @@
 # Security policy
 
-**Phase 11 is locked pending independent approval.** Keep GCP services suspended and billing disabled. Use synthetic data, isolated test environments and denied provider egress. Do not source deployment secrets, dispatch hosted workflows or query providers during [offline validation](docs/IMPLEMENTATION_PHASES.md#local-acceptance-sequence).
+**Phase 11 is locked pending independent review and separate live authorization.** Keep GCP services suspended and billing disabled. Use synthetic data, isolated test environments and denied provider egress. Do not source deployment secrets, dispatch hosted workflows or query providers during [offline validation](docs/IMPLEMENTATION_PHASES.md#local-acceptance-sequence).
 
 ## Dependency and release controls
 

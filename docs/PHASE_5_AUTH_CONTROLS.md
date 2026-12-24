@@ -1,6 +1,6 @@
 # Phase 5 authorization controls
 
-**Phase 11 is locked.** Keep GCP services suspended and billing disabled. Review the [operator checklist](OPERATOR_CHECKLIST.md) and [release decision](RELEASE_READINESS.md). Independent approval is pending. Phase 5 supplies the controls for a separately authorized live action.
+**Phase 11 is locked.** Keep GCP services suspended and billing disabled. Review the [operator checklist](OPERATOR_CHECKLIST.md) and [release decision](RELEASE_READINESS.md). Live actions require separate independent approval. Phase 5 supplies the controls for a separately authorized live action.
 
 ## Offline review
 

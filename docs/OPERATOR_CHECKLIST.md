@@ -1,10 +1,10 @@
 # Phase 11 operator checklist
 
-**Locked pending independent review.** All services must remain suspended. No live action, authentication, provider read, drill, invitation, traffic change or spending is authorized. Follow [the plan](IMPLEMENTATION_PHASES.md) and record the decision in [release readiness](RELEASE_READINESS.md).
+**Phase 11 is locked pending independent review and live authorization.** All services must remain suspended. No live action, authentication, provider read, drill, invitation, traffic change or spending is authorized. Follow [the plan](IMPLEMENTATION_PHASES.md) and record the decision in [release readiness](RELEASE_READINESS.md).
 
 ## Before opening a window
 
-1. Require every [offline release gate](PHASE_10_RELEASE_SHUTDOWN.md#offline-acceptance) and independent sign-off on the exact candidate, scope, action list and cleanup plan. A successful offline decision leaves Phase 11 locked.
+1. Require every [offline release gate](PHASE_10_RELEASE_SHUTDOWN.md#offline-acceptance) and a recorded offline decision. Before any live work, independently review and sign the exact candidate, scope, action list and cleanup plan. The [single-maintainer decision](IMPLEMENTATION_PHASES.md#single-maintainer-review-for-pr-15) covers PR #15 offline only.
 2. Obtain separate written approval from the project owner and FinOps reviewer for each exact operation. Name the project, region, environment, resources, operator, clean commit, UTC start and end, currency, incremental spend cap, observation interval, stop threshold, rollback and immediate cleanup authority. No project substitution. Billing enablement needs its own decision.
 3. Set a hard UTC deadline before the window ends. Reserve time and budget for shutdown. Name a cleanup owner, a billing-disablement operator with access independent of the runner, an escalation owner and an independent verifier. Ensure a zero-spend emergency operation record is available for the actual shutdown configuration. Billing alerts cannot enforce a cap.
 4. Use the [action matrix and independent operation records](PHASE_5_AUTH_CONTROLS.md). Billing-dependent actions use `setup/phase5.sh`. Emergency suspension and cost inspection use [separate zero-spend checks](SHUTDOWN.md). Keep all approval material and credentials outside deployment configuration. A guard cannot replace least-privilege IAM.

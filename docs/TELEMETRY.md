@@ -1,6 +1,6 @@
 # Telemetry privacy
 
-**Phase 11 is locked.** Keep GCP services suspended and external exporters disabled. Independent approval is pending. Use only synthetic signals for the [offline monitoring review](PHASE_9_MONITORING_EVIDENCE.md).
+**Phase 11 is locked.** Keep GCP services suspended and external exporters disabled. Live actions require separate independent approval. Use only synthetic signals for the [offline monitoring review](PHASE_9_MONITORING_EVIDENCE.md).
 
 The assistant and dispatch worker install a common
 [logging policy](../productivity_intelligence/observability.py) at startup.
