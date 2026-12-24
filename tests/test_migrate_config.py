@@ -56,6 +56,7 @@ def migration_settings(monkeypatch):
         "DEFAULT_TENANT_ID": "11111111-1111-4111-8111-111111111111",
     }
     monkeypatch.setattr(migrate, "required", lambda name: values.get(name, "fixture"))
+    return values
 
 
 def test_fresh_embedding_endpoint_covers_grant_reads_writes_and_seed():
@@ -129,10 +130,10 @@ def test_only_emit_verified_evidence_after_postchecks(
         assert not any("ALTER ROLE" in call.args[0] for call in cursor.execute.call_args_list)
     elif dimensions == 3072:
         migrate.main()
-        assert any(
-            'ALTER ROLE "analytics" LOGIN PASSWORD' in call.args[0]
-            for call in cursor.execute.call_args_list
-        )
+        assert {c.args[0] for c in cursor.execute.call_args_list if "PASSWORD" in c.args[0]} == {
+            f'ALTER ROLE "{role}" LOGIN PASSWORD \'fixture\''
+            for role in ("app", "analytics", "privacy", "cdc")
+        }
         result = json.loads(evidence.read_text(encoding="utf-8"))
         assert result["verified"] and result["postchecks_passed"]
     else:
@@ -140,6 +141,7 @@ def test_only_emit_verified_evidence_after_postchecks(
             migrate.main()
         assert not evidence.exists()
         assert "verified" not in capsys.readouterr().out
+        assert not any("PASSWORD" in c.args[0] for c in cursor.execute.call_args_list)
     assert "pg_advisory_lock" in cursor.execute.call_args_list[0].args[0]
     statements = [item.args[0] for item in cursor.execute.call_args_list]
     assert 'CREATE ROLE "productivity_dispatch" NOLOGIN' in statements
@@ -148,20 +150,33 @@ def test_only_emit_verified_evidence_after_postchecks(
     connector.close.assert_called_once()
 
 
-def test_upgrade_preserves_existing_reporting_credential(monkeypatch, migration_settings):
+@pytest.mark.parametrize("new_login", [None, "app", "analytics", "privacy", "cdc"])
+def test_only_new_logins_receive_credentials(monkeypatch, migration_settings, new_login):
     connector = MagicMock()
     cursor = connector.connect.return_value.cursor.return_value
-    cursor.fetchone.side_effect = [[3072]] + [[1]] * 5 + [None, [3072]]
+    roles = ("app", "analytics", "privacy", "cdc", "productivity_dispatch")
+    existing = [None if role == new_login else [1] for role in roles]
+    cursor.fetchone.side_effect = [None, *existing, None, [3072]]
     monkeypatch.setattr(migrate, "Connector", lambda: connector)
     monkeypatch.setattr(migrate, "discover_migrations", lambda _: [])
     monkeypatch.setattr(migrate, "plan_migrations", lambda *_: MigrationPlan((), (), (), "test"))
     monkeypatch.setattr(migrate, "apply_migrations", lambda *_: [])
     migrate.main()
-    reporting_changes = [
-        call.args[0] for call in cursor.execute.call_args_list if '"analytics"' in call.args[0]
-    ]
-    assert reporting_changes
-    assert all("PASSWORD" not in sql and "LOGIN" not in sql for sql in reporting_changes)
+    changes = [call.args[0] for call in cursor.execute.call_args_list
+               if "LOGIN" in call.args[0] or "PASSWORD" in call.args[0]]
+    assert changes == ([
+        f'CREATE ROLE "{new_login}" NOLOGIN',
+        f'ALTER ROLE "{new_login}" LOGIN PASSWORD \'fixture\'',
+    ] if new_login else [])
+
+
+def test_overlapping_database_logins_stop_before_connection(monkeypatch, migration_settings):
+    migration_settings["CDC_DB_USER"] = migration_settings["APP_DB_USER"]
+    connector = MagicMock()
+    monkeypatch.setattr(migrate, "Connector", connector)
+    with pytest.raises(ValueError, match="distinct"):
+        migrate.main()
+    connector.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -177,3 +192,110 @@ def test_dispatch_group_is_reserved_and_cannot_become_a_login(monkeypatch, setti
     with pytest.raises(ValueError, match="dispatch group"):
         migrate.main()
     connector.assert_not_called()
+
+
+@pytest.fixture
+def populated_install(monkeypatch, migration_settings):
+    """Exercise the full job and real grants, with only AlloyDB and its vector type simulated."""
+    from test_release_postgres import operational_database, postgres_baseline
+
+    with operational_database(through=0) as database:
+        database.autocommit = True
+        admin = database.cursor()
+        admin.execute("CREATE FUNCTION vector_dims(text) RETURNS int AS $$ SELECT 3072 $$ "
+                      "LANGUAGE sql")
+        admin.execute("SET fixture.note_width = '3072'")
+        for role in ("app", "analytics", "privacy", "cdc"):
+            migration_settings[f"{role.upper()}_DB_USER"] = f"productivity_{role}"
+        migration_settings["SEED_DEMO"] = "true"
+        raw = database.cursor()
+        statements = []
+
+        def execute(sql, *args):
+            statements.append(sql)
+            # The local vector domain has no typmod. Supply the simulated width
+            # while reading the real type, provenance and definitions from PostgreSQL.
+            sql = postgres_baseline(sql).replace(
+                "a.atttypmod", "current_setting('fixture.note_width')::int"
+            )
+            raw.execute(sql, *args)
+
+        connector = MagicMock()
+        cursor = MagicMock(wraps=raw)
+        cursor.execute.side_effect = execute
+        connector.connect.return_value.cursor.return_value = cursor
+        monkeypatch.setattr(migrate, "Connector", lambda: connector)
+        migrate.main()
+        admin.execute("SELECT count(*) FROM notes WHERE embedding IS NOT NULL")
+        assert admin.fetchone()[0] == 1
+        admin.execute("SELECT count(*) FROM schema_migrations WHERE version LIKE '0038_%'")
+        assert admin.fetchone()[0] == 1
+        migration_settings["SEED_DEMO"] = "false"
+        statements.clear()
+        yield admin, statements
+
+
+@pytest.mark.postgres
+def test_replay_keeps_passwords_login_states_and_grants(populated_install, migration_settings):
+    admin, statements = populated_install
+
+    def snapshot():
+        admin.execute("SELECT rolname, rolcanlogin, rolpassword FROM pg_authid "
+                      "WHERE rolname LIKE 'productivity_%' ORDER BY rolname")
+        roles = admin.fetchall()
+        admin.execute("SELECT oid, proacl::text FROM pg_proc WHERE pronamespace IN "
+                      "('public'::regnamespace, 'google_ml'::regnamespace) ORDER BY oid")
+        grants = admin.fetchall()
+        admin.execute("SELECT oid, relacl::text FROM pg_class "
+                      "WHERE relnamespace = 'public'::regnamespace ORDER BY oid")
+        return roles, grants, admin.fetchall()
+
+    for role in ("app", "analytics", "privacy", "cdc"):
+        admin.execute(f"ALTER ROLE productivity_{role} LOGIN PASSWORD 'synthetic-{role}'")
+        migration_settings[f"{role.upper()}_DB_PASSWORD"] = "different-secret-version"
+    for role in ("app", "analytics", "privacy", "cdc"):
+        admin.execute(f"ALTER ROLE productivity_{role} NOLOGIN")
+        before = snapshot()
+        migrate.main()
+        assert snapshot() == before
+        admin.execute(f"ALTER ROLE productivity_{role} LOGIN")
+    assert not any("PASSWORD" in sql or "LOGIN" in sql for sql in statements)
+
+
+@pytest.mark.postgres
+def test_incompatible_populated_install_stops_before_role_changes(populated_install):
+    admin, statements = populated_install
+    incompatible = [
+        "SET fixture.note_width = '768'",
+        "COMMENT ON COLUMN notes.embedding IS NULL",
+        "COMMENT ON COLUMN notes.embedding IS 'productivity:google_ml.text_embedding:legacy:3072'",
+        "REVOKE EXECUTE ON FUNCTION google_ml.text_embedding FROM productivity_app",
+        "GRANT EXECUTE ON FUNCTION google_ml.text_embedding TO productivity_app WITH GRANT OPTION",
+        "CREATE FUNCTION google_ml.embedding(text,text) RETURNS text LANGUAGE sql "
+        "AS $$ SELECT 'legacy' $$; "
+        "GRANT EXECUTE ON FUNCTION google_ml.embedding TO productivity_app",
+        "REVOKE USAGE ON SCHEMA google_ml FROM productivity_app",
+        "GRANT EXECUTE ON FUNCTION create_one TO productivity_app",
+        "GRANT EXECUTE ON FUNCTION context_command TO PUBLIC",
+        "REVOKE EXECUTE ON FUNCTION create_command FROM productivity_app",
+    ]
+    for name, old, new in (
+        ("context_command", "gemini-embedding-2", "legacy-model"),
+        ("create_one", "google_ml.text_embedding", "google_ml.embedding"),
+        ("create_command", "RETURN create_one", "RETURN public.create_one"),
+    ):
+        admin.execute("SELECT pg_get_functiondef(%s::regproc)", (f"public.{name}",))
+        definition = admin.fetchone()[0]
+        assert old in definition
+        incompatible.append(definition.replace(old, new))
+    for change in incompatible:
+        statements.clear()
+        admin.execute("BEGIN")
+        try:
+            admin.execute(change)
+            with pytest.raises(RuntimeError, match="Existing note"):
+                migrate.main()
+            assert not any("CREATE ROLE" in sql or "ALTER ROLE" in sql for sql in statements)
+            assert not any("health check" in sql for sql in statements)
+        finally:
+            admin.execute("ROLLBACK")

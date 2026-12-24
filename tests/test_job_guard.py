@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from setup import cdc_database, lifecycle, migrate, privacy_job
+from setup import cdc_contract, cdc_database, lifecycle, migrate, privacy_job
 
 PROJECT = "test-project"
 TARGET = f"projects/{PROJECT}/locations/us-central1/clusters/example/instances/primary"
@@ -44,8 +44,29 @@ def configure(monkeypatch, action):
         "PRIVACY_DB_USER": "privacy",
         "PRIVACY_DB_PASSWORD": "fixture",
     }
+    if action.startswith("cdc-"):
+        settings.update(
+            REGION="us-central1", CDC_DB_USER="cdc", DATASTREAM_PUBLICATION="pub",
+            DATASTREAM_REPLICATION_SLOT="slot", DATASTREAM_SOURCE_SCHEMA="public",
+            DATASTREAM_SOURCE_TABLE="analytics_export_events",
+        )
+        settings["CDC_SCOPE_SHA256"] = cdc_contract.database_scope(settings)
     for key, value in settings.items():
         monkeypatch.setenv(key, value)
+
+
+@pytest.mark.parametrize("action", ["cdc-prepare", "cdc-cleanup"])
+@pytest.mark.parametrize("key", [
+    "ALLOYDB_INSTANCE_URI", "ALLOYDB_DATABASE", "DATASTREAM_PUBLICATION", "CDC_DB_USER",
+    "DATASTREAM_REPLICATION_SLOT", "DATASTREAM_SOURCE_SCHEMA", "DATASTREAM_SOURCE_TABLE",
+    "CDC_SCOPE_SHA256",
+])
+def test_stale_cdc_job_cannot_open_connection(monkeypatch, clients, action, key):
+    configure(monkeypatch, action)
+    monkeypatch.setenv(key, TARGET + "-other" if key == "ALLOYDB_INSTANCE_URI" else "other")
+    with pytest.raises(RuntimeError, match="approved scope"):
+        invoke(monkeypatch, action)
+    clients.assert_not_called()
 
 
 def invoke(monkeypatch, action):

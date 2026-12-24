@@ -2,7 +2,11 @@
 
 import os
 import re
+from dataclasses import dataclass
 from urllib.parse import urlsplit
+from uuid import UUID
+
+from productivity_intelligence.config_values import boolean, identity_claim_names
 
 
 def valid_owner_uid(subject: str) -> bool:
@@ -23,8 +27,9 @@ def valid_before_create_url(value: str) -> bool:
             and hook.username is None
             and hook.password is None
             and hook.port != 0
-            and not hook.fragment
-            and not any(c.isspace() for c in value)
+            and not hook.netloc.endswith(":")
+            and "#" not in value and "\\" not in value
+            and value.isprintable() and not any(c.isspace() for c in value)
         )
     except ValueError:
         return False
@@ -57,3 +62,43 @@ def bounded_integer(name: str, minimum: int, maximum: int) -> int:
     if not minimum <= value <= maximum:
         raise ValueError(f"{name} must be between {minimum} and {maximum}")
     return value
+
+
+@dataclass(frozen=True, repr=False)
+class IdentitySettings:
+    project: str
+    realm: str
+    subject: str
+    owner: dict[str, str]
+    controlled_registration: bool
+    before_create_url: str
+    min_password_length: int
+    max_password_length: int
+
+
+def identity_settings(*, for_plan: bool = False) -> IdentitySettings:
+    """Validate bootstrap inputs locally, before provisioning or credential lookup."""
+    project = required("IDENTITY_PLATFORM_PROJECT_ID")
+    realm = os.getenv("IDENTITY_PLATFORM_TENANT_ID", "")
+    for name, value in (
+        ("IDENTITY_PLATFORM_PROJECT_ID", project), ("IDENTITY_PLATFORM_TENANT_ID", realm),
+    ):
+        if value != os.getenv(name, "") or (value and not re.fullmatch(r"[\w-]+", value, re.ASCII)):
+            raise ValueError(f"Invalid {name}")
+    subject = os.getenv("BOOTSTRAP_IDP_SUBJECT", "")
+    if not valid_owner_uid(subject):
+        raise ValueError("Invalid BOOTSTRAP_IDP_SUBJECT")
+    tenant_key, role_key = identity_claim_names(os.environ)
+    owner = {tenant_key: str(UUID(required("DEFAULT_TENANT_ID"))), role_key: "owner"}
+    controlled = boolean(
+        "ENABLE_IDENTITY_CONTROLLED_REGISTRATION",
+        os.getenv("ENABLE_IDENTITY_CONTROLLED_REGISTRATION", ""),
+    )
+    hook = os.getenv("IDENTITY_BEFORE_CREATE_URL", "")
+    if controlled and (hook or not for_plan) and not valid_before_create_url(hook):
+        raise ValueError("IDENTITY_BEFORE_CREATE_URL must be an HTTPS endpoint without credentials")
+    minimum = bounded_integer("IDENTITY_PASSWORD_MIN_LENGTH", 6, 30)
+    maximum = bounded_integer("IDENTITY_PASSWORD_MAX_LENGTH", 6, 4096)
+    if minimum > maximum:
+        raise ValueError("IDENTITY_PASSWORD_MIN_LENGTH cannot exceed the maximum")
+    return IdentitySettings(project, realm, subject, owner, controlled, hook, minimum, maximum)

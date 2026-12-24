@@ -33,6 +33,23 @@ These are rehearsal requirements for a separately approved window. Apply the [op
 
 Verify both the serving and candidate clients against the shared schema, Toolbox manifests, reporting procedure and job contracts before a change. A [deployment](../setup/deploy.sh) resumes AlloyDB, migrates and updates the application Toolbox and reporting routine before staging the assistant. These shared effects can reach the serving revision immediately. The dispatch Toolbox and worker require their own reviewed deployment, private identities and cross-service denials. Keep dispatch and both triggers off. Rehearse [credential rollover and reporting recovery](REPORTING.md) without retiring the previous connection early.
 
+### Database replay
+
+The [migration job](../setup/migrate.py) creates new roles with login disabled.
+Only the application, reporting, privacy and CDC accounts created by that run
+receive passwords and login access after the checks pass. Replay preserves
+existing passwords and login state even if a secret version changed. Review
+rotation, reactivation and interrupted account creation separately. Verify
+that the serving clients can still connect before any traffic change.
+
+A fresh baseline records the embedding endpoint, model and vector width on
+`public.notes.embedding`. Before changing roles, an upgrade checks that
+binding, vector type, installed note commands and grants against the applied
+migration versions. A matching width alone cannot establish compatibility.
+Stop on an unmarked or mismatched database, including populated version 0038.
+Do not stamp existing vectors with an assumed model. Establish their origin
+independently and review any forward migration and re-embedding separately.
+
 ## Point-in-time restore
 
 Rehearse against synthetic records offline. A live drill requires a separately

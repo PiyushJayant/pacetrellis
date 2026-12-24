@@ -22,6 +22,7 @@ from setup.monitoring_spec import (
     desired_resources,
     monitoring_enabled,
 )
+from setup.shutdown import ShutdownError, uptime_checks
 
 Row = dict[str, Any]
 Resources = dict[str, list[Row]]
@@ -103,7 +104,18 @@ def _check(actual: Resources, expected: Resources, stage: str) -> None:
         raise RuntimeError(f"Monitoring {stage} failed: " + ", ".join(drift))
 
 
-def plan_changes(project: str, actual: Resources, expected: Resources) -> list[Change]:
+def _checked_removal(project: str, checks: list[Row], host: str) -> list[str]:
+    try:
+        return uptime_checks(
+            checks, project, approved_name=os.getenv("SHUTDOWN_UPTIME_NAME", ""), host=host,
+        )
+    except ShutdownError as error:
+        raise RuntimeError(f"Monitoring uptime removal blocked. {error}") from None
+
+
+def plan_changes(
+    project: str, actual: Resources, expected: Resources, *, host: str = "",
+) -> list[Change]:
     """Validate the predicted result before issuing the first write.
 
     Keep existing policies, dashboards, metric descriptors, uptime targets and
@@ -159,10 +171,12 @@ def plan_changes(project: str, actual: Resources, expected: Resources) -> list[C
     # A disabled check or health exclusion is an explicit removal of that
     # named control only. Never infer permission to remove other resources.
     if not expected["uptime"] and os.getenv("ENABLE_UPTIME_CHECK") == "false":
-        check = _find(projected["uptime"], "uptime", UPTIME_NAME)
-        if check:
-            changes.append(Change(["monitoring", "uptime", "delete", _uptime_id(project, check)]))
-            projected["uptime"].remove(check)
+        selected = _checked_removal(project, projected["uptime"], host)
+        if selected:
+            changes.append(Change(["monitoring", "uptime", "delete", selected[0]]))
+            projected["uptime"] = [
+                row for row in projected["uptime"] if row["displayName"] != UPTIME_NAME
+            ]
     if not expected["exclusions"] and os.getenv("EXCLUDE_HEALTH_CHECK_LOGS") == "false":
         exclusion = _find(projected["exclusions"], "exclusions", EXCLUSION_NAME)
         if exclusion:
@@ -182,14 +196,23 @@ def main(argv: list[str] | None = None) -> None:
     if not monitoring_enabled():
         print("[SKIP] Monitoring is disabled.")
         return
-    host = inventory.assistant_host(project) if contract.uptime_enabled else ""
+    check_host = contract.uptime_enabled or bool(os.getenv("SHUTDOWN_UPTIME_NAME"))
+    host = inventory.assistant_host(project) if check_host else ""
     expected = desired_resources(contract, host)
-    changes = plan_changes(project, inventory.fetch_inventory(project), expected)
+    changes = plan_changes(project, inventory.fetch_inventory(project), expected, host=host)
     if changes:
         with tempfile.TemporaryDirectory(prefix="monitoring-") as directory:
             for change in changes:
+                if change.args[:3] == ["monitoring", "uptime", "delete"]:
+                    # Other changes may have taken time since preflight.
+                    checks = inventory.fetch_inventory(project)["uptime"]
+                    if _checked_removal(project, checks, host) != change.args[3:]:
+                        raise RuntimeError("Hosted uptime check changed before removal")
                 _execute(project, change, Path(directory))
-    _check(inventory.fetch_inventory(project), expected, "postcheck")
+    after = inventory.fetch_inventory(project)
+    if not contract.uptime_enabled and _checked_removal(project, after["uptime"], host):
+        raise RuntimeError("Monitoring postcheck failed. Hosted uptime check remains")
+    _check(after, expected, "postcheck")
     print(f"[OK] Verified monitoring inventory after {len(changes)} changes.")
 
 

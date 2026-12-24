@@ -13,6 +13,7 @@ from google.cloud.alloydb.connector import Connector, IPTypes
 from productivity_intelligence.config_values import boolean, note_embedding_spec
 from setup.job_guard import approved_instance_uri
 from setup.migration_runner import (
+    Cursor,
     Migration,
     apply_migrations,
     bind_note_endpoint,
@@ -41,6 +42,97 @@ def quote_identifier(value: str, setting: str = "ALLOYDB_DATABASE") -> str:
     return f'"{value}"'
 
 
+def verify_note_binding(
+    cursor: Cursor,
+    applied: tuple[str, ...],
+    migrations: list[Migration],
+    app_user: str,
+    dimensions: int,
+    binding: str,
+) -> None:
+    """Require the installed model, endpoint, command bodies and access boundaries."""
+    # Template hashes do not include substitutions. A matching vector width
+    # alone cannot establish how previously stored notes were embedded.
+    cursor.execute(
+        """
+        SELECT a.atttypmod, col_description(c.oid, a.attnum),
+               a.atttypid = to_regtype('public.vector')
+        FROM pg_catalog.pg_class c
+        LEFT JOIN pg_catalog.pg_attribute a
+          ON a.attrelid = c.oid AND a.attname = 'embedding' AND NOT a.attisdropped
+        WHERE c.oid = to_regclass('public.notes')
+        """
+    )
+    existing = cursor.fetchone()
+    if not applied and existing is None:
+        return
+    if not applied or not existing or tuple(existing) != (dimensions, binding, True):
+        raise RuntimeError("Existing note schema requires a separate embedding migration")
+
+    # The endpoint may have default arguments. Resolve the same unambiguous
+    # name as the baseline GRANT and require a direct grant, even if PUBLIC
+    # could execute the provider function by default.
+    cursor.execute(
+        """
+        SELECT 1 FROM pg_catalog.pg_proc p, pg_catalog.pg_roles r
+        WHERE p.oid = to_regproc('google_ml.text_embedding') AND r.rolname = %s
+          AND p.prokind = 'f' AND p.pronargs >= 2 AND p.pronargs - p.pronargdefaults <= 2
+          AND has_schema_privilege(r.oid, p.pronamespace, 'USAGE')
+          AND EXISTS (SELECT FROM aclexplode(p.proacl) a
+                      WHERE a.grantee = r.oid AND a.privilege_type = 'EXECUTE'
+                        AND NOT a.is_grantable)
+          AND NOT EXISTS (
+            SELECT FROM pg_catalog.pg_proc old, aclexplode(old.proacl) a
+            WHERE old.pronamespace = p.pronamespace AND old.proname = 'embedding'
+              AND a.grantee = r.oid AND a.privilege_type = 'EXECUTE'
+          )
+        """,
+        (app_user,),
+    )
+    if cursor.fetchone() is None:
+        raise RuntimeError("Existing note embedding endpoint or application grants do not match")
+
+    # Version 0032 makes the original writer private and installs an app-facing
+    # command wrapper. Compare the actual PL/pgSQL source with the reviewed,
+    # rendered body, including the literal model identifier.
+    batched = "0032_bulk_creates" in applied
+    for version, source, installed in (
+        ("0019_context_search", "context_command", "context_command"),
+        ("0028_create_receipts", "create_command", "create_one" if batched else "create_command"),
+        ("0032_bulk_creates", "create_command", "create_command"),
+    ):
+        if version not in applied:
+            continue
+        sql = next(m.sql for m in migrations if m.version == version)
+        definition = sql.split(f"CREATE FUNCTION {source}(", 1)[1]
+        body = definition.split("AS $$", 1)[1].split("$$;", 1)[0]
+        app_executable = installed != "create_one"
+        cursor.execute(
+            """
+            SELECT p.prosrc FROM pg_catalog.pg_proc p, pg_catalog.pg_roles r
+            WHERE p.oid = to_regprocedure(%s) AND r.rolname = %s
+              AND p.prosecdef AND p.proowner <> r.oid AND p.proacl IS NOT NULL
+              AND p.prolang = (SELECT oid FROM pg_catalog.pg_language WHERE lanname = 'plpgsql')
+              AND p.proconfig = ARRAY['search_path=pg_catalog, public, pg_temp']
+              AND has_function_privilege(r.oid, p.oid, 'EXECUTE') = %s
+              AND EXISTS (SELECT FROM aclexplode(p.proacl) a WHERE a.grantee = r.oid) = %s
+              AND NOT EXISTS (
+                SELECT FROM aclexplode(p.proacl) a
+                WHERE a.grantee NOT IN (p.proowner, r.oid) OR a.is_grantable
+              )
+            """,
+            (
+                f"public.{installed}(uuid,uuid,text,jsonb)",
+                app_user,
+                app_executable,
+                app_executable,
+            ),
+        )
+        row = cursor.fetchone()
+        if not row or row[0] != body:
+            raise RuntimeError(f"Existing note command or grants do not match: {installed}")
+
+
 def main() -> None:
     instance_uri = approved_instance_uri("migrate")
     # Check the exact templates we will render before credentials or bootstrap DDL.
@@ -54,18 +146,20 @@ def main() -> None:
     cdc_user = required("CDC_DB_USER")
     if DISPATCH_ROLE in {admin_user, app_user, analytics_user, privacy_user, cdc_user}:
         raise ValueError("The dispatch group cannot be used as a database login")
-    if analytics_user in {admin_user, app_user, privacy_user, cdc_user}:
-        raise ValueError("The reporting login must be distinct from other database roles")
+    if len({admin_user, app_user, analytics_user, privacy_user, cdc_user}) != 5:
+        raise ValueError("All database logins must be distinct")
     taxonomy_version = required("TAXONOMY_VERSION")
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", taxonomy_version):
         raise ValueError("TAXONOMY_VERSION must be a valid SQL identifier")
     embedding_model = required("EMBEDDING_MODEL")
     embedding_dimensions = note_embedding_spec(embedding_model, required("EMBEDDING_DIMENSIONS"))
     admin_password = required("ADMIN_DB_PASSWORD")
-    app_password = required("APP_DB_PASSWORD")
-    analytics_password = required("ANALYTICS_DB_PASSWORD")
-    privacy_password = required("PRIVACY_DB_PASSWORD")
-    cdc_password = required("CDC_DB_PASSWORD")
+    login_passwords = {
+        app_user: required("APP_DB_PASSWORD"),
+        analytics_user: required("ANALYTICS_DB_PASSWORD"),
+        privacy_user: required("PRIVACY_DB_PASSWORD"),
+        cdc_user: required("CDC_DB_PASSWORD"),
+    }
     try:
         analytics_timeout_ms = int(required("ANALYTICS_QUERY_TIMEOUT_SECONDS")) * 1000
     except ValueError as error:
@@ -131,18 +225,6 @@ def main() -> None:
         cursor.execute("SELECT pg_advisory_lock(hashtext('productivity_schema_migrations'))")
         # History uses template checksums, independent of role and tenant substitution.
         initial_plan = plan_migrations(cursor, templates)
-        # A previous installation may have used different runtime substitutions.
-        # Never rotate its logins or mix incompatible embeddings on a fresh setup.
-        cursor.execute(
-            "SELECT a.atttypmod FROM pg_catalog.pg_attribute a "
-            "WHERE a.attrelid = to_regclass('public.notes') "
-            "AND a.attname = 'embedding' AND NOT a.attisdropped"
-        )
-        existing = cursor.fetchone()
-        if (existing and existing[0] != embedding_dimensions) or (
-            initial_plan.applied and not existing
-        ):
-            raise RuntimeError("Existing note schema requires a separate embedding migration")
         role_identifiers = {
             app_user: quote_identifier(app_user, "APP_DB_USER"),
             analytics_user: quote_identifier(analytics_user, "ANALYTICS_DB_USER"),
@@ -150,28 +232,6 @@ def main() -> None:
             cdc_user: quote_identifier(cdc_user, "CDC_DB_USER"),
             DISPATCH_ROLE: quote_identifier(DISPATCH_ROLE, "dispatch group"),
         }
-        created_analytics_role = False
-        for role, identifier in role_identifiers.items():
-            cursor.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,))
-            if cursor.fetchone() is None:
-                cursor.execute(f"CREATE ROLE {identifier} NOLOGIN")
-                if role == analytics_user:
-                    created_analytics_role = True
-
-        # Never take over an existing login, privileged group or indirect grant.
-        # The dispatch login and its secret are separate release-time decisions.
-        cursor.execute(
-            "SELECT 1 FROM pg_roles d WHERE d.rolname = %s AND ("
-            "d.rolcanlogin OR d.rolsuper OR d.rolcreatedb OR d.rolcreaterole "
-            "OR d.rolreplication OR d.rolbypassrls "
-            "OR EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member=d.oid) "
-            "OR EXISTS (SELECT 1 FROM pg_roles a WHERE a.rolname IN (%s,%s,%s,%s) "
-            "AND pg_has_role(a.oid,d.oid,'MEMBER')))",
-            (DISPATCH_ROLE, app_user, analytics_user, privacy_user, cdc_user),
-        )
-        if cursor.fetchone() is not None:
-            raise RuntimeError("Unsafe database membership or privileges on the dispatch group")
-
         replacements = {
             "__EMBEDDING_DIMENSIONS__": str(embedding_dimensions),
             "__EMBEDDING_MODEL__": embedding_model,
@@ -187,11 +247,16 @@ def main() -> None:
             "productivity_privacy": role_identifiers[privacy_user],
             "productivity_cdc": role_identifiers[cdc_user],
         }
+        binding = f"productivity:google_ml.text_embedding:{embedding_model}:{embedding_dimensions}"
         migrations = []
         for migration in templates:
             sql = bind_note_endpoint(migration.sql)
             for placeholder, value in replacements.items():
                 sql = sql.replace(placeholder, value)
+            # Record the approved binding only in the fresh baseline transaction.
+            # Never stamp an existing installation with assumed provenance.
+            if migration.version == "0001_baseline":
+                sql += f"\nCOMMENT ON COLUMN public.notes.embedding IS {quote_literal(binding)};"
             migrations.append(
                 Migration(
                     migration.version,
@@ -200,10 +265,40 @@ def main() -> None:
                     migration.checksum,
                 )
             )
+        verify_note_binding(
+            cursor, initial_plan.applied, migrations, app_user, embedding_dimensions, binding
+        )
+
+        created_logins = []
+        for role, identifier in role_identifiers.items():
+            cursor.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,))
+            if cursor.fetchone() is None:
+                cursor.execute(f"CREATE ROLE {identifier} NOLOGIN")
+                if role in login_passwords:
+                    created_logins.append(role)
+
+        # Never take over an existing login, privileged group or indirect grant.
+        # The dispatch login and its secret are separate release-time decisions.
+        cursor.execute(
+            "SELECT 1 FROM pg_roles d WHERE d.rolname = %s AND ("
+            "d.rolcanlogin OR d.rolsuper OR d.rolcreatedb OR d.rolcreaterole "
+            "OR d.rolreplication OR d.rolbypassrls "
+            "OR EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member=d.oid) "
+            "OR EXISTS (SELECT 1 FROM pg_roles a WHERE a.rolname IN (%s,%s,%s,%s) "
+            "AND pg_has_role(a.oid,d.oid,'MEMBER')))",
+            (DISPATCH_ROLE, app_user, analytics_user, privacy_user, cdc_user),
+        )
+        if cursor.fetchone() is not None:
+            raise RuntimeError("Unsafe database membership or privileges on the dispatch group")
+
         completed = apply_migrations(cursor, migrations)
         final_plan = plan_migrations(cursor, migrations)
         if final_plan.pending:
             raise RuntimeError("migration verification found unapplied versions")
+        if completed:
+            verify_note_binding(
+                cursor, final_plan.applied, migrations, app_user, embedding_dimensions, binding
+            )
         analytics_timeout = quote_literal(f"{analytics_timeout_ms}ms")
         cursor.execute(
             f"ALTER ROLE {role_identifiers[analytics_user]} "
@@ -212,25 +307,6 @@ def main() -> None:
         cursor.execute(
             f"ALTER ROLE {role_identifiers[analytics_user]} "
             f"SET idle_in_transaction_session_timeout = {analytics_timeout}"
-        )
-        cursor.execute(
-            f"ALTER ROLE {role_identifiers[app_user]} "
-            f"LOGIN PASSWORD {quote_literal(app_password)}"
-        )
-        # An upgrade must preserve both the prior credential and any intentional
-        # NOLOGIN state. Rollover uses a separately approved candidate login.
-        if created_analytics_role:
-            cursor.execute(
-                f"ALTER ROLE {role_identifiers[analytics_user]} LOGIN PASSWORD "
-                f"{quote_literal(analytics_password)}"
-            )
-        cursor.execute(
-            f"ALTER ROLE {role_identifiers[privacy_user]} LOGIN PASSWORD "
-            f"{quote_literal(privacy_password)}"
-        )
-        cursor.execute(
-            f"ALTER ROLE {role_identifiers[cdc_user]} LOGIN PASSWORD "
-            f"{quote_literal(cdc_password)}"
         )
         if seed_demo:
             seed = (setup_dir / "seed_demo.sql").read_text(encoding="utf-8")
@@ -245,6 +321,13 @@ def main() -> None:
         dimensions = cursor.fetchone()[0]
         if dimensions != embedding_dimensions:
             raise RuntimeError(f"Unexpected embedding dimension: {dimensions}")
+        # Only activate accounts created by this execution. An existing NOLOGIN
+        # may be deliberate, even if a previous bootstrap was interrupted.
+        for role in created_logins:
+            cursor.execute(
+                f"ALTER ROLE {role_identifiers[role]} LOGIN PASSWORD "
+                f"{quote_literal(login_passwords[role])}"
+            )
         evidence = initial_plan.evidence(completed)
         evidence["final_applied_versions"] = list(final_plan.applied)
         evidence["postchecks_passed"] = True

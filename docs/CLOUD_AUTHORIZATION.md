@@ -110,6 +110,11 @@ For each provider action, an independent reviewer approves one exact scope. Neit
 | `currency`, `spend_cap_minor`, `stop_at_minor` | Three-letter currency matching the budget. Positive integer minor units with the stop threshold at or below the cap. Use zero for both amounts for the separately approved `suspend` and `cost-status` paths. Those two actions require no billing activation. |
 | `rollback_target`, `cleanup_owner`, `cleanup_authority`, `billing_disablement_owner` | Named recovery target and accountable identities. An independent operator tracks spend, timeout, rollback and billing disablement. The guard does not meter spend or provide a watchdog. |
 
+For [hosted check removal](SHUTDOWN.md#before-the-window), include
+`SHUTDOWN_UPTIME_NAME` in `resources`. For a [CDC resume](REPORTING.md#interrupted-stream-preparation),
+include `CDC_RESUME_RUN_ID` and `CDC_RESUME_LSN`. These values come from
+independently reviewed inventory and must be supplied outside `.env`.
+
 ### Identity resources
 
 For `assistant`, `bootstrap-assistant`, `deploy`, `full` and `provision`, include

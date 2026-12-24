@@ -152,7 +152,8 @@ def test_task_picker_order_limits_and_data_cleanup(tmp_path):
     routes['/api/task-goals'] = options => {
       check(options.headers['Idempotency-Key'], 'missing operation key');
       submitted = JSON.parse(options.body);
-      return {goal_id: 'example'};
+      return Response.json({...submitted, goal_id: crypto.randomUUID(), version: 1,
+        state: 'active'}, {status: 201});
     };
     await signIn();
     await click('new');
@@ -180,8 +181,160 @@ def test_task_picker_order_limits_and_data_cleanup(tmp_path):
     el('new-goal').requestSubmit();
     await waitForAction('new-goal');
     check(submitted.task_ids.join(',') === '1,21', 'wrong submitted plan order');
+    check(!el('create').open && el('notice').textContent === 'Goal created.',
+      'valid creation receipt rejected');
     await click('exit');
     check(!el('task-list').childElementCount && !el('ids').value, 'tasks retained at sign-out');
+    """)
+
+
+def test_goal_create_keeps_form_and_key_until_matching_created_receipt(tmp_path):
+    run_console(tmp_path, """
+    await signIn();
+    const local = '2030-02-12T12:30';
+    const receipt = {
+      goal_id: crypto.randomUUID(), version: 1, state: 'active', outcome: 'Learn SQL',
+      source_request: 'Learn SQL', task_ids: [8, 4], max_checks: 7,
+      deadline: new Date(local).toISOString().replace('Z', '+00:00')
+    };
+    const enter = async () => {
+      await click('new');
+      el('outcome').value = receipt.outcome;
+      el('ids').value = '8, 4';
+      el('checks').value = '7';
+      el('deadline').value = local;
+    };
+    const attempts = [];
+    const submit = async response => {
+      routes['/api/task-goals'] = options => {
+        attempts.push(options.headers['Idempotency-Key']);
+        return response;
+      };
+      el('new-goal').requestSubmit();
+      await waitForAction('new-goal');
+    };
+    await enter();
+    const created = result => Response.json(result, {status: 201});
+    const invalid = [
+      receipt, Response.json(receipt, {status: 202}), new Response('bad', {status: 201}),
+      ...[null, {}, {goal_id: receipt.goal_id, version: 1}, {...receipt, goal_id: 'bad'},
+        {...receipt, version: true}, {...receipt, version: 2}, {...receipt, state: 'paused'},
+        {...receipt, error: 'conflict'}, {...receipt, outcome: 'wrong'},
+        {...receipt, source_request: 'wrong'}, {...receipt, task_ids: [4, 8]},
+        {...receipt, task_ids: [8]}, {...receipt, max_checks: 8},
+        {...receipt, deadline: '2030-03-12T12:30:00Z'}].map(created)
+    ];
+    for (const response of invalid) {
+      await submit(response);
+      check(el('create').open && el('create').querySelector('[role=alert]').textContent &&
+        el('outcome').value === receipt.outcome && el('ids').value === '8, 4' &&
+        el('checks').value === '7' && el('deadline').value === local,
+        'unverified receipt discarded the draft');
+    }
+    await submit(created(receipt));
+    check(attempts.length === invalid.length + 1 && attempts[0] && new Set(attempts).size === 1,
+      'goal creation lost its retry key');
+    check(!el('create').open && !el('ids').value && el('notice').textContent === 'Goal created.',
+      'verified receipt failed to clear draft');
+    await enter();
+    await submit(created({...receipt, goal_id: crypto.randomUUID()}));
+    check(attempts.at(-1) && attempts.at(-1) !== attempts[0], 'reused a completed key');
+    """)
+
+
+def test_goal_commands_require_exact_target_next_version_and_transition(tmp_path):
+    run_console(tmp_path, """
+    for (const [label, action, state] of [
+      ['Pause goal', 'pause', 'paused'], ['Resume goal', 'resume', 'active'],
+      ['Cancel goal', 'cancel', 'cancelled'], ['Verify completion', 'complete', 'completed']
+    ]) {
+      const goal = {
+        goal_id: crypto.randomUUID(), version: 4, outcome: 'Study',
+        state: action === 'resume' ? 'paused' : 'active', deadline: '2030-08-01T00:00:00+05:30',
+        done_count: 0, total: 1, checks_left: 5
+      };
+      const receipt = {...goal, version: 5, state, deadline: '2030-07-31T18:30:00Z'};
+      const invalid = [
+        null, {}, new Response('bad'), Response.json(receipt, {status: 201}),
+        {...receipt, goal_id: crypto.randomUUID()}, {...receipt, version: 4},
+        {...receipt, version: 6}, {...receipt, state: goal.state}, {...receipt, error: 'invalid'},
+        {...receipt, outcome: 'other'}, {...receipt, deadline: undefined}
+      ];
+      const attempts = [];
+      let response;
+      routes['/api/console/overview'].goals = [goal];
+      routes['/api/task-goals/' + goal.goal_id + '/commands'] = options => {
+        check(options.body === JSON.stringify({action, version: 4}), 'wrong command');
+        attempts.push(options.headers['Idempotency-Key']);
+        return response;
+      };
+      await signIn();
+      [...el('detail').querySelectorAll('button')].find(b => b.textContent === label).click();
+      for (response of invalid) {
+        await click('agree');
+        check(el('decision').open && el('decision').querySelector('[role=alert]').textContent &&
+          el('description').textContent === goal.outcome, 'unverified transition accepted');
+      }
+      response = receipt;
+      routes['/api/console/overview'].goals = [receipt];
+      await click('agree');
+      check(attempts.length === invalid.length + 1 && attempts[0] && new Set(attempts).size === 1,
+        'lost the goal command key on retry');
+      check(!el('decision').open && el('notice').textContent === 'Goal updated.' &&
+        el('detail').querySelector('.state').textContent === state, 'transition not confirmed');
+      await click('exit');
+    }
+    """)
+
+
+def test_goal_deadline_rejects_both_occurrences_and_skipped_hour_before_submit(tmp_path):
+    run_console(tmp_path, """
+    await signIn();
+    await click('new');
+    el('outcome').value = 'Study';
+    el('ids').value = '7';
+    // Simulate either browser choice for the same wall time, independent of the host zone.
+    // Use Chromium's New York rules for the chosen instant and all neighbouring probes.
+    const zone = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/New_York', timeZoneName: 'longOffset'
+    });
+    let instant;
+    window.Date = class extends Date {
+      constructor(...args) {
+        if (args[0] === el('deadline').value) args[0] = instant;
+        super(...args);
+      }
+      getTimezoneOffset() {
+        const label = zone.formatToParts(this).find(p => p.type === 'timeZoneName').value;
+        return {'GMT-04:00': 240, 'GMT-05:00': 300}[label];
+      }
+    };
+    const submitted = [];
+    routes['/api/task-goals'] = options => {
+      const body = JSON.parse(options.body);
+      submitted.push(body.deadline);
+      return Response.json({...body, goal_id: crypto.randomUUID(), state: 'active',
+        version: 1}, {status: 201});
+    };
+    const submit = async (local, utc) => {
+      instant = utc;
+      el('deadline').value = local;
+      el('new-goal').requestSubmit();
+      await waitForAction('new-goal');
+    };
+    for (const [local, utc, warning] of [
+      ['2030-11-03T01:30', '2030-11-03T05:30:00Z', 'occurs twice'],
+      ['2030-11-03T01:30', '2030-11-03T06:30:00Z', 'occurs twice'],
+      ['2030-03-10T02:30', '2030-03-10T07:30:00Z', 'exists']
+    ]) {
+      await submit(local, utc);
+      check(!submitted.length && el('create').open && document.activeElement === el('deadline') &&
+        el('create').querySelector('[role=alert]').textContent.includes(warning),
+        'accepted a repeated or skipped time');
+    }
+    await submit('2030-11-03T02:30', '2030-11-03T07:30:00Z');
+    check(!el('create').open && submitted.join() === '2030-11-03T07:30:00.000Z',
+      'unique deadline after clock change not accepted');
     """)
 
 

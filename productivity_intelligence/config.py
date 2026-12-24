@@ -17,6 +17,7 @@ from productivity_intelligence.analytics_contract import (
 )
 from productivity_intelligence.config_values import (
     boolean,
+    identity_claim_names,
     model_pricing,
     model_temperature,
     pseudonymization_key,
@@ -175,11 +176,7 @@ class Settings:
                 f"got {auth_mode!r}"
             )
         identity_project = _optional("IDENTITY_PLATFORM_PROJECT_ID")
-        claim_names = {_required("IDENTITY_TENANT_CLAIM"), _required("IDENTITY_ROLE_CLAIM")}
-        if len(claim_names) != 2 or claim_names & {
-            "app_membership_id", "iss", "sub", "aud", "iat", "exp", "auth_time", "firebase",
-        }:
-            raise ValueError("Identity claim names must be distinct and non-reserved")
+        tenant_claim, role_claim = identity_claim_names(os.environ)
         if auth_mode == "identity_platform" and not identity_project:
             raise ValueError(
                 "IDENTITY_PLATFORM_PROJECT_ID is required when AUTH_MODE is "
@@ -253,8 +250,8 @@ class Settings:
             identity_platform_project_id=identity_project,
             identity_platform_tenant_id=_optional("IDENTITY_PLATFORM_TENANT_ID"),
             identity_platform_web_api_key=_optional("IDENTITY_PLATFORM_WEB_API_KEY"),
-            identity_tenant_claim=_required("IDENTITY_TENANT_CLAIM"),
-            identity_role_claim=_required("IDENTITY_ROLE_CLAIM"),
+            identity_tenant_claim=tenant_claim,
+            identity_role_claim=role_claim,
             default_tenant_id=_uuid("DEFAULT_TENANT_ID"),
             demo_subject_id=_uuid("DEMO_SUBJECT_ID"),
             auth_clock_skew_seconds=_integer("AUTH_CLOCK_SKEW_SECONDS"),

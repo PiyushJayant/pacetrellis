@@ -17,6 +17,7 @@ fi
 # Configuration must not mint or change a wrapper's per-invocation authorization.
 protected_operation_keys=(CLOUD_OPERATION_ACTIVE CLOUD_APPROVED_PROJECT CLOUD_APPROVED_ACTION CLOUD_OPERATION_TARGET
   CLOUD_APPROVAL_SHA256 ROLLOUT_BASELINE_SHA256 ROLLOUT_CHANGE_SHA256 SHUTDOWN_DRAIN_SHA256
+  SHUTDOWN_UPTIME_NAME CDC_RESUME_RUN_ID CDC_RESUME_LSN
   APPROVED_JOB_SCOPE CLOUD_RUN_JOB CLOUD_RUN_EXECUTION GITHUB_SHA RELEASE_SHA
   GITHUB_ACTIONS GITHUB_ACTOR GITHUB_TRIGGERING_ACTOR
   SMOKE_ID_TOKEN ASSISTANT_INVOKER_TOKEN STAGING_SMOKE_ID_TOKEN STAGING_ASSISTANT_INVOKER_TOKEN
@@ -328,14 +329,6 @@ validate_config() {
       return 1
     }
   fi
-  if [[ "${AUTH_MODE}" == "identity_platform" &&
-        "${ENABLE_IDENTITY_CONTROLLED_REGISTRATION}" == "true" ]]; then
-    "${PYTHON_BIN}" -c \
-      'import os, urllib.parse; u=urllib.parse.urlsplit(os.getenv("IDENTITY_BEFORE_CREATE_URL","").strip()); import sys; sys.exit(0 if u.scheme=="https" and u.hostname and u.username is None and u.password is None and u.port != 0 and not u.fragment and not any(c.isspace() for c in u.netloc) else 1)' || {
-      echo "Error: ENABLE_IDENTITY_CONTROLLED_REGISTRATION=true requires an HTTPS IDENTITY_BEFORE_CREATE_URL without credentials." >&2
-      return 1
-    }
-  fi
   [[ "${ALLOYDB_AVAILABILITY_TYPE}" == "ZONAL" ||
       "${ALLOYDB_AVAILABILITY_TYPE}" == "REGIONAL" ]] || {
     echo "Error: ALLOYDB_AVAILABILITY_TYPE must be ZONAL or REGIONAL." >&2
@@ -582,7 +575,7 @@ validate_config() {
     echo "Error: replace all password placeholders in ${ENV_FILE}." >&2
     exit 1
   }
-  # Reuse the runtime and monitoring parsers before any provider lookup.
+  # Reuse the runtime, identity bootstrap and monitoring parsers before any provider lookup.
   RESOURCE_LABELS="$("${PYTHON_BIN}" -I "${SCRIPT_DIR}/validate_config.py")" || return 1
   [[ "${ADMIN_DB_PASSWORD}" != "${APP_DB_PASSWORD}" &&
       "${ADMIN_DB_PASSWORD}" != "${ANALYTICS_DB_PASSWORD}" &&

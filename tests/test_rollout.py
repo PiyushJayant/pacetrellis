@@ -254,6 +254,56 @@ def test_refuse_approved_sql_for_another_reporting_target(bundle, capsys, tmp_pa
     run(capsys, valid=False)
 
 
+def rebind_load(tmp_path, change, load):
+    change["load_sha256"] = record(tmp_path / "load.json", load)
+    cleanup = tmp_path / "cleanup.json"
+    receipt = json.loads(cleanup.read_bytes())
+    receipt["load_sha256"] = change["load_sha256"]
+    change["load_cleanup_sha256"] = record(cleanup, receipt)
+
+
+@pytest.mark.parametrize("setting,limit", [
+    ("P95_LIMIT_SECONDS", "2"), ("P99_LIMIT_SECONDS", "8"),
+    ("MAX_ERROR_RATE_PERCENT", "0"), ("QUERY_TIMEOUT_SECONDS", "30"),
+    ("MAX_BYTES_BILLED", "1048576"), ("P95_LIMIT_SECONDS", "nan"),
+])
+def test_stage_respects_tighter_approved_limits(bundle, capsys, monkeypatch, setting, limit):
+    bundle(percent=5)
+    run(capsys, valid=True)
+    monkeypatch.setenv("LOAD_TEST_" + setting, limit)
+    run(capsys, valid=False)
+
+
+@pytest.mark.parametrize("source", ["probe", "restore", "load", "cleanup"])
+def test_new_evidence_needs_new_approval(bundle, capsys, tmp_path, monkeypatch, source):
+    change = bundle(percent=5)
+    reviewed = datetime.fromisoformat(change["generated_at"])
+    later = reviewed + timedelta(minutes=1)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return later.astimezone(tz)
+
+    monkeypatch.setattr(rollout, "datetime", Clock)
+    path = tmp_path / (source + ".json")
+    data = json.loads(path.read_bytes())
+    data["generated_at"] = later.isoformat()
+    if source == "load":
+        rebind_load(tmp_path, change, data)
+        # Preserve load -> cleanup ordering to isolate the approval boundary.
+        path = tmp_path / "cleanup.json"
+        data = json.loads(path.read_bytes())
+        data["generated_at"] = later.isoformat()
+    key = "load_cleanup" if source in ("load", "cleanup") else source
+    change[key + "_sha256"] = record(path, data)
+    monkeypatch.setenv("ROLLOUT_CHANGE_SHA256", record(tmp_path / "change.json", change))
+    run(capsys, valid=False)
+    change["generated_at"] = later.isoformat()
+    monkeypatch.setenv("ROLLOUT_CHANGE_SHA256", record(tmp_path / "change.json", change))
+    run(capsys, valid=True)
+
+
 @pytest.mark.parametrize("field,value", [
     ("range_days", 89), ("range_days", 90.0), ("query_timeout_seconds", 301),
     ("maximum_bytes_billed", 10_737_418_241), ("query_timeout_seconds", True),
@@ -267,7 +317,7 @@ def test_stage_checks_measured_range_and_limits(
     path = tmp_path / "load.json"
     data = json.loads(path.read_text())
     data["contract"][field] = value
-    change["load_sha256"] = record(path, data)
+    rebind_load(tmp_path, change, data)
     monkeypatch.setenv("ROLLOUT_CHANGE_SHA256", record(tmp_path / "change.json", change))
     run(capsys, valid=False)
 
@@ -280,7 +330,7 @@ def test_trusted_policy_cannot_be_relaxed_by_relabeling_load_results(
     data = json.loads(path.read_text())
     data.update(p95_seconds=6, p99_seconds=11)
     data["contract"].update(p95_limit_seconds=6, p99_limit_seconds=11)
-    change["load_sha256"] = record(path, data)
+    rebind_load(tmp_path, change, data)
     monkeypatch.setenv("ROLLOUT_CHANGE_SHA256", record(tmp_path / "change.json", change))
     run(capsys, valid=False)
 
@@ -341,12 +391,10 @@ def test_stage_revalidates_approved_values(
         path = tmp_path / (source + ".json")
         data = json.loads(path.read_text())
         data[field] = value
-        change[source + "_sha256"] = record(path, data)
         if source == "load":
-            path = tmp_path / "cleanup.json"
-            receipt = json.loads(path.read_bytes())
-            receipt["load_sha256"] = change["load_sha256"]
-            change["load_cleanup_sha256"] = record(path, receipt)
+            rebind_load(tmp_path, change, data)
+        else:
+            change[source + "_sha256"] = record(path, data)
     monkeypatch.setenv("ROLLOUT_CHANGE_SHA256", record(tmp_path / "change.json", change))
     run(capsys, valid=False)
 
@@ -370,7 +418,7 @@ def test_strict_stage_records_even_after_reapproval(
         del record_to_edit[required]
     else:
         record_to_edit["unsupported_approval"] = "private-extra"
-    change["load_sha256"] = record(tmp_path / "load.json", load)
+    rebind_load(tmp_path, change, load)
     change["baseline_sha256"] = record(tmp_path / "baseline.json", baseline)
     monkeypatch.setenv("ROLLOUT_BASELINE_SHA256", change["baseline_sha256"])
     monkeypatch.setenv("ROLLOUT_CHANGE_SHA256", record(tmp_path / "change.json", change))

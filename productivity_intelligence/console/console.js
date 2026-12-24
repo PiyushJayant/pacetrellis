@@ -174,7 +174,7 @@
       throw new SessionClosed();
     }
   }
-  async function authorized(path, body, keyed = false, stream = false, verify) {
+  async function authorized(path, body, keyed = false, stream = false, verify, expectedStatus = 200) {
     const started = session;
     if (!account) throw new SessionClosed();
     if (Date.now() >= account.until) {
@@ -217,13 +217,14 @@
     const result = stream ? await readReply(response, started) : await response.json();
     if (started !== session) throw new SessionClosed();
     // A lost or unverified receipt must leave the key intact for an explicit retry.
-    if (verify && (response.status !== 200 || !verify(result))) {
+    if (verify && (response.status !== expectedStatus || !verify(result))) {
       throw new RequestError('Unable to verify the result. Refresh before retrying.');
     }
     if (keyed) keys.delete(operation);
     return result;
   }
-  const api = (path, body, keyed, verify) => authorized('/api/' + path, body, keyed, false, verify);
+  const api = (path, body, keyed, verify, status) =>
+    authorized('/api/' + path, body, keyed, false, verify, status);
 
   async function readReply(response, started) {
     // ADK sends partial text, tool events and the complete model answer. Show
@@ -287,6 +288,18 @@
     /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(value) &&
     Number.isFinite(Date.parse(value)) && new Date(value.slice(0, 10)).toISOString().startsWith(value.slice(0, 10));
   const sameFields = (a, b, fields) => fields.every(field => a[field] === b[field]);
+  function validGoalReceipt(result, goal, state, version) {
+    return validUuid(result?.goal_id) && !('error' in result) &&
+      validId(result.version) && result.version === version && result.state === state &&
+      result.outcome === goal.outcome && validTime(result.deadline) &&
+      Date.parse(result.deadline) === Date.parse(goal.deadline);
+  }
+  function createdGoal(result, body) {
+    return validGoalReceipt(result, body, 'active', 1) &&
+      sameFields(result, body, ['source_request', 'max_checks']) &&
+      Array.isArray(result.task_ids) && result.task_ids.length === body.task_ids.length &&
+      result.task_ids.every((id, i) => id === body.task_ids[i]);
+  }
   function sameBooking(a, b) {
     return sameFields(a, b, ['booking_id', 'start', 'timezone', 'duration_minutes',
       'title', 'description', 'expires_at']) &&
@@ -416,9 +429,12 @@
     el('decision').showModal();
   }
   function transition(goal, command, label) {
+    const states = {pause: 'paused', resume: 'active', cancel: 'cancelled', complete: 'completed'};
     confirmChange(label + '?', goal.outcome, label, async () => {
       await api('task-goals/' + pathId(goal.goal_id) + '/commands',
-        { action: command, version: goal.version }, true);
+        { action: command, version: goal.version }, true,
+        result => validGoalReceipt(result, goal, states[command], goal.version + 1) &&
+          result.goal_id === goal.goal_id);
       el('decision').close();
       reviews.delete(goal.goal_id);
       await refresh();
@@ -904,10 +920,22 @@
       el('deadline').focus();
       return;
     }
+    // A repeated time round-trips under both offsets. Check either side of the
+    // change without assuming that the clock moves by exactly one hour.
+    const repeated = [-1, 1].some(days => {
+      const offset = new Date(deadline.getTime() + days * 86400000).getTimezoneOffset();
+      return offset !== deadline.getTimezoneOffset() &&
+        new Date(wall.getTime() + offset * 60000).getTimezoneOffset() === offset;
+    });
+    if (repeated) {
+      notice('That time occurs twice in your local time zone. Choose a different deadline.', true);
+      el('deadline').focus();
+      return;
+    }
     const body = { outcome, source_request: outcome, task_ids, max_checks: Number(el('checks').value),
       deadline: deadline.toISOString() };
     action(async () => {
-      const goal = await api('task-goals', body, true);
+      const goal = await api('task-goals', body, true, result => createdGoal(result, body), 201);
       el('create').close();
       el('new-goal').reset();
       el('filter').value = 'all';

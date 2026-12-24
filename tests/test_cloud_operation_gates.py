@@ -202,6 +202,8 @@ def test_shutdown_fails_closed_on_failed_project_lookup_with_stdout(tmp_path):
 @pytest.mark.parametrize("assignment", [
     "CLOUD_OPERATION_ACTIVE=true", "CLOUD_APPROVED_ACTION=cleanup", "CLOUD_APPROVED_PROJECT=other",
     "ROLLOUT_BASELINE_SHA256=other", "ROLLOUT_CHANGE_SHA256=other", "SHUTDOWN_DRAIN_SHA256=new",
+    "SHUTDOWN_UPTIME_NAME=projects/test-project/uptimeCheckConfigs/unapproved",
+    "CDC_RESUME_RUN_ID=" + "a" * 32, "CDC_RESUME_LSN=1/AB",
     "APPROVED_JOB_SCOPE=test-project/privacy/retention", "CLOUD_RUN_JOB=privacy",
     "CLOUD_RUN_EXECUTION=privacy-1", "GITHUB_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "RELEASE_SHA=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "SMOKE_ID_TOKEN=forged",

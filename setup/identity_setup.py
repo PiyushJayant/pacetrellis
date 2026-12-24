@@ -4,12 +4,9 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
-import re
 import sys
 from pathlib import Path
 from typing import Any
-from uuid import UUID
 
 import google.auth
 import requests
@@ -19,14 +16,8 @@ from google.auth.transport.requests import AuthorizedSession
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from productivity_intelligence.config_values import boolean  # noqa: E402
 from setup.cloud_guard import require_cloud_approval  # noqa: E402
-from setup.env_values import (  # noqa: E402
-    bounded_integer,
-    required,
-    valid_before_create_url,
-    valid_owner_uid,
-)
+from setup.env_values import identity_settings  # noqa: E402
 
 API = "https://identitytoolkit.googleapis.com"
 BINDING = "app_membership_id"
@@ -106,33 +97,9 @@ def _configure_policy(
 
 
 def configure(*, apply: bool) -> dict[str, object]:
-    project = required("IDENTITY_PLATFORM_PROJECT_ID")
-    realm = os.getenv("IDENTITY_PLATFORM_TENANT_ID", "")
-    for name, value in (
-        ("IDENTITY_PLATFORM_PROJECT_ID", project), ("IDENTITY_PLATFORM_TENANT_ID", realm),
-    ):
-        if value != os.getenv(name, "") or (value and not re.fullmatch(r"[\w-]+", value, re.ASCII)):
-            raise ValueError(f"Invalid {name}")
-    subject = required("BOOTSTRAP_IDP_SUBJECT")
-    if subject.startswith("replace-"):
-        raise ValueError("BOOTSTRAP_IDP_SUBJECT is still a placeholder")
-    if not valid_owner_uid(os.environ["BOOTSTRAP_IDP_SUBJECT"]):
-        raise ValueError("Invalid BOOTSTRAP_IDP_SUBJECT")
-    tenant_key, role_key = required("IDENTITY_TENANT_CLAIM"), required("IDENTITY_ROLE_CLAIM")
-    if tenant_key == role_key or {tenant_key, role_key} & {
-        BINDING, "iss", "sub", "aud", "iat", "exp", "auth_time", "firebase",
-    }:
-        raise ValueError("Identity claim names must be distinct and non-reserved")
-    owner = {tenant_key: str(UUID(required("DEFAULT_TENANT_ID"))), role_key: "owner"}
-    controlled_registration = boolean(
-        "ENABLE_IDENTITY_CONTROLLED_REGISTRATION",
-        os.getenv("ENABLE_IDENTITY_CONTROLLED_REGISTRATION", ""),
-    )
-    before_create_url = os.getenv("IDENTITY_BEFORE_CREATE_URL", "")
-    min_password_length = bounded_integer("IDENTITY_PASSWORD_MIN_LENGTH", 6, 30)
-    max_password_length = bounded_integer("IDENTITY_PASSWORD_MAX_LENGTH", 6, 4096)
-    if min_password_length > max_password_length:
-        raise ValueError("IDENTITY_PASSWORD_MIN_LENGTH cannot exceed the maximum")
+    settings = identity_settings(for_plan=not apply)
+    project, realm = settings.project, settings.realm
+    subject, owner = settings.subject, settings.owner
     password_policy = {
         "enforcementState": "ENFORCE",
         "forceUpgradeOnSignin": True,
@@ -141,8 +108,8 @@ def configure(*, apply: bool) -> dict[str, object]:
             "requireLowercase": True,
             "requireNonAlphanumeric": True,
             "requireNumeric": True,
-            "minLength": min_password_length,
-            "maxLength": max_password_length,
+            "minLength": settings.min_password_length,
+            "maxLength": settings.max_password_length,
         },
     }
     sign_in = {"email": {"enabled": True, "passwordRequired": True}, "allowDuplicateEmails": False}
@@ -151,20 +118,14 @@ def configure(*, apply: bool) -> dict[str, object]:
         "realm": realm,
         "signIn": sign_in,
         "bootstrap_subject": subject,
-        "controlled_registration": controlled_registration,
+        "controlled_registration": settings.controlled_registration,
         "public_signup_disabled": False,
-        "before_create_url_configured": bool(before_create_url),
+        "before_create_url_configured": bool(settings.before_create_url),
         "passwordPolicyConfig": password_policy,
     }
     if not apply:
         return desired
     require_cloud_approval(project, "identity", "full")
-    if controlled_registration and not before_create_url:
-        raise ValueError(
-            "IDENTITY_BEFORE_CREATE_URL is required for controlled registration"
-        )
-    if controlled_registration and not valid_before_create_url(before_create_url):
-        raise ValueError("IDENTITY_BEFORE_CREATE_URL must be an HTTPS endpoint")
     # Keep the offline plan stable while using the v2 password policy wire format.
     policy = {
         "passwordPolicyEnforcementState": "ENFORCE",
@@ -174,8 +135,8 @@ def configure(*, apply: bool) -> dict[str, object]:
             "containsLowercaseCharacter": True,
             "containsNonAlphanumericCharacter": True,
             "containsNumericCharacter": True,
-            "minPasswordLength": min_password_length,
-            "maxPasswordLength": max_password_length,
+            "minPasswordLength": settings.min_password_length,
+            "maxPasswordLength": settings.max_password_length,
         }}],
     }
     path = f"{API}/v1/projects/{project}" + (f"/tenants/{realm}" if realm else "")
@@ -193,7 +154,7 @@ def configure(*, apply: bool) -> dict[str, object]:
                 raise ValueError("Bootstrap account attributes exceed provider limit")
             _configure_policy(
                 session, project, realm, policy,
-                before_create_url if controlled_registration else "", sign_in,
+                settings.before_create_url if settings.controlled_registration else "", sign_in,
             )
             if claims != merged:
                 update = _response(session.post(

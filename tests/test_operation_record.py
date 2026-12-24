@@ -64,6 +64,33 @@ def test_exact_review_required(review, field, value):
         guard.require_cloud_approval("test-project", "resume")
 
 
+@pytest.mark.parametrize("key,changed", [
+    ("CDC_RESUME_RUN_ID", "b" * 32), ("CDC_RESUME_LSN", "1/AC"),
+])
+def test_cdc_resume_binds_reviewed_owner_and_slot_position(review, monkeypatch, key, changed):
+    monkeypatch.setenv("CDC_RESUME_RUN_ID", "a" * 32)
+    monkeypatch.setenv("CDC_RESUME_LSN", "1/AB")
+    review.update(action="cdc-start", resources=guard._resources("cdc-start"))
+    guard.verify_operation("cdc-start")
+    monkeypatch.setenv(key, changed)
+    with pytest.raises(RuntimeError, match="independent"):
+        guard.verify_operation("cdc-start")
+
+
+@pytest.mark.parametrize("action", ["suspend", "monitoring-apply"])
+def test_uptime_removal_id_must_match_independent_review(review, monkeypatch, action):
+    check = "projects/test-project/uptimeCheckConfigs/ping"
+    monkeypatch.setenv("SHUTDOWN_UPTIME_NAME", check)
+    review.update(action=action, resources=guard._resources(action))
+    if action == "suspend":
+        review.update(spend_cap_minor=0, stop_at_minor=0)
+    assert review["resources"]["SHUTDOWN_UPTIME_NAME"] == check
+    guard.verify_operation(action)
+    monkeypatch.setenv("SHUTDOWN_UPTIME_NAME", check + "2")
+    with pytest.raises(RuntimeError, match="independent"):
+        guard.verify_operation(action)
+
+
 @pytest.fixture
 def identity_review(review, monkeypatch):
     for key, value in {
@@ -226,6 +253,13 @@ def test_independent_staging_inventory_precedes_transport(review, monkeypatch, k
     ("BOOTSTRAP_IDP_SUBJECT=replace-with-identity-platform-uid", "BOOTSTRAP_IDP_SUBJECT"),
     ("IDENTITY_BEFORE_CREATE_URL=", "IDENTITY_BEFORE_CREATE_URL"),
     ("IDENTITY_BEFORE_CREATE_URL=http://fixture.invalid", "IDENTITY_BEFORE_CREATE_URL"),
+    ("IDENTITY_BEFORE_CREATE_URL=https://user:pass@fixture.invalid", "IDENTITY_BEFORE_CREATE_URL"),
+    ("IDENTITY_BEFORE_CREATE_URL='https://fixture.invalid/bad path'", "IDENTITY_BEFORE_CREATE_URL"),
+    ("IDENTITY_BEFORE_CREATE_URL='https://fixture.invalid/hook '", "IDENTITY_BEFORE_CREATE_URL"),
+    ("IDENTITY_ROLE_CLAIM=app_tenant_id", "Identity claim names"),
+    ("IDENTITY_TENANT_CLAIM=app_membership_id", "Identity claim names"),
+    ("IDENTITY_ROLE_CLAIM=auth_time", "Identity claim names"),
+    ("IDENTITY_PLATFORM_TENANT_ID=../other", "IDENTITY_PLATFORM_TENANT_ID"),
     ("DATASTREAM_PEERING_CIDR=10.0.0.0/24", "DATASTREAM_PEERING_CIDR"),
     ("", "Cloud operation approval"),
     ("RESOURCE_LABELS=environment=staging", "RESOURCE_LABELS"),
@@ -277,9 +311,10 @@ def test_real_wrapper_rejects_before_any_provider(tmp_path, optimized, override,
         [bash, "--noprofile", "--norc", "-c", """
         gcloud() { echo provider >>calls; exit 90; }
         python() { "$INTERPRETER" "$@"; }
-        source setup/cloud_operations.sh resume
+        source setup/cloud_operations.sh "${OPERATION}"
         """],
-        env={**env, "PYTHONOPTIMIZE": optimized, "INTERPRETER": Path(sys.executable).as_posix()},
+        env={**env, "PYTHONOPTIMIZE": optimized, "INTERPRETER": Path(sys.executable).as_posix(),
+             "OPERATION": "full" if override.startswith("IDENTITY_") else "resume"},
         cwd=tmp_path, text=True, capture_output=True, timeout=30,
     )
     assert result.returncode and not (tmp_path / "calls").exists()

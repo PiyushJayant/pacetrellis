@@ -53,6 +53,25 @@ class LoadTestContract:
     fixture_events: int = 1_000_000
     maximum_bytes_billed: int = 1_073_741_824
 
+    @classmethod
+    def from_env(cls) -> LoadTestContract:
+        """Use the same reviewed settings when measuring and verifying load."""
+        contract = cls(
+            concurrency=int(os.getenv("LOAD_TEST_CONCURRENCY", "5")),
+            samples=int(os.getenv("LOAD_TEST_SAMPLES", "20")),
+            range_days=int(os.getenv("LOAD_TEST_RANGE_DAYS", "90")),
+            query_timeout_seconds=int(os.getenv("LOAD_TEST_QUERY_TIMEOUT_SECONDS", "60")),
+            p95_limit_seconds=float(os.getenv("LOAD_TEST_P95_LIMIT_SECONDS", "5")),
+            p99_limit_seconds=float(os.getenv("LOAD_TEST_P99_LIMIT_SECONDS", "10")),
+            max_error_rate_percent=float(os.getenv("LOAD_TEST_MAX_ERROR_RATE_PERCENT", "1")),
+            fixture_events=int(os.getenv("LOAD_TEST_FIXTURE_EVENTS", "1000000")),
+            maximum_bytes_billed=int(
+                os.getenv("LOAD_TEST_MAX_BYTES_BILLED", "1073741824")
+            ),
+        )
+        contract.validate()
+        return contract
+
     def validate(self) -> None:
         if not 1 <= self.concurrency <= 20:
             raise ValueError("concurrency must be between 1 and 20")
@@ -182,20 +201,7 @@ def _run(args: argparse.Namespace, stack: ExitStack) -> tuple[dict[str, object],
         except (OSError, RuntimeError, ValueError):
             raise ValueError("Expected a fresh JSON evidence file outside the checkout") from None
 
-    contract = LoadTestContract(
-        concurrency=int(os.getenv("LOAD_TEST_CONCURRENCY", "5")),
-        samples=int(os.getenv("LOAD_TEST_SAMPLES", "20")),
-        range_days=int(os.getenv("LOAD_TEST_RANGE_DAYS", "90")),
-        query_timeout_seconds=int(os.getenv("LOAD_TEST_QUERY_TIMEOUT_SECONDS", "60")),
-        p95_limit_seconds=float(os.getenv("LOAD_TEST_P95_LIMIT_SECONDS", "5")),
-        p99_limit_seconds=float(os.getenv("LOAD_TEST_P99_LIMIT_SECONDS", "10")),
-        max_error_rate_percent=float(os.getenv("LOAD_TEST_MAX_ERROR_RATE_PERCENT", "1")),
-        fixture_events=int(os.getenv("LOAD_TEST_FIXTURE_EVENTS", "1000000")),
-        maximum_bytes_billed=int(
-            os.getenv("LOAD_TEST_MAX_BYTES_BILLED", "1073741824")
-        ),
-    )
-    contract.validate()
+    contract = LoadTestContract.from_env()
     if not PROJECT_ID.fullmatch(args.project) or not REGION.fullmatch(args.region):
         raise ValueError("project or region identifier is invalid")
     for value, label in ((args.dataset, "dataset"), (args.procedure, "procedure")):

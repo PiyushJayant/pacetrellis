@@ -14,6 +14,18 @@ def boolean(name: str, value: str) -> bool:
     return value == "true"
 
 
+def identity_claim_names(env: Mapping[str, str]) -> tuple[str, str]:
+    """Use the same wire names during preflight, owner bootstrap and authentication."""
+    tenant, role = env.get("IDENTITY_TENANT_CLAIM", ""), env.get("IDENTITY_ROLE_CLAIM", "")
+    if not all(key and key == key.strip() for key in (tenant, role)):
+        raise ValueError("IDENTITY_TENANT_CLAIM and IDENTITY_ROLE_CLAIM must be unpadded names")
+    if tenant == role or {tenant, role} & {
+        "app_membership_id", "iss", "sub", "aud", "iat", "exp", "auth_time", "firebase",
+    }:
+        raise ValueError("Identity claim names must be distinct and non-reserved")
+    return tenant, role
+
+
 MODEL_RATES = ("MODEL_INPUT_USD_PER_MILLION", "MODEL_OUTPUT_USD_PER_MILLION")
 
 
