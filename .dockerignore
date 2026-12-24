@@ -23,6 +23,8 @@ gha-creds-*.json
 release-manifest.txt
 runtime-probe.json
 runtime-restore.json
+staging-probe.json
+phase3-evidence.json
 .coverage
 .mypy_cache
 .pytest_cache

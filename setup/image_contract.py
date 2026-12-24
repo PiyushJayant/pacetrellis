@@ -29,7 +29,7 @@ DOCKER = (
 SENSITIVE = re.compile(
     r"\.env(?:\..*)?|gha-creds-.*\.json|(?:application_default_)?credentials\.json|"
     r"service[-_]account.*\.json|id_(?:rsa|ed25519)|.*\.(?:p12|pfx|key)|"
-    r"release-manifest\.txt|(?:runtime-probe|runtime-restore|staging-probe)\.json",
+    r"release-manifest\.txt|(?:runtime-probe|runtime-restore|staging-probe|phase3-evidence)\.json",
     re.IGNORECASE,
 )
 

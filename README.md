@@ -32,6 +32,8 @@ Follow the [local acceptance sequence](docs/IMPLEMENTATION_PHASES.md#local-accep
 
 Use a local Linux amd64 Docker Engine with BuildKit and the containerd image store. Preload the approved `python:3.15-slim` image and the Linux amd64 manifest from the pinned Toolbox index. Both must be addressable by their full SHA-256 digests. A configuration ID alone cannot establish that binding. The [image checker](setup/offline_images.py) requires the original index bytes, a directory of Linux wheels and a reviewed SHA256SUMS file with one lowercase SHA-256, two spaces and a wheel filename per line. Supply these outside the checkout.
 
+When the local image list is empty, verify the [offline archive digests](docs/RELEASE_READINESS.md) before loading the saved Python base and the Linux bundle's `pinned.tar` with `docker image load --input`. Check that their loopback aliases are unused first. Confirm the exact image IDs with local inspection. A missing or different digest blocks the check. Run the image builds and database suites separately on disk-constrained machines.
+
 ```bash
 python -m setup.offline_images \
   --python-digest "${PYTHON_DIGEST:?}" --toolbox-index "${TOOLBOX_INDEX:?}" \

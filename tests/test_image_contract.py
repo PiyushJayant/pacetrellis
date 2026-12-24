@@ -37,12 +37,14 @@ def test_ci_checks_all_built_tags_and_the_complete_requirements_graph():
     assert len(builds) == 4
     assert {cmd.split("-t ")[1].split()[0] for cmd in builds} == set(images.IMAGES)
     assert "python -m setup.image_contract" in commands
-    smoke, = [command for command in commands if "docker run" in command]
-    assert "docker run --rm --pull=never --network none productivity-migrate:test" in smoke
-    assert "from setup import migrate, privacy_job, lifecycle, cdc_database, cdc_contract" in smoke
-    assert "migration_manifest_sha256" in smoke
+    smoke, = [step for step in steps if "from setup.offline_images import smoke" in step.get(
+        "run", ""
+    )]
+    assert smoke["if"] == "matrix.python-version == '3.15'"
+    assert "for tag in (images.ASSISTANT, images.MIGRATE):" in smoke["run"]
+    assert "smoke(tag, tag)" in smoke["run"]
     audits = [command for command in commands if "pip-audit" in command]
-    assert audits == ["pip-audit -r requirements-dev.txt"]
+    assert audits == ["pip-audit --strict -r requirements-dev.txt"]
     includes = {
         line.strip() for line in (images.ROOT / "requirements-dev.txt").read_text().splitlines()
         if line.startswith("-r ")
@@ -50,6 +52,10 @@ def test_ci_checks_all_built_tags_and_the_complete_requirements_graph():
     assert includes == {
         "-r requirements.txt", "-r requirements-setup.txt", "-r requirements-migrate.txt",
     }
+    for path in (".dockerignore", ".gcloudignore", ".gitignore"):
+        ignored = (images.ROOT / path).read_text().splitlines()
+        assert {"runtime-probe.json", "runtime-restore.json", "staging-probe.json",
+                "phase3-evidence.json", "release-manifest.txt"} <= set(ignored)
     exclusions = (images.ROOT / ".dockerignore").read_text().splitlines()
     assert {"**/.env", "**/.env.*", "**/gha-creds-*.json", "**/__pycache__"} <= set(exclusions)
 
@@ -77,6 +83,7 @@ def test_every_packaged_application_file_matches_the_checkout(image):
 
 
 @pytest.mark.parametrize("name", [
+    "app/phase3-evidence.json", "tmp/staging-probe.json",
     "app/.env", "app/agents/.env.local", "tmp/gha-creds-test.json",
     "root/.config/gcloud/application_default_credentials.json", "tmp/service-account.json",
     "app/dispatch.yaml", "app/toolbox", "app/agents/unreviewed.py", "app/tools.yaml", "../escape",

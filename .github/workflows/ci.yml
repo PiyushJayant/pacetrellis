@@ -84,7 +84,7 @@ jobs:
         run: python setup/evaluate_contracts.py
       - name: Audit development, runtime, setup and migration dependencies
         # The development requirements include all three deployment requirement sets.
-        run: pip-audit -r requirements-dev.txt
+        run: pip-audit --strict -r requirements-dev.txt
       - name: Validate shell scripts and console JavaScript
         if: matrix.python-version == '3.15'
         shell: bash
@@ -116,17 +116,16 @@ jobs:
       - name: Inspect all four local images without running them
         if: matrix.python-version == '3.15'
         run: python -m setup.image_contract
-      - name: Check migration imports and the runtime migration manifest without network access
+      - name: Check both Python images and the migration manifest with networking disabled
         if: matrix.python-version == '3.15'
         run: |
-          expected="$(python -c 'from pathlib import Path; from setup.migration_runner import discover_migrations, migration_manifest_sha256; print(migration_manifest_sha256(discover_migrations(Path("setup"))))')"
-          docker run --rm --pull=never --network none productivity-migrate:test -B -c '
-          import sys
-          from pathlib import Path
-          from setup import migrate, privacy_job, lifecycle, cdc_database, cdc_contract
-          from setup.migration_runner import discover_migrations, migration_manifest_sha256
-          if migration_manifest_sha256(discover_migrations(Path("setup"))) != sys.argv[1]:
-              raise SystemExit("Migration manifest mismatch")' "$expected"
+          python - <<'PY'
+          from setup import image_contract as images
+          from setup.offline_images import smoke
+
+          for tag in (images.ASSISTANT, images.MIGRATE):
+              smoke(tag, tag)
+          PY
 
   # Keep the existing required check tied to the complete matrix.
   all-python-versions:

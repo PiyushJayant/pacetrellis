@@ -29,4 +29,5 @@ gha-creds-*.json
 .adk/
 runtime-probe.json
 staging-probe.json
+phase3-evidence.json
 runtime-restore.json
