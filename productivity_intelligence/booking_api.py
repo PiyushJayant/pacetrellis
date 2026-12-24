@@ -8,7 +8,13 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import APIRouter, HTTPException, Path, Query
 from pydantic import AwareDatetime, Field, model_validator
 
-from productivity_intelligence.api_types import ApiModel, BrowserId, OperationKey, PositiveId
+from productivity_intelligence.api_types import (
+    BROWSER_ID_LIMIT,
+    ApiModel,
+    BrowserId,
+    OperationKey,
+    PositiveId,
+)
 from productivity_intelligence.config import settings
 from productivity_intelligence.identity import (
     current_subject_token,
@@ -33,13 +39,13 @@ class _ChatEvent(ApiModel):
 
 class _Study(ApiModel):
     goal_id: UUID
-    version: PositiveId
-    task_id: PositiveId
+    version: BrowserId
+    task_id: BrowserId
 
 
 class StudySlot(StudyRequest):
-    version: PositiveId
-    task_id: PositiveId
+    version: BrowserId
+    task_id: BrowserId
     title: Title
     start: AwareDatetime
     timezone: str = Field(min_length=1, max_length=64)
@@ -68,7 +74,7 @@ class _Booking(_Slot):
         return self
 
 
-class _Inbox(ApiModel):
+class _BookingInbox(ApiModel):
     bookings: list[_Booking] = Field(max_length=50)
 
 
@@ -110,7 +116,7 @@ class Book(ApiModel):
     confirmation: Literal["BOOK_EVENT"]
 
 
-class Decline(ApiModel):
+class DeclineBooking(ApiModel):
     confirmation: Literal["DECLINE"]
 
 
@@ -151,7 +157,7 @@ async def _command(verb: str, payload: dict) -> dict:
                 raise StorageUnavailable()
             return {"resolved": True, "event_id": payload["event_id"]}
         if verb == "list":
-            inbox = _Inbox.model_validate(result)
+            inbox = _BookingInbox.model_validate(result)
             if any(item.state != "pending" for item in inbox.bookings):
                 raise StorageUnavailable()
             return inbox.model_dump(mode="json")
@@ -209,13 +215,13 @@ async def inbox():
 
 
 @router.get("/legacy")
-async def legacy(before_id: Annotated[int | None, Query(gt=0, lt=2**53)] = None):
+async def legacy(before_id: Annotated[int | None, Query(gt=0, lt=BROWSER_ID_LIMIT)] = None):
     return await _command("legacy", {"before_id": before_id} if before_id else {})
 
 
 @router.post("/legacy/{event_id}/resolve")
 async def resolve_legacy(
-    event_id: Annotated[int, Path(gt=0, lt=2**53)], body: ResolveTime,
+    event_id: Annotated[int, Path(gt=0, lt=BROWSER_ID_LIMIT)], body: ResolveTime,
 ):
     return await _command("resolve", {"event_id": event_id, **body.model_dump()})
 
@@ -254,7 +260,7 @@ async def approve(booking_id: UUID, body: Book, key: OperationKey):
 
 
 @router.post("/{booking_id}/decline")
-async def decline(booking_id: UUID, body: Decline, key: OperationKey):
+async def decline(booking_id: UUID, body: DeclineBooking, key: OperationKey):
     return await _command("decline", {
         "booking_id": str(booking_id), "key": str(key), **body.model_dump(),
     })

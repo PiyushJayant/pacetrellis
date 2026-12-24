@@ -10,8 +10,8 @@ import pytest
 
 from setup import monitoring_apply as apply
 from setup.cloud_guard import BILLING_GATES
+from setup.monitoring_contract import from_environment
 from setup.monitoring_spec import ANALYTICS_CPU, EXCLUSION_NAME, UPTIME_NAME, desired_resources
-from setup.observability_contract import from_environment
 
 PROJECT = "test-project"
 HOST = "assistant.run.app"
@@ -33,11 +33,11 @@ def configure(monkeypatch, **overrides):
         "TOOLBOX_SERVICE_NAME": "toolbox",
         "ENABLE_WORKFLOW_DISPATCH": "true",
         "WORKER_SERVICE_NAME": "worker",
-        "DISPATCH_QUEUE": "workflow",
+        "DISPATCH_SCHEDULER_NAME": "scan", "DISPATCH_QUEUE": "workflow",
         "ENABLE_MONITORING": "true",
         "ENABLE_LOG_METRICS": "true",
         "ENABLE_UPTIME_CHECK": "true",
-        "UPTIME_CHECK_PERIOD": "5",
+        "UPTIME_CHECK_PERIOD_MINUTES": "5",
         "EXCLUDE_HEALTH_CHECK_LOGS": "true",
         "MONITORING_REQUIRE_NOTIFICATION_CHANNELS": "true",
         "MONITORING_NOTIFICATION_CHANNELS": CHANNEL,
@@ -105,6 +105,7 @@ def test_matching_controls_need_no_writes_and_are_reread(monkeypatch, offline, a
 
 def test_create_missing_resources_from_full_spec_in_dependency_order(monkeypatch, offline):
     expected = configure(monkeypatch)
+    assert expected["uptime"][0]["period"] == "300s"
     monkeypatch.setenv("SMOKE_ID_TOKEN", "private")
     monkeypatch.setenv("ASSISTANT_INVOKER_TOKEN", "private-invoker")
     _, fetch, run = offline

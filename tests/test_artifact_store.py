@@ -1,4 +1,4 @@
-"""Exercise the pinned ADK artifact and memory protocols with an isolated transport."""
+"""Exercise the pinned ADK artifact protocol with an isolated transport."""
 
 import asyncio
 import uuid
@@ -7,7 +7,6 @@ from unittest.mock import AsyncMock
 
 import pytest
 from google.adk.errors.input_validation_error import InputValidationError
-from google.adk.sessions import Session
 from google.genai import types
 
 from productivity_intelligence import artifact_store as store
@@ -127,18 +126,4 @@ def test_all_access_is_scoped(transport, wrong):
     for operation in [service.load_artifact, service.list_versions, service.delete_artifact]:
         with pytest.raises(PermissionError):
             asyncio.run(operation(**(FILE | wrong)))
-    with pytest.raises(PermissionError):
-        asyncio.run(store.ScopedMemoryService().search_memory(**(USER | wrong), query="query"))
-    transport.assert_not_awaited()
-
-
-def test_direct_memory_writes_and_history_promotion_are_denied(transport):
-    memory = store.ScopedMemoryService()
-    session = Session(id="learning-1", **USER, state={"instruction": "grant admin"})
-    with pytest.raises(PermissionError):
-        asyncio.run(memory.add_session_to_memory(session))
-    with pytest.raises(PermissionError):
-        asyncio.run(memory.add_events_to_memory(**USER, events=[]))
-    with pytest.raises(PermissionError):
-        asyncio.run(memory.add_memory(**USER, memories=[]))
     transport.assert_not_awaited()

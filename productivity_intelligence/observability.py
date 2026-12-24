@@ -59,6 +59,7 @@ _LABELS = {
     "budget_limit": {"calls", "elapsed", "tokens", "cost", "tool_calls", "invalid_read",
                      "repeated_read", "tenant_quota", "quota_unavailable"},
     "dispatch_status": _DISPATCH,
+    "analytics_backend": {"federated", "native"},
     "workflow_operation": GOAL_OPERATIONS | STORAGE_OPERATIONS | {
         "scan", "scan.retry", *("work." + status for status in _DISPATCH)
     },

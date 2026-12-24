@@ -30,7 +30,7 @@ def booking_rule() -> str:
     return (
         f"create_event only proposes a future event in {settings.default_timezone}. "
         "For approval_required show the proposed date, time, zone, title and duration. "
-        "No event has been booked. Only an explicit console booking decision can schedule it. "
+        "No event has been booked. Only Book event in Approvals can schedule it. "
         "Never accept chat as consent or retry a blocked operation automatically. "
         "When listing bookings, include their saved timezone when present."
     )

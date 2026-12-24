@@ -4,9 +4,44 @@
 
 ## Offline review
 
-Use synthetic configurations, test doubles and denied provider egress. Never source deployment secrets, sign in, query provider state or dispatch a workflow. The shell wrapper loads the checkout's `.env` even for help and plans. Exercise `plan`, `cdc-plan`, `monitoring-plan` and `dr-plan` only in a disposable fixture with synthetic values. They render local checks without provider authorization. For the five-read plans use `python -m setup.runtime_probe` and `python -m setup.staging_probe` without execution flags. Their offline results must report `passed=false` and no cloud access.
+Use synthetic configurations, test doubles and denied provider egress. Never source deployment secrets, sign in, query provider state or dispatch a workflow. The shell wrapper loads the checkout's `.env` even for help and plans. Exercise `plan`, `cdc-plan`, `monitoring-plan` and `dr-plan` only in a disposable fixture with synthetic values. They render local checks without provider authorization. For the five-read plans use `python -m setup.candidate_probe` and `python -m setup.staging_probe` without execution flags. Their offline results must report `passed=false` and no cloud access.
 
 The [protected workflow](../.github/workflows/cloud-validation.yml) accepts a restricted list of actions. Hosted `monitoring-plan` and `dr-plan` skip Google authentication and SDK setup. They still use a runner and materialize protected configuration. Keep the workflow undispatched during suspension.
+
+The shell maps `GOOGLE_CLOUD_PROJECT` to `PROJECT_ID` and
+`GOOGLE_CLOUD_LOCATION` to `VERTEX_LOCATION`. Vertex AI can use `global`
+while `REGION` specifies the regional infrastructure location.
+
+## Reviewing configuration changes
+
+Use [the template](../.env.example) to review a protected copy before an
+approved operation. The [initializer](../setup/init_env.py) stops a sync
+when a previous key would be replaced by a default. Review each rename,
+keep billing disabled, and obtain new approval for any changed configuration.
+
+| Previous setting | Current setting | Review |
+|---|---|---|
+| `LIFECYCLE_JOB_NAME` | `LIFECYCLE_JOB_PREFIX` | Keep the prefix. Review the final resume and suspend names. |
+| `ALLOYDB_USER` | `APP_DB_USER` | Keep the application login and `APP_DB_PASSWORD`. Only Toolbox receives `ALLOYDB_USER` and `ALLOYDB_PASSWORD`. |
+| `STRUCTURED_LOGGING` | `ENABLE_STRUCTURED_LOGGING` | Use lowercase `true` or `false` for all switches. |
+| `IDENTITY_CONTROLLED_REGISTRATION` | `ENABLE_IDENTITY_CONTROLLED_REGISTRATION` | Keep registration controls enabled for private profiles. |
+| `DR_CONFIRM` | `DR_OPERATION_ACK` | Reset to `NOT_ACKNOWLEDGED`. A new drill requires its own approval. |
+| `ASSISTANT_TIMEOUT`, `TOOLBOX_TIMEOUT`, `MIGRATION_TIMEOUT` | `ASSISTANT_TIMEOUT_SECONDS`, `TOOLBOX_TIMEOUT_SECONDS`, `MIGRATION_TIMEOUT_SECONDS` | Preserve whole seconds without a suffix. |
+| `UPTIME_CHECK_PERIOD` | `UPTIME_CHECK_PERIOD_MINUTES` | Keep the period in minutes. Five minutes renders as `300s`. |
+| `MONITORING_ALLOYDB_CPU_THRESHOLD` | `MONITORING_ALLOYDB_CPU_THRESHOLD_PERCENT` | Use 1 through 100. |
+| `MONITORING_5XX_RATE_THRESHOLD` | `MONITORING_5XX_REQUESTS_PER_SECOND_THRESHOLD` | Use a nonnegative rate. Load testing has its own error percentage. |
+| `BUDGET_THRESHOLDS` | `BUDGET_THRESHOLD_FRACTIONS` | Keep the comma-separated fractions between 0 and 1. |
+
+Set `PROBE_MAX_READ_LATENCY_MS` separately from the percentile alert.
+Use the exact lowercase mode names in the template. `LOG_LEVEL` is
+normalized to uppercase. `MODEL_TEMPERATURE` accepts an unsigned plain
+decimal from 0 through 2. Each of `DEFAULT_TIMEZONE`, `PRIVACY_TIMEZONE`
+and `LIFECYCLE_TIMEZONE` must resolve through the local IANA timezone
+database. Keep separate values when the schedules use different clocks.
+
+Generate an independent `PSEUDONYMIZATION_KEY` with at least 32 characters
+and no surrounding whitespace. The assistant, deployment and privacy jobs
+reject template keys. Use synthetic keys only in isolated local fixtures.
 
 ## Operation records
 
@@ -58,8 +93,21 @@ For billing-dependent operations, pair `ENVIRONMENT` and `COST_PROFILE` exactly.
 If either selects production, both must be `production`. If either selects
 staging, both must be `staging`. Use lowercase values. Other environments use
 `demo` or `lean` cost profiles. A mismatched pair blocks deployment before a
-provider lookup. Preserve separate zero-spend authorization for `suspend` and
-`cost-status` even when a deployment profile is invalid.
+provider lookup. The environment label is derived from `ENVIRONMENT`.
+If `RESOURCE_LABELS` includes `environment`, its value must match.
+
+Every staging action requires `APP_MODE=full`, `AUTH_MODE=identity_platform`,
+`STAGING_PROJECT` equal to `GOOGLE_CLOUD_PROJECT` and a distinct valid
+`PRODUCTION_PROJECT`. Supply the two assistant hostnames separately for
+`staging-probe`. Leave the project pair empty for unrelated profiles.
+
+`suspend` and `cost-status` skip billable preflight. Each still loads the
+required configuration, verifies its own zero-spend record against the
+reviewed release, project, resource inventory, operator and separate reviewer,
+and checks active project access. If either profile field selects staging,
+both must be exactly `staging` and the staging prerequisites above apply.
+Correct an inconsistent staging pair and obtain fresh review before retrying.
+Keep billing disabled.
 
 Use [cloud_operations.sh](../setup/cloud_operations.sh) for billing-dependent actions during an approved live window. The wrapper requires `ENABLE_BILLABLE_OPERATIONS=true` and `BILLING_ACK=I_ACKNOWLEDGE_GCP_CHARGES`. It validates configuration and the operation record before billing and active-project lookups. Only after confirming the active project and billing status does the wrapper set `CLOUD_OPERATION_ACTIVE`, `CLOUD_APPROVED_PROJECT` and `CLOUD_APPROVED_ACTION`. It binds `CLOUD_OPERATION_TARGET` to the requested resource or stage when required. Shell and Python children recheck authorization. The two [emergency actions](SHUTDOWN.md) below have separate gates. The production cost profile requires regional AlloyDB, at least two vCPUs, configured notification channels and scheduled lifecycle automation disabled.
 
@@ -74,9 +122,9 @@ Use [cloud_operations.sh](../setup/cloud_operations.sh) for billing-dependent ac
 | `verify`, `promote`, `runtime-promote`, `rollback REVISION` | Verification can write synthetic records. Identity Platform smoke requires a fresh `SMOKE_ID_TOKEN`, including for `full`. The deployer obtains a private invoker token for the canonical service audience and checks the tagged target again. Only demo and lean profiles allow direct `promote`. Staging cannot promote. Production requires the [stage gate](ROLLOUT.md). Staging and production rollbacks require separate approval and a tagged baseline. |
 | `resume`, `monitoring-apply` | Resume changes database and service capacity. It can restore public access outside private profiles, restart configured maintenance schedules and apply monitoring. Monitoring apply mutates the reviewed resources. |
 | `privacy-erase REQUEST_UUID` | The operator confirms `ERASE_REQUEST_<uuid>` for one irreversible erasure. The privacy job receives a per-execution scope. |
-| `load`, `dr-ha`, `dr-pitr`, `dr-cleanup` | Load needs the [independent owner inventory](MONITORING_AND_LOAD_VALIDATION.md#independent-owner-inventory-and-promotion-checks). Each drill needs its own `DR_CONFIRM` value from [dr_drill.sh](../setup/dr_drill.sh). Restore out of place to an absent target ending in `-dr-restore`. Approve its deletion separately. |
+| `load`, `dr-ha`, `dr-pitr` | Load needs the [independent owner inventory](MONITORING_AND_LOAD_VALIDATION.md#independent-owner-inventory-and-promotion-checks). Each drill needs its own `DR_OPERATION_ACK` value from [dr_drill.sh](../setup/dr_drill.sh). Restore out of place to an absent target ending in `-dr-restore`. Approve its deletion separately. |
 | `cdc-provision`, `cdc-start`, `cdc-pause`, `cdc-reconcile` | Keep CDC locked. Any exceptional decision requires [separate evidence and acknowledgements](REPORTING.md) for Datastream, publication, slot and reconciliation. |
-| `cleanup` | Full teardown only. Require [reviewed ownership and exact inventory](TEARDOWN_INVENTORY.md), preflight and interactive project confirmation. Incomplete or uncertain readback returns failure. |
+| `cleanup` | **Teardown-platform** removes the reviewed platform resources. Require [reviewed ownership and exact inventory](TEARDOWN_INVENTORY.md), preflight and interactive project confirmation. Incomplete or uncertain readback returns failure. |
 | `deploy.sh suspend`, `deploy.sh cost-status` | Each requires its own zero-spend operation record and project access. Neither requires billing activation. See [verified suspension](SHUTDOWN.md) for drain evidence, service restrictions and billing closeout. |
 
 ## Job and workflow scope
@@ -92,3 +140,32 @@ For hosted `deploy` and `full` only, set `ANALYTICS_PRIOR_JSON` to the exact byt
 - [Operator gates](../tests/test_operator_gates.py), [operation records](../tests/test_operation_record.py) and [shell fixtures](../tests/test_cloud_operation_gates.py) exercise configuration drift, billing and project mismatch, missing tools, credentials, invalid records, public access and emergency failure.
 - [Job scope tests](../tests/test_job_guard.py) reject missing or substituted execution identities and projects. [Workflow tests](../tests/test_cloud_workflow.py) check secret provenance and plan exclusions.
 - [Deployment fixtures](../tests/test_release_handoff.py) and [cleanup fixtures](../tests/test_platform_teardown.py) exercise manifest binding and fail-closed teardown. Simulated POSIX metadata cannot verify the real approval store or establish independent sign-off.
+
+## Job ownership and recovery actions
+
+Use the exact command in the first column as the approved action. The
+evidence field records the drill result. The two deletion actions cannot
+share an authorization.
+
+| Command and approval | Scope | Drill subcommand | DR_RESULT_OPERATION |
+|---|---|---|---|
+| `dr-ha` | Fail over the regional primary | `ha-failover` | `ha_failover` |
+| `dr-pitr` | Restore an isolated cluster | `pitr-restore` | `pitr_restore` |
+| `dr-cleanup` | Delete-restore-cluster, only the reviewed restore copy | `cleanup-restore` | None |
+| `cleanup` | Teardown-platform, full inventory and interactive confirmation | Separate teardown script | None |
+
+For each project and region, the inventory check expands
+`LIFECYCLE_JOB_PREFIX` with `-resume` and `-suspend` and the privacy
+scheduler with `-retention`. It rejects overlapping Run jobs, Scheduler
+jobs, services and image targets within each namespace before writes.
+Service and job IDs use 1 to 49 lowercase characters, start with a letter
+and end with a letter or digit. Leave room for derived suffixes on
+the lifecycle prefix and Toolbox service. Queue and Scheduler IDs use
+1 to 100 letters, digits, underscores or hyphens with a leading letter
+or digit.
+
+Disabling a schedule and full teardown both require a matching job listing
+before deletion. Check the service account and approved job scope on Run
+jobs. Check the invoker, HTTP method and destination on Scheduler jobs,
+including the worker audience for dispatch. Missing jobs are skipped.
+A mismatched owner or an unreadable listing stops removal.

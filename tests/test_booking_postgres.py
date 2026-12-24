@@ -1,7 +1,6 @@
 """Calendar proposals and decisions through the private application SQL entry point."""
 
 import json
-import os
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
@@ -12,11 +11,9 @@ import pytest
 from test_learning_postgres import events, inputs
 from test_memory_postgres import SAVE, command
 from test_release_postgres import OWNER, TENANT, connect
-from test_task_goal_postgres import call, key, plan, scalar, task
+from test_task_goals_postgres import call, key, plan, scalar, task
 
-pytestmark = pytest.mark.skipif(
-    not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL"
-)
+pytestmark = pytest.mark.postgres
 INVALID = {"error": "invalid"}
 CONFLICT = {"error": "conflict"}
 ABSENT = {"error": "not_found"}

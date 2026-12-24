@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import FileResponse
 from pydantic import AwareDatetime, Field, ValidationError
 
-from productivity_intelligence.api_types import ApiModel, BrowserId
+from productivity_intelligence.api_types import BROWSER_ID_LIMIT, ApiModel, BrowserId
 from productivity_intelligence.config import settings
 from productivity_intelligence.identity import require_identity
 from productivity_intelligence.runtime_store import StorageUnavailable, execute
@@ -32,7 +32,7 @@ _HEADERS = {
 class GoalSummary(ApiModel):
     goal_id: UUID
     run_id: UUID | None
-    version: int = Field(ge=1, strict=True)
+    version: BrowserId
     outcome: str = Field(min_length=1, max_length=500)
     state: Literal["active", "paused", "completed", "cancelled", "failed"]
     deadline: AwareDatetime
@@ -48,7 +48,7 @@ class Overview(ApiModel):
 
 
 class TaskQuery(ApiModel):
-    before_id: int | None = Field(default=None, ge=1, le=2**53 - 1)
+    before_id: int | None = Field(default=None, ge=1, le=BROWSER_ID_LIMIT - 1)
 
 
 class TaskChoice(ApiModel):

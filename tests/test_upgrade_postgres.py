@@ -1,7 +1,6 @@
 """Rehearse populated upgrades from each earlier release while app and queue state survive."""
 
 import json
-import os
 from contextlib import closing
 from dataclasses import replace
 from datetime import datetime
@@ -14,8 +13,8 @@ from test_console_postgres import overview
 from test_dispatch_postgres import dispatch, scan
 from test_learning_postgres import inputs
 from test_release_postgres import OWNER, TENANT, connect, operational_database, render
-from test_task_goal_postgres import scalar
-from test_workflow_postgres import definition, workflow
+from test_task_goals_postgres import scalar
+from test_workflows_postgres import definition, workflow
 
 from setup.migration_runner import (
     apply_migrations,
@@ -24,9 +23,7 @@ from setup.migration_runner import (
     plan_migrations,
 )
 
-pytestmark = pytest.mark.skipif(
-    not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL"
-)
+pytestmark = pytest.mark.postgres
 
 # A suffix automatically adds the previous serving release to both rehearsals.
 MIGRATIONS = discover_migrations(Path("setup"))

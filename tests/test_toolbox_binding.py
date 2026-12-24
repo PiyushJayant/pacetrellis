@@ -50,6 +50,19 @@ def toolbox(monkeypatch):
         tools.close_toolbox_clients()
 
 
+def test_sensitive_tool_descriptions_distinguish_proposals_from_demo_writes(toolbox):
+    from productivity_intelligence.guardrails import APPROVAL_TARGETS
+
+    config, _ = toolbox
+    for name in (*APPROVAL_TARGETS, "create_event"):
+        description = config["tools"][name]["description"].lower()
+        assert "authenticated" in description and "only proposes" in description
+        assert "approvals" in description and "chat cannot grant approval" in description
+        assert "demo mode" in description
+        if name.startswith("delete"):
+            assert "confirmation" in description and "explicit" in description
+
+
 def test_full_startup_registers_all_specialists(toolbox, monkeypatch):
     # Force fresh specialist instances so a previous ADK parent or failed
     # discovery cannot make this startup test pass or fail by import order.
@@ -130,7 +143,7 @@ def test_sdk_rejects_toolset_drift_and_releases_client(toolbox, monkeypatch, cha
             {"name": "subject_token", "type": "string", "description": "unexpected"}
         )
     elif change == "admin":
-        config["toolsets"]["notes-tools"].append("authorize_identity")
+        config["toolsets"]["notes-tools"].append("authorize_session")
     else:
         config["toolsets"]["notes-tools"].pop()
     assert tools.load_toolset("notes-tools") is None

@@ -90,10 +90,9 @@ def _resolve_date(expression: str, *, today: date) -> tuple[date, str]:
     offset_match = re.fullmatch(r"in (\d{1,3}) (day|days|week|weeks)", normalized)
     if offset_match:
         count = int(offset_match.group(1))
-        if count > 365:
+        days = count * (7 if offset_match.group(2).startswith("week") else 1)
+        if days > 365:
             raise ValueError("relative offsets cannot exceed 365 days")
-        unit = offset_match.group(2)
-        days = count * (7 if unit.startswith("week") else 1)
         return today + timedelta(days=days), normalized
 
     weekday_match = re.fullmatch(
@@ -280,39 +279,38 @@ def resolve_reporting_period(expression: str) -> str:
             )
         if normalized == "rolling 12 months":
             start = _subtract_months(today.replace(day=1), 11)
-            end, grain = today, "month"
+            end = today
         elif normalized == "previous calendar year":
             start = date(today.year - 1, 1, 1)
-            end, grain = date(today.year - 1, 12, 31), "month"
+            end = date(today.year - 1, 12, 31)
         elif normalized == "this year":
-            start, end, grain = date(today.year, 1, 1), today, "month"
+            start, end = date(today.year, 1, 1), today
         elif normalized == "this month":
-            start, end, grain = today.replace(day=1), today, "day"
+            start, end = today.replace(day=1), today
         elif normalized == "last month":
             start = _subtract_months(today.replace(day=1), 1)
             end = today.replace(day=1) - timedelta(days=1)
-            grain = "day"
         elif normalized == "this quarter":
-            start, end, grain = _quarter_start(today), today, "month"
+            start, end = _quarter_start(today), today
         elif normalized in {"last quarter", "previous calendar quarter"}:
             current_quarter = _quarter_start(today)
             start = _subtract_months(current_quarter, 3)
-            end, grain = current_quarter - timedelta(days=1), "month"
+            end = current_quarter - timedelta(days=1)
         elif normalized == "this week":
-            start, end, grain = today - timedelta(days=today.weekday()), today, "day"
+            start, end = today - timedelta(days=today.weekday()), today
         elif match := re.fullmatch(r"last (\d{1,3}) (day|days|week|weeks)", normalized):
             count = int(match.group(1))
-            if count < 1 or count > 365:
-                raise ValueError("reporting periods must be between 1 and 365 days")
             days = count * (7 if match.group(2).startswith("week") else 1)
+            limit = min(365, settings.analytics_max_range_days)
+            if not 1 <= days <= limit:
+                raise ValueError(f"reporting periods must be between 1 and {limit} days")
             start, end = today - timedelta(days=days - 1), today
-            grain = "day" if days <= 31 else "month"
         elif match := re.fullmatch(r"last (\d{1,2}) (month|months)", normalized):
             count = int(match.group(1))
             if count < 1 or count > 24:
                 raise ValueError("reporting periods must be between 1 and 24 months")
             start = _subtract_months(today.replace(day=1), count - 1)
-            end, grain = today, "month"
+            end = today
         elif match := re.fullmatch(
             r"(\d{4}-\d{2}-\d{2})\s+to\s+(\d{4}-\d{2}-\d{2})",
             normalized,
@@ -322,18 +320,22 @@ def resolve_reporting_period(expression: str) -> str:
             )
             if end < start:
                 raise ValueError("reporting end date must not be before its start date")
-            grain = "day" if (end - start).days <= 31 else "month"
         else:
             raise ValueError(
                 "use last N days/weeks/months, last month/quarter, "
                 "this week/month/quarter/year, rolling 12 months, "
                 "previous calendar year, or an ISO date range"
             )
+        inclusive_days = (end - start).days + 1
+        if inclusive_days > settings.analytics_max_range_days:
+            raise ValueError(
+                f"reporting periods cannot exceed {settings.analytics_max_range_days} days"
+            )
         return _result(
             "resolved",
             start_date=start.isoformat(),
             end_date=end.isoformat(),
-            grain=grain,
+            grain="day" if inclusive_days <= 31 else "month",
             interpretation=normalized,
         )
     except ValueError as error:

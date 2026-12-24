@@ -16,8 +16,12 @@ tools:
     source: alloydb-dispatch
     description: Private scanner and worker. No caller supplied actor or effects.
     parameters:
-      - {name: operation, type: string, description: Scanner or worker operation}
-      - {name: payload, type: string, description: A limit or an opaque delivery ID}
+      - {name: operation, type: string, description: "scan or work"}
+      - name: payload
+        type: string
+        description: >
+          JSON text. Use {"limit":10} for scan (1 to 20 jobs) and {"job_id":"<uuid>"}
+          for work. The job UUID stays the same across delivery attempts.
     statement: >
       SELECT public.dispatch_command($1::text, $2::jsonb)::text AS result;
 

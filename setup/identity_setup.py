@@ -20,18 +20,12 @@ from google.auth.transport.requests import AuthorizedSession
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from productivity_intelligence.config_values import boolean  # noqa: E402
 from setup.cloud_guard import require_cloud_approval  # noqa: E402
 from setup.env_values import bounded_integer, required  # noqa: E402
 
 API = "https://identitytoolkit.googleapis.com"
 BINDING = "app_membership_id"
-
-
-def boolean(name: str) -> bool:
-    value = required(name).lower()
-    if value not in {"true", "false"}:
-        raise ValueError(f"{name} must be true or false")
-    return value == "true"
 
 
 def _response(response: requests.Response) -> dict[str, Any]:
@@ -126,7 +120,10 @@ def configure(*, apply: bool) -> dict[str, object]:
     }:
         raise ValueError("Identity claim names must be distinct and non-reserved")
     owner = {tenant_key: str(UUID(required("DEFAULT_TENANT_ID"))), role_key: "owner"}
-    controlled_registration = boolean("IDENTITY_CONTROLLED_REGISTRATION")
+    controlled_registration = boolean(
+        "ENABLE_IDENTITY_CONTROLLED_REGISTRATION",
+        os.getenv("ENABLE_IDENTITY_CONTROLLED_REGISTRATION", ""),
+    )
     before_create_url = os.getenv("IDENTITY_BEFORE_CREATE_URL", "").strip()
     min_password_length = bounded_integer("IDENTITY_PASSWORD_MIN_LENGTH", 6, 30)
     max_password_length = bounded_integer("IDENTITY_PASSWORD_MAX_LENGTH", 6, 4096)

@@ -548,7 +548,7 @@ BUILD_TAG=approved REPO_ROOT="$PWD" PYTHON_BIN=offline_gate
 ASSISTANT_SERVICE_NAME=app PROJECT_ID=test-project REGION=us-central1
 candidate_target() { echo "app-001 https://candidate---app.run.app"; }
 offline_gate() {
-  [[ "$*" == "-P -m setup.stage_gate --bundle . --run-id 22 --percent "* ]]
+  [[ "$*" == "-P -m setup.rollout_stage_gate --bundle . --run-id 22 --percent "* ]]
   [[ "$*" == *"--commit approved --revision app-001"* ]]
   if [[ "${!#}" == --post ]]; then
     echo post >> steps
@@ -719,7 +719,7 @@ def test_production_deploy_and_provision_require_and_bind_web_key_secret():
         in common
     )
     assert (
-        "IDENTITY_CONTROLLED_REGISTRATION=true requires an HTTPS IDENTITY_BEFORE_CREATE_URL"
+        "ENABLE_IDENTITY_CONTROLLED_REGISTRATION=true requires an HTTPS IDENTITY_BEFORE_CREATE_URL"
         in common
     )
 
@@ -748,7 +748,7 @@ def test_common_validate_config_enforces_web_key_secret_and_hook_url(tmp_path):
         "LOAD_TEST_P99_LIMIT_SECONDS": "10", "LOAD_TEST_MAX_ERROR_RATE_PERCENT": "1",
         "LOAD_TEST_FIXTURE_EVENTS": "1000000", "BOOTSTRAP_IDP_SUBJECT": "real-uid",
         "IDENTITY_PLATFORM_WEB_API_KEY_SECRET": "",
-        "IDENTITY_CONTROLLED_REGISTRATION": "true",
+        "ENABLE_IDENTITY_CONTROLLED_REGISTRATION": "true",
         "IDENTITY_BEFORE_CREATE_URL": "https://example.invalid/before-create",
         "IDENTITY_PASSWORD_MIN_LENGTH": "12", "IDENTITY_PASSWORD_MAX_LENGTH": "128",
         "PYTHON_BIN": Path(sys.executable).as_posix(),

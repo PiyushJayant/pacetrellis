@@ -1,12 +1,11 @@
 """Read owner-scoped note evidence without promoting snippets into trusted memory."""
 
-import os
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
 
-from productivity_intelligence.api_types import ApiModel, PositiveId
+from productivity_intelligence.api_types import ApiModel, BrowserId
 from productivity_intelligence.config import settings
 from productivity_intelligence.identity import require_identity
 from productivity_intelligence.runtime_store import StorageUnavailable, execute
@@ -22,7 +21,7 @@ class Search(BaseModel):
 
 
 class Match(ApiModel):
-    note_id: PositiveId
+    note_id: BrowserId
     title: str = Field(max_length=180)
     excerpt: str = Field(max_length=300)
     created_at: AwareDatetime
@@ -43,7 +42,7 @@ async def _search(body: Search) -> list[dict]:
             raise PermissionError
     except (RuntimeError, PermissionError):
         raise HTTPException(403, "Note search access denied.") from None
-    if body.semantic and os.getenv("ENABLE_CONTEXT_EMBEDDINGS") != "true":
+    if body.semantic and not settings.enable_context_embeddings:
         raise HTTPException(403, "Semantic context search is disabled.")
     try:
         result = await execute("context_search", body.model_dump())

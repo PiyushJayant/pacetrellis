@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from setup.init_env import SECRET_KEYS, initialize, rotate_secret, sync_missing
+import pytest
+
+from setup.init_env import RENAMED_SETTINGS, SECRET_KEYS, initialize, rotate_secret, sync_missing
 
 
 def test_initializer_creates_one_complete_env_with_unique_secrets(tmp_path: Path):
@@ -33,6 +35,27 @@ def test_initializer_creates_one_complete_env_with_unique_secrets(tmp_path: Path
     secrets = [values[key] for key in SECRET_KEYS]
     assert len(set(secrets)) == len(SECRET_KEYS)
     assert all(len(value) >= 24 and "change-me" not in value for value in secrets)
+
+
+@pytest.mark.parametrize("previous,current", RENAMED_SETTINGS.items())
+def test_sync_never_replaces_renamed_values_with_defaults(tmp_path, previous, current):
+    template, target = tmp_path / ".env.example", tmp_path / ".env"
+    template.write_text(f"{current}=default\n", encoding="utf8")
+    target.write_text(f"{previous}=operator-choice\n", encoding="utf8")
+    before = target.read_bytes()
+    with pytest.raises(ValueError, match=current):
+        sync_missing(template=template, target=target)
+    assert target.read_bytes() == before
+    assert f"{current}=" in Path(".env.example").read_text(encoding="utf8")
+
+
+def test_sync_preserves_explicit_replacement_if_legacy_key_remains(tmp_path):
+    template, target = tmp_path / ".env.example", tmp_path / ".env"
+    template.write_text("APP_DB_USER=default\n", encoding="utf8")
+    target.write_text("ALLOYDB_USER=former\nAPP_DB_USER=current\n", encoding="utf8")
+    before = target.read_bytes()
+    sync_missing(template=template, target=target)
+    assert target.read_bytes() == before
 
 
 def test_rotate_secret_changes_only_the_selected_secret(tmp_path: Path):

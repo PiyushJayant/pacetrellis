@@ -23,6 +23,7 @@ def test_offline_command_is_inert_and_ignores_environment(monkeypatch, capsys):
     main()
     result = json.loads(capsys.readouterr().out)
     assert result == plan(**ARGS)
+    assert result["mode"] == "plan" and result["cloud_accessed"] is False
     assert result["requires_cloud_approval"] and not result["cloud_change_performed"]
     service = result["service"]
     assert not service["allow_unauthenticated"] and service["min_instances"] == 0
@@ -37,7 +38,8 @@ def test_offline_command_is_inert_and_ignores_environment(monkeypatch, capsys):
     assert not private["allow_unauthenticated"] and private["min_instances"] == 0
     assert private["dockerfile"] == "Dockerfile.dispatch-toolbox"
     assert private["database"]["group"] == "productivity_dispatch"
-    assert private["database"]["password_secret_setting"] == "DISPATCH_DB_PASSWORD"
+    assert private["database"]["password_runtime_setting"] == "DISPATCH_DB_PASSWORD"
+    assert private["database"]["password_secret_id_setting"] == "DISPATCH_DB_SECRET"
     assert private["url"] == env["TOOLBOX_URL"]
     assert {
         "resource": private["url"],
@@ -104,6 +106,7 @@ def test_deploy_full_does_not_apply_optional_worker_plan():
 
 
 @pytest.mark.parametrize("override", [
+    {"queue": "_jobs"}, {"queue": "-jobs"}, {"queue": ""},
     {"project": "bad"}, {"region": "us"}, {"queue": "../../"}, {"queue": "x" * 101},
     {"url": "http://invalid.run.app"}, {"url": ARGS["toolbox_url"]},
     {"url": "https://worker.run.app/scan"}, {"toolbox_url": "https://toolbox.run.app?token=x"},

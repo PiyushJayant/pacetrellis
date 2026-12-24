@@ -152,3 +152,49 @@ def test_identity_configuration_fails_closed(monkeypatch):
         )
     with pytest.raises(ValueError, match="DEFAULT_TENANT_ID"):
         reload_config(monkeypatch, DEFAULT_TENANT_ID="not-a-uuid")
+
+
+
+@pytest.mark.parametrize("name,value", [
+    ("APP_MODE", "FULL"), ("APP_MODE", " full "),
+    ("AUTH_MODE", "DISABLED"), ("ANALYTICS_BACKEND", "Federated"),
+    ("ENABLE_STRUCTURED_LOGGING", "True"), ("ENABLE_REQUEST_LOGGING", "FALSE"),
+    ("ENABLE_CONTEXT_EMBEDDINGS", "1"), ("ENABLE_CONTEXT_EMBEDDINGS", " false"),
+    ("DEFAULT_TIMEZONE", "Not/AZone"), ("DEFAULT_TIMEZONE", "/etc/localtime"),
+])
+def test_runtime_requires_exact_setting_values(monkeypatch, name, value):
+    monkeypatch.setenv(name, value)
+    with pytest.raises(ValueError, match=name):
+        config.Settings.from_env()
+
+
+@pytest.mark.parametrize("value", ["", "-1", ".3", "1.", "2.0000000000000001", "1e-1",
+                                   "NaN", "inf", "+1", "3", "1_0"])
+def test_temperature_rejects_non_decimal_or_out_of_range_input(monkeypatch, value):
+    monkeypatch.setenv("MODEL_TEMPERATURE", value)
+    with pytest.raises(ValueError, match="MODEL_TEMPERATURE"):
+        config.Settings.from_env()
+
+
+@pytest.mark.parametrize("value", ["0", "0.1", "2.0"])
+def test_runtime_accepts_supported_values(monkeypatch, value):
+    monkeypatch.setenv("LOG_LEVEL", "info")
+    monkeypatch.setenv("DEFAULT_TIMEZONE", "America/Argentina/Buenos_Aires")
+    monkeypatch.setenv("MODEL_TEMPERATURE", value)
+    settings = config.Settings.from_env()
+    assert settings.log_level == "INFO" and settings.model_temperature == float(value)
+    assert settings.default_timezone == "America/Argentina/Buenos_Aires"
+
+
+@pytest.mark.parametrize("profile", ["demo", "production", "staging"])
+@pytest.mark.parametrize("value", [
+    "x" * 31, "your-" + "x" * 32, "replace-" + "x" * 32, "x" * 32 + "CHANGE-ME", " " + "x" * 32,
+])
+def test_runtime_rejects_short_or_template_keys(monkeypatch, value, profile):
+    monkeypatch.setenv("AUTH_MODE", "identity_platform")
+    monkeypatch.setenv("ENVIRONMENT", profile)
+    monkeypatch.setenv("COST_PROFILE", profile)
+    monkeypatch.setenv("PSEUDONYMIZATION_KEY", value)
+    with pytest.raises(ValueError, match="PSEUDONYMIZATION_KEY") as exc:
+        config.Settings.from_env()
+    assert value not in str(exc.value)

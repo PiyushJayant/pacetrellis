@@ -1,6 +1,5 @@
 """Only the signed-in owner can explicitly save typed memory."""
 
-import asyncio
 from dataclasses import replace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -9,7 +8,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from productivity_intelligence import artifact_store, memory_api
+from productivity_intelligence import memory_api
 from productivity_intelligence.identity import RequestIdentity, identity_scope
 
 ACTOR = RequestIdentity(uuid4(), uuid4(), "uid", "issuer", "member")
@@ -86,28 +85,3 @@ def test_role_and_storage_validation(client):
     result = api.get(PATH)
     assert result.status_code == 503
     assert "unsafe" not in result.text
-
-
-def test_search_filters_by_approval_expiry_and_relevance(client, monkeypatch):
-    store = AsyncMock(return_value={"memories": [ROW]})
-    monkeypatch.setattr(artifact_store, "execute", store)
-    service = artifact_store.ScopedMemoryService()
-
-    def search(text):
-        return asyncio.run(
-            service.search_memory(
-                app_name="productivity_intelligence", user_id=str(ACTOR.subject_id), query=text
-            )
-        ).memories
-
-    assert search("unrelated") == []
-    store.assert_not_called()
-    assert len(search("Translate a private document")) == 1
-    store.assert_awaited_once_with("memory_search", {"topics": ["language"]})
-    assert search("schedule") == []
-    for change in (
-        {"kind": "inference", "source": "user_observations"},
-        {"expires_at": "2000-01-01T00:00:00Z"},
-    ):
-        store.return_value = {"memories": [{**ROW, **change}]}
-        assert search("language") == []

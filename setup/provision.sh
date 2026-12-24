@@ -39,7 +39,7 @@ PROJECT_NUMBER="$(gcloud projects describe "${PROJECT_ID}" --format='value(proje
   echo "Error: project or billing account identity is missing." >&2
   exit 1
 }
-IFS=',' read -r -a budget_thresholds <<<"${BUDGET_THRESHOLDS}"
+IFS=',' read -r -a budget_thresholds <<<"${BUDGET_THRESHOLD_FRACTIONS}"
 budget_resource="$(gcloud billing budgets list --billing-account="${BILLING_ACCOUNT}" \
   --format=json | "${PYTHON_BIN}" -I -B "${SCRIPT_DIR}/teardown_inventory.py" provision-budget \
   "${BILLING_ACCOUNT}" "${PROJECT_ID}" "${PROJECT_NUMBER}" "${BUDGET_NAME}")"

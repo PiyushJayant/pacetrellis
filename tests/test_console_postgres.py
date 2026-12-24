@@ -1,17 +1,14 @@
 """Read the owner console via the private command on disposable PostgreSQL."""
 
 import json
-import os
 from datetime import datetime, timedelta
 
 import pytest
 from test_release_postgres import OWNER, TENANT, add_member_and_tenant, operational_database
-from test_task_goal_postgres import call, key, plan, scalar, task
-from test_workflow_postgres import definition, workflow
+from test_task_goals_postgres import call, key, plan, scalar, task
+from test_workflows_postgres import definition, workflow
 
-pytestmark = pytest.mark.skipif(
-    not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL"
-)
+pytestmark = pytest.mark.postgres
 
 
 def overview(db, *, owner=OWNER, tenant=TENANT, op="console_overview", **payload):

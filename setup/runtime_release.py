@@ -11,9 +11,10 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Never
 
+from setup.candidate_probe import PATHS, PROBE_VERSION, release_manifest
 from setup.dr_contract import RESOURCE_ID
+from setup.env_values import probe_max_read_latency_ms
 from setup.migration_runner import discover_migrations, migration_manifest_sha256
-from setup.runtime_probe import PATHS, PROBE_VERSION, release_manifest
 
 
 def _require(condition: bool) -> None:
@@ -77,7 +78,7 @@ def _probe(path: Path | bytes, revision: str, commit: str, now: datetime) -> Non
     _require(data["cloud_change_performed"] is False)
     _require(data["passed"] is True and data["failure"] is None)
     limit = data["latency_limit_ms"]
-    ceiling = min(5000, int(os.getenv("MONITORING_P95_LATENCY_MS", "2000")))
+    ceiling = probe_max_read_latency_ms()
     _require(type(limit) is int and 0 < limit <= ceiling)
     _require(data["paths"] == list(PATHS) and isinstance(data["checks"], list))
     for expected, check in zip(PATHS, data["checks"], strict=True):

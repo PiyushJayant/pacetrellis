@@ -85,11 +85,14 @@ if [[ "${ACTION}" =~ ^(build|full|toolbox|migrate|assistant|bootstrap-assistant|
 else
   BUILD_TAG="not-required"
 fi
+image_names="$("${PYTHON_BIN}" -I -B -S "${REPO_ROOT}/productivity_intelligence/resource_names.py")"
+read -r assistant_name toolbox_name migration_name dispatch_toolbox_name <<<"${image_names}"
+[[ -n "${dispatch_toolbox_name}" ]] || exit 1
 IMAGE_ROOT="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}"
-ASSISTANT_IMAGE="${IMAGE_ROOT}/${ASSISTANT_SERVICE_NAME}:${BUILD_TAG}"
-TOOLBOX_IMAGE="${IMAGE_ROOT}/${TOOLBOX_SERVICE_NAME}:${BUILD_TAG}"
-MIGRATION_IMAGE="${IMAGE_ROOT}/${MIGRATION_JOB_NAME}:${BUILD_TAG}"
-DISPATCH_TOOLBOX_IMAGE="${IMAGE_ROOT}/${TOOLBOX_SERVICE_NAME}-dispatch:${BUILD_TAG}"
+ASSISTANT_IMAGE="${IMAGE_ROOT}/${assistant_name}:${BUILD_TAG}"
+TOOLBOX_IMAGE="${IMAGE_ROOT}/${toolbox_name}:${BUILD_TAG}"
+MIGRATION_IMAGE="${IMAGE_ROOT}/${migration_name}:${BUILD_TAG}"
+DISPATCH_TOOLBOX_IMAGE="${IMAGE_ROOT}/${dispatch_toolbox_name}:${BUILD_TAG}"
 
 image_exists() {
   gcloud artifacts docker images describe "$1" --project="${PROJECT_ID}" \
@@ -181,11 +184,11 @@ deploy_toolbox() {
     --service-account="${TOOLBOX_SA}" --no-allow-unauthenticated --port=5000 \
     --cpu="${TOOLBOX_CPU}" --memory="${TOOLBOX_MEMORY}" \
     --min="${TOOLBOX_MIN_INSTANCES}" --max="${TOOLBOX_MAX_INSTANCES}" \
-    --concurrency="${TOOLBOX_CONCURRENCY}" --timeout="${TOOLBOX_TIMEOUT}" \
+    --concurrency="${TOOLBOX_CONCURRENCY}" --timeout="${TOOLBOX_TIMEOUT_SECONDS}s" \
     --cpu-throttling --labels="${RESOURCE_LABELS}" \
     --network="${VPC_NETWORK}" --subnet="${VPC_SUBNET}" \
     --vpc-egress=private-ranges-only \
-    --set-env-vars="GOOGLE_CLOUD_PROJECT=${PROJECT_ID},ALLOYDB_REGION=${ALLOYDB_REGION},ALLOYDB_CLUSTER=${ALLOYDB_CLUSTER},ALLOYDB_INSTANCE=${ALLOYDB_INSTANCE},ALLOYDB_IP_TYPE=${ALLOYDB_IP_TYPE},ALLOYDB_DATABASE=${ALLOYDB_DATABASE},ALLOYDB_USER=${ALLOYDB_USER},EMBEDDING_MODEL=${EMBEDDING_MODEL},DEFAULT_PAGE_SIZE=${DEFAULT_PAGE_SIZE},DEFAULT_TIMEZONE=${DEFAULT_TIMEZONE}" \
+    --set-env-vars="GOOGLE_CLOUD_PROJECT=${PROJECT_ID},ALLOYDB_REGION=${ALLOYDB_REGION},ALLOYDB_CLUSTER=${ALLOYDB_CLUSTER},ALLOYDB_INSTANCE=${ALLOYDB_INSTANCE},ALLOYDB_IP_TYPE=${ALLOYDB_IP_TYPE},ALLOYDB_DATABASE=${ALLOYDB_DATABASE},ALLOYDB_USER=${APP_DB_USER},EMBEDDING_MODEL=${EMBEDDING_MODEL},DEFAULT_PAGE_SIZE=${DEFAULT_PAGE_SIZE},DEFAULT_TIMEZONE=${DEFAULT_TIMEZONE}" \
     --set-secrets="ALLOYDB_PASSWORD=${APP_DB_SECRET}:${app_secret_version}"
 
   gcloud run services add-iam-policy-binding "${TOOLBOX_SERVICE_NAME}" \
@@ -209,9 +212,9 @@ run_migration() {
     --cpu="${MIGRATION_CPU}" --memory="${MIGRATION_MEMORY}" \
     --labels="${RESOURCE_LABELS}" \
     --command=python --args=-m,setup.migrate \
-    --set-env-vars="GOOGLE_CLOUD_PROJECT=${PROJECT_ID},APPROVED_JOB_SCOPE=${PROJECT_ID}/${MIGRATION_JOB_NAME}/migrate,ALLOYDB_INSTANCE_URI=${instance_uri},ALLOYDB_DATABASE=${ALLOYDB_DATABASE},ADMIN_DB_USER=${ADMIN_DB_USER},ALLOYDB_USER=${ALLOYDB_USER},ANALYTICS_DB_USER=${ANALYTICS_DB_USER},PRIVACY_DB_USER=${PRIVACY_DB_USER},CDC_DB_USER=${CDC_DB_USER},EMBEDDING_MODEL=${EMBEDDING_MODEL},EMBEDDING_DIMENSIONS=${EMBEDDING_DIMENSIONS},SEED_DEMO=${SEED_DEMO},TAXONOMY_VERSION=${TAXONOMY_VERSION},AUTH_MODE=${AUTH_MODE},IDENTITY_PLATFORM_PROJECT_ID=${IDENTITY_PLATFORM_PROJECT_ID},DEFAULT_TENANT_ID=${DEFAULT_TENANT_ID},DEMO_SUBJECT_ID=${DEMO_SUBJECT_ID},BOOTSTRAP_IDP_SUBJECT=${BOOTSTRAP_IDP_SUBJECT},ANALYTICS_QUERY_TIMEOUT_SECONDS=${ANALYTICS_QUERY_TIMEOUT_SECONDS},DATASTREAM_PUBLICATION=${DATASTREAM_PUBLICATION},DATASTREAM_REPLICATION_SLOT=${DATASTREAM_REPLICATION_SLOT},DATASTREAM_SOURCE_SCHEMA=${DATASTREAM_SOURCE_SCHEMA},DATASTREAM_SOURCE_TABLE=${DATASTREAM_SOURCE_TABLE}" \
+    --set-env-vars="GOOGLE_CLOUD_PROJECT=${PROJECT_ID},APPROVED_JOB_SCOPE=${PROJECT_ID}/${MIGRATION_JOB_NAME}/migrate,ALLOYDB_INSTANCE_URI=${instance_uri},ALLOYDB_DATABASE=${ALLOYDB_DATABASE},ADMIN_DB_USER=${ADMIN_DB_USER},APP_DB_USER=${APP_DB_USER},ANALYTICS_DB_USER=${ANALYTICS_DB_USER},PRIVACY_DB_USER=${PRIVACY_DB_USER},CDC_DB_USER=${CDC_DB_USER},EMBEDDING_MODEL=${EMBEDDING_MODEL},EMBEDDING_DIMENSIONS=${EMBEDDING_DIMENSIONS},SEED_DEMO=${SEED_DEMO},TAXONOMY_VERSION=${TAXONOMY_VERSION},AUTH_MODE=${AUTH_MODE},IDENTITY_PLATFORM_PROJECT_ID=${IDENTITY_PLATFORM_PROJECT_ID},DEFAULT_TENANT_ID=${DEFAULT_TENANT_ID},DEMO_SUBJECT_ID=${DEMO_SUBJECT_ID},BOOTSTRAP_IDP_SUBJECT=${BOOTSTRAP_IDP_SUBJECT},ANALYTICS_QUERY_TIMEOUT_SECONDS=${ANALYTICS_QUERY_TIMEOUT_SECONDS},DATASTREAM_PUBLICATION=${DATASTREAM_PUBLICATION},DATASTREAM_REPLICATION_SLOT=${DATASTREAM_REPLICATION_SLOT},DATASTREAM_SOURCE_SCHEMA=${DATASTREAM_SOURCE_SCHEMA},DATASTREAM_SOURCE_TABLE=${DATASTREAM_SOURCE_TABLE}" \
     --set-secrets="ADMIN_DB_PASSWORD=${ADMIN_DB_SECRET}:${admin_version},APP_DB_PASSWORD=${APP_DB_SECRET}:${app_version},ANALYTICS_DB_PASSWORD=${ANALYTICS_DB_SECRET}:${analytics_version},PRIVACY_DB_PASSWORD=${PRIVACY_DB_SECRET}:${privacy_version},CDC_DB_PASSWORD=${CDC_DB_SECRET}:${cdc_version}" \
-    --max-retries=0 --task-timeout="${MIGRATION_TIMEOUT}s"
+    --max-retries=0 --task-timeout="${MIGRATION_TIMEOUT_SECONDS}s"
   gcloud run jobs execute "${MIGRATION_JOB_NAME}" --region="${REGION}" \
     --project="${PROJECT_ID}" --wait
 }
@@ -242,16 +245,32 @@ ensure_scheduler_job() {
   fi
 }
 
+remove_owned_jobs() {
+  local scope="$1" job schedulers jobs=""
+  export PROJECT_ID SCHEDULER_SA LIFECYCLE_SA
+  local -a guard=("${PYTHON_BIN}" -I -B -S "${SCRIPT_DIR}/job_ownership.py")
+  schedulers="$(gcloud scheduler jobs list --location="${REGION}" --project="${PROJECT_ID}" \
+    --format=json | "${guard[@]}" scheduler "${scope}")" || return 1
+  if [[ "${scope}" == lifecycle ]]; then
+    jobs="$(gcloud run jobs list --region="${REGION}" --project="${PROJECT_ID}" \
+      --format=json | "${guard[@]}" run lifecycle)" || return 1
+  fi
+  while IFS= read -r job; do
+    [[ -n "${job}" ]] || continue
+    gcloud scheduler jobs delete "${job}" --location="${REGION}" \
+      --project="${PROJECT_ID}" --quiet || return 1
+  done <<<"${schedulers}"
+  while IFS= read -r job; do
+    [[ -n "${job}" ]] || continue
+    gcloud run jobs delete "${job}" --region="${REGION}" \
+      --project="${PROJECT_ID}" --quiet || return 1
+  done <<<"${jobs}"
+}
+
 deploy_lifecycle_automation() {
-  local action job_name scheduler_job additional_instances=""
+  local action job_name additional_instances=""
   if [[ "${ENABLE_SCHEDULED_LIFECYCLE}" != "true" ]]; then
-    for action in resume suspend; do
-      scheduler_job="${LIFECYCLE_JOB_NAME}-${action}"
-      gcloud scheduler jobs delete "${scheduler_job}" --location="${REGION}" \
-        --project="${PROJECT_ID}" --quiet >/dev/null 2>&1 || true
-      gcloud run jobs delete "${scheduler_job}" --region="${REGION}" \
-        --project="${PROJECT_ID}" --quiet >/dev/null 2>&1 || true
-    done
+    remove_owned_jobs lifecycle || return 1
     echo "[SKIP] Scheduled lifecycle automation is disabled in .env."
     return
   fi
@@ -261,7 +280,7 @@ deploy_lifecycle_automation() {
   fi
 
   for action in resume suspend; do
-    job_name="${LIFECYCLE_JOB_NAME}-${action}"
+    job_name="${LIFECYCLE_JOB_PREFIX}-${action}"
     gcloud run jobs deploy "${job_name}" --image="${MIGRATION_IMAGE}" \
       --region="${REGION}" --project="${PROJECT_ID}" \
       --service-account="${LIFECYCLE_SA}" --command=python \
@@ -273,10 +292,10 @@ deploy_lifecycle_automation() {
       --project="${PROJECT_ID}" --member="serviceAccount:${SCHEDULER_SA}" \
       --role=roles/run.invoker --quiet >/dev/null
   done
-  ensure_scheduler_job "${LIFECYCLE_JOB_NAME}-resume" \
-    "${LIFECYCLE_JOB_NAME}-resume" "${LIFECYCLE_RESUME_CRON}"
-  ensure_scheduler_job "${LIFECYCLE_JOB_NAME}-suspend" \
-    "${LIFECYCLE_JOB_NAME}-suspend" "${LIFECYCLE_SUSPEND_CRON}"
+  ensure_scheduler_job "${LIFECYCLE_JOB_PREFIX}-resume" \
+    "${LIFECYCLE_JOB_PREFIX}-resume" "${LIFECYCLE_RESUME_CRON}"
+  ensure_scheduler_job "${LIFECYCLE_JOB_PREFIX}-suspend" \
+    "${LIFECYCLE_JOB_PREFIX}-suspend" "${LIFECYCLE_SUSPEND_CRON}"
   echo "[OK] Scheduled AlloyDB lifecycle automation configured."
 }
 
@@ -307,8 +326,7 @@ deploy_privacy_job() {
     ensure_scheduler_job "${scheduler_job}" "${PRIVACY_JOB_NAME}" \
       "${PRIVACY_RETENTION_CRON}" "${PRIVACY_TIMEZONE}"
   else
-    gcloud scheduler jobs delete "${scheduler_job}" --location="${REGION}" \
-      --project="${PROJECT_ID}" --quiet >/dev/null 2>&1 || true
+    remove_owned_jobs privacy || return 1
     echo "[SKIP] Scheduled privacy retention is disabled in .env."
   fi
 }
@@ -336,7 +354,7 @@ ensure_bigquery_connection() (
   [[ "${ANALYTICS_OPERATION:-}" == shadow &&
      "${ANALYTICS_CONNECTION_USER:-}" =~ ^reporting_[a-z0-9_]{1,53}$ &&
      "${ANALYTICS_CONNECTION_USER}" != "${ADMIN_DB_USER}" &&
-     "${ANALYTICS_CONNECTION_USER}" != "${ALLOYDB_USER}" &&
+     "${ANALYTICS_CONNECTION_USER}" != "${APP_DB_USER}" &&
      "${ANALYTICS_CONNECTION_USER}" != "${ANALYTICS_DB_USER}" &&
      "${ANALYTICS_CONNECTION_USER}" != "${PRIVACY_DB_USER}" &&
      "${ANALYTICS_CONNECTION_USER}" != "${CDC_DB_USER}" &&
@@ -456,8 +474,8 @@ deploy_assistant() {
   local web_key_version web_key_secret=""
   local -a traffic_args=(--tag=candidate)
   local budget_env="" key value
-  case "${ENABLE_CONTEXT_EMBEDDINGS:-false}" in
-    true|false) budget_env=",ENABLE_CONTEXT_EMBEDDINGS=${ENABLE_CONTEXT_EMBEDDINGS:-false}" ;;
+  case "${ENABLE_CONTEXT_EMBEDDINGS-false}" in
+    true|false) budget_env=",ENABLE_CONTEXT_EMBEDDINGS=${ENABLE_CONTEXT_EMBEDDINGS-false}" ;;
     *) echo "Invalid ENABLE_CONTEXT_EMBEDDINGS" >&2; return 1 ;;
   esac
   if [[ -n "${ANALYTICS_SCAN_BYTES_PER_DAY:-}" ]]; then
@@ -525,10 +543,10 @@ deploy_assistant() {
     --service-account="${ASSISTANT_SA}" \
     --cpu="${ASSISTANT_CPU}" --memory="${ASSISTANT_MEMORY}" \
     --min="${ASSISTANT_MIN_INSTANCES}" --max="${ASSISTANT_MAX_INSTANCES}" \
-    --concurrency="${ASSISTANT_CONCURRENCY}" --timeout="${ASSISTANT_TIMEOUT}" \
+    --concurrency="${ASSISTANT_CONCURRENCY}" --timeout="${ASSISTANT_TIMEOUT_SECONDS}s" \
     --cpu-throttling --labels="${RESOURCE_LABELS}" \
     "${traffic_args[@]}" \
-    --set-env-vars="APP_MODE=${APP_MODE},GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=${VERTEX_LOCATION},REGION=${REGION},GOOGLE_GENAI_USE_VERTEXAI=${GOOGLE_GENAI_USE_VERTEXAI},MODEL=${MODEL},EMBEDDING_MODEL=${EMBEDDING_MODEL},TOOLBOX_URL=${toolbox_url},TOOLBOX_AUDIENCE=${toolbox_url},ENVIRONMENT=${ENVIRONMENT},COST_PROFILE=${COST_PROFILE},BIGQUERY_DATASET=${BIGQUERY_DATASET},BIGQUERY_ANALYTICS_PROCEDURE=${BIGQUERY_ANALYTICS_PROCEDURE},ANALYTICS_BACKEND=${ANALYTICS_BACKEND},BIGQUERY_NATIVE_TVF=${BIGQUERY_NATIVE_TVF},ANALYTICS_RETRY_ATTEMPTS=${ANALYTICS_RETRY_ATTEMPTS},ANALYTICS_RETRY_BASE_SECONDS=${ANALYTICS_RETRY_BASE_SECONDS},ANALYTICS_RETRY_MAX_SECONDS=${ANALYTICS_RETRY_MAX_SECONDS},PRIVACY_RETENTION_DAYS=${PRIVACY_RETENTION_DAYS},ROUTER_MAX_OUTPUT_TOKENS=${ROUTER_MAX_OUTPUT_TOKENS},ROUTER_THINKING_BUDGET=${ROUTER_THINKING_BUDGET},SPECIALIST_MAX_OUTPUT_TOKENS=${SPECIALIST_MAX_OUTPUT_TOKENS},SPECIALIST_THINKING_BUDGET=${SPECIALIST_THINKING_BUDGET},ANALYTICS_MAX_OUTPUT_TOKENS=${ANALYTICS_MAX_OUTPUT_TOKENS},ANALYTICS_THINKING_BUDGET=${ANALYTICS_THINKING_BUDGET},ANALYTICS_MAX_RANGE_DAYS=${ANALYTICS_MAX_RANGE_DAYS},ANALYTICS_QUERY_TIMEOUT_SECONDS=${ANALYTICS_QUERY_TIMEOUT_SECONDS},ANALYTICS_MAX_BYTES_BILLED=${ANALYTICS_MAX_BYTES_BILLED},AGENT_CONTEXT_MAX_EVENTS=${AGENT_CONTEXT_MAX_EVENTS}${budget_env},MODEL_TEMPERATURE=${MODEL_TEMPERATURE},DEFAULT_TIMEZONE=${DEFAULT_TIMEZONE},DEFAULT_PAGE_SIZE=${DEFAULT_PAGE_SIZE},LOG_LEVEL=${LOG_LEVEL},STRUCTURED_LOGGING=${STRUCTURED_LOGGING},ENABLE_REQUEST_LOGGING=${ENABLE_REQUEST_LOGGING},REQUEST_ID_HEADER=${REQUEST_ID_HEADER},AUTH_MODE=${AUTH_MODE},IDENTITY_PLATFORM_PROJECT_ID=${IDENTITY_PLATFORM_PROJECT_ID},IDENTITY_PLATFORM_TENANT_ID=${IDENTITY_PLATFORM_TENANT_ID:-},IDENTITY_TENANT_CLAIM=${IDENTITY_TENANT_CLAIM},IDENTITY_ROLE_CLAIM=${IDENTITY_ROLE_CLAIM},DEFAULT_TENANT_ID=${DEFAULT_TENANT_ID},DEMO_SUBJECT_ID=${DEMO_SUBJECT_ID},AUTH_CLOCK_SKEW_SECONDS=${AUTH_CLOCK_SKEW_SECONDS}" \
+    --set-env-vars="APP_MODE=${APP_MODE},GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=${VERTEX_LOCATION},REGION=${REGION},GOOGLE_GENAI_USE_VERTEXAI=${GOOGLE_GENAI_USE_VERTEXAI},MODEL=${MODEL},EMBEDDING_MODEL=${EMBEDDING_MODEL},TOOLBOX_URL=${toolbox_url},TOOLBOX_AUDIENCE=${toolbox_url},ENVIRONMENT=${ENVIRONMENT},COST_PROFILE=${COST_PROFILE},BIGQUERY_DATASET=${BIGQUERY_DATASET},BIGQUERY_ANALYTICS_PROCEDURE=${BIGQUERY_ANALYTICS_PROCEDURE},ANALYTICS_BACKEND=${ANALYTICS_BACKEND},BIGQUERY_NATIVE_TVF=${BIGQUERY_NATIVE_TVF},ANALYTICS_RETRY_ATTEMPTS=${ANALYTICS_RETRY_ATTEMPTS},ANALYTICS_RETRY_BASE_SECONDS=${ANALYTICS_RETRY_BASE_SECONDS},ANALYTICS_RETRY_MAX_SECONDS=${ANALYTICS_RETRY_MAX_SECONDS},PRIVACY_RETENTION_DAYS=${PRIVACY_RETENTION_DAYS},ROUTER_MAX_OUTPUT_TOKENS=${ROUTER_MAX_OUTPUT_TOKENS},ROUTER_THINKING_BUDGET=${ROUTER_THINKING_BUDGET},SPECIALIST_MAX_OUTPUT_TOKENS=${SPECIALIST_MAX_OUTPUT_TOKENS},SPECIALIST_THINKING_BUDGET=${SPECIALIST_THINKING_BUDGET},ANALYTICS_MAX_OUTPUT_TOKENS=${ANALYTICS_MAX_OUTPUT_TOKENS},ANALYTICS_THINKING_BUDGET=${ANALYTICS_THINKING_BUDGET},ANALYTICS_MAX_RANGE_DAYS=${ANALYTICS_MAX_RANGE_DAYS},ANALYTICS_QUERY_TIMEOUT_SECONDS=${ANALYTICS_QUERY_TIMEOUT_SECONDS},ANALYTICS_MAX_BYTES_BILLED=${ANALYTICS_MAX_BYTES_BILLED},AGENT_CONTEXT_MAX_EVENTS=${AGENT_CONTEXT_MAX_EVENTS}${budget_env},MODEL_TEMPERATURE=${MODEL_TEMPERATURE},DEFAULT_TIMEZONE=${DEFAULT_TIMEZONE},DEFAULT_PAGE_SIZE=${DEFAULT_PAGE_SIZE},LOG_LEVEL=${LOG_LEVEL},ENABLE_STRUCTURED_LOGGING=${ENABLE_STRUCTURED_LOGGING},ENABLE_REQUEST_LOGGING=${ENABLE_REQUEST_LOGGING},REQUEST_ID_HEADER=${REQUEST_ID_HEADER},AUTH_MODE=${AUTH_MODE},IDENTITY_PLATFORM_PROJECT_ID=${IDENTITY_PLATFORM_PROJECT_ID},IDENTITY_PLATFORM_TENANT_ID=${IDENTITY_PLATFORM_TENANT_ID:-},IDENTITY_TENANT_CLAIM=${IDENTITY_TENANT_CLAIM},IDENTITY_ROLE_CLAIM=${IDENTITY_ROLE_CLAIM},DEFAULT_TENANT_ID=${DEFAULT_TENANT_ID},DEMO_SUBJECT_ID=${DEMO_SUBJECT_ID},AUTH_CLOCK_SKEW_SECONDS=${AUTH_CLOCK_SKEW_SECONDS}" \
     --set-secrets="PSEUDONYMIZATION_KEY=${PSEUDONYMIZATION_SECRET}:${pseudonymization_version}${web_key_secret}" || return 1
   if is_private_release_profile && [[ "${ACTION:-}" != bootstrap-assistant ]]; then
     require_assistant_baseline || return 1
@@ -731,7 +749,7 @@ remove_hosted_uptime_check() {
 
 suspend_application() {
   local confirmation active dispatch_paused_now=false
-  local -a schedulers=("${LIFECYCLE_JOB_NAME}-resume" "${LIFECYCLE_JOB_NAME}-suspend"
+  local -a schedulers=("${LIFECYCLE_JOB_PREFIX}-resume" "${LIFECYCLE_JOB_PREFIX}-suspend"
     "${PRIVACY_JOB_NAME}-retention")
   local -a dispatch_services=()
   if is_private_release_profile && [[ "${ACTION:-}" == full && "${AUTO_SUSPEND_AFTER_DEPLOY:-}" == true ]]; then
@@ -790,8 +808,8 @@ resume_application() {
     restore_assistant_public_access
   fi
   if [[ "${ENABLE_SCHEDULED_LIFECYCLE}" == "true" ]]; then
-    set_schedulers_state resume "${LIFECYCLE_JOB_NAME}-resume" \
-      "${LIFECYCLE_JOB_NAME}-suspend"
+    set_schedulers_state resume "${LIFECYCLE_JOB_PREFIX}-resume" \
+      "${LIFECYCLE_JOB_PREFIX}-suspend"
   fi
   if [[ "${ENABLE_SCHEDULED_PRIVACY}" == "true" ]]; then
     set_schedulers_state resume "${PRIVACY_JOB_NAME}-retention"
@@ -976,7 +994,7 @@ promote() {
 }
 
 stage_baseline() {
-  PYTHONPATH="${REPO_ROOT}" "${PYTHON_BIN}" -P -m setup.stage_gate "$@"
+  PYTHONPATH="${REPO_ROOT}" "${PYTHON_BIN}" -P -m setup.rollout_stage_gate "$@"
 }
 
 runtime_promote() {

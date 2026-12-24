@@ -24,7 +24,7 @@ def main() -> None:
     parser.add_argument(
         "--manifest",
         type=Path,
-        default=Path("tests/eval_cases.json"),
+        default=Path("tests/contract_eval_cases.json"),
     )
     parser.add_argument(
         "--results",

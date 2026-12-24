@@ -10,13 +10,23 @@ Live changes require a separately approved window.
 the subject and tenant from the authenticated request. The database rechecks
 active membership. A shared client must never reuse an earlier caller's scope.
 
+The federated procedure is `get_productivity_trends_v2`. Native reporting
+uses the separate table-valued function `productivity_trends_v3`. The
+`personal_v1:<timezone>` result identifies the reporting contract. Preserve
+each identifier independently when changing the implementation.
+
+- Count both endpoints. The resolver recommends daily buckets through 31 days
+  and monthly buckets for longer intervals. Day and week phrases are capped at
+  365 days after conversion. Every interval must also fit
+  `ANALYTICS_MAX_RANGE_DAYS` and the separate retention window.
 - Request retained whole local days at daily or monthly grain. Reject reversed
   ranges, unsupported periods and requests that exceed the byte or time budget.
   Use a single bounded query with `job_retry=None` and caching disabled.
 - Exclude synthetic activity. Empty windows, including future windows, yield
   an empty result. Do not infer zero rates from missing evidence.
-- Distinguish completions during the period from the completion rate for
-  tasks created in that period. An older task completed today counts as an
+- **Completion events** (`tasks_completed`) count completions during the period.
+  **Completed tasks in cohort** (`completed_tasks`) count tasks created in the
+  bucket and completed by the report end. An older task completed today counts as an
   activity without joining today's creation cohort.
 - Validate each row against [the reporting contract](../productivity_intelligence/analytics_contract.py)
   and the configured timezone. The native counts-only path cannot return

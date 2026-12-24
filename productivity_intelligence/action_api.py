@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, HTTPException
 from pydantic import AwareDatetime, Field, ValidationError, model_validator
 
-from productivity_intelligence.api_types import ApiModel, OperationKey, PositiveId
+from productivity_intelligence.api_types import ApiModel, BrowserId, OperationKey
 from productivity_intelligence.config import settings
 from productivity_intelligence.guardrails import (
     APPROVAL_TARGETS,
@@ -64,7 +64,7 @@ class _NoteCreate(ApiModel):
 
 
 class _Receipt(ApiModel):
-    id: PositiveId
+    id: BrowserId
     key: UUID
     operation: Literal["create_task", "create_note"]
     replayed: bool = Field(strict=True)
@@ -88,7 +88,7 @@ class CreateBatch(ApiModel):
 
 class _Created(ApiModel):
     operation: Literal["create_task", "create_note"]
-    id: PositiveId
+    id: BrowserId
 
 
 class _BatchReceipt(ApiModel):
@@ -185,14 +185,14 @@ class Approve(ApiModel):
     confirmation: Literal["APPROVE"]
 
 
-class Decline(ApiModel):
+class DeclineApproval(ApiModel):
     confirmation: Literal["DECLINE"]
 
 
 class Approval(ApiModel):
     approval_id: UUID
     operation: str
-    ids: list[PositiveId] = Field(min_length=1, max_length=32)
+    ids: list[BrowserId] = Field(min_length=1, max_length=32)
     status: str | None = None
     state: Literal["pending", "approved", "declined"]
     expires_at: AwareDatetime
@@ -212,7 +212,7 @@ class Approval(ApiModel):
         return self
 
 
-class Inbox(ApiModel):
+class ApprovalInbox(ApiModel):
     approvals: list[Approval] = Field(max_length=50)
 
 
@@ -221,7 +221,8 @@ def approval_instruction() -> str:
         return "Delete records only after the user explicitly confirms the exact target IDs."
     return (
         "Deletes and task status changes only create approval requests. "
-        "Name the exact requested action and target IDs. Chat cannot grant approval. "
+        "Name the exact requested action and target IDs. Direct the user to Approvals. "
+        "Chat cannot grant approval. "
         "Never retry a proposal to obtain consent."
     )
 
@@ -246,7 +247,7 @@ async def _command(operation: str, payload: dict) -> dict:
                 raise HTTPException(code, "Action unavailable. Refresh the approvals inbox.")
             raise StorageUnavailable()
         if operation == "action_list":
-            inbox = Inbox.model_validate(result)
+            inbox = ApprovalInbox.model_validate(result)
             if any(entry.state != "pending" for entry in inbox.approvals):
                 raise StorageUnavailable()
             return inbox.model_dump(mode="json")
@@ -312,7 +313,7 @@ async def approve(approval_id: UUID, body: Approve, key: OperationKey):
 
 
 @router.post("/{approval_id}/decline")
-async def decline(approval_id: UUID, body: Decline, key: OperationKey):
+async def decline(approval_id: UUID, body: DeclineApproval, key: OperationKey):
     return await _command("action_decline", {
         "approval_id": str(approval_id), "key": str(key), **body.model_dump(),
     })

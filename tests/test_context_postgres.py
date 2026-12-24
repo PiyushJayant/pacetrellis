@@ -1,15 +1,12 @@
 """Exercise note retrieval and rank fusion using isolated PostgreSQL fixtures."""
 
 import json
-import os
 
 import pytest
 from test_release_postgres import OWNER, TENANT
-from test_task_goal_postgres import key, scalar
+from test_task_goals_postgres import key, scalar
 
-pytestmark = pytest.mark.skipif(
-    not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL"
-)
+pytestmark = pytest.mark.postgres
 
 
 def search(db, *, owner=OWNER, tenant=TENANT, **fields):

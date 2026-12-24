@@ -7,16 +7,16 @@ import pytest
 
 from setup import (
     bigquery_setup,
+    candidate_probe,
     cdc_reconcile,
     cloud_guard,
     identity_setup,
     load_test,
     monitoring_apply,
+    monitoring_inventory,
     native_bigquery_setup,
-    observability_inventory,
-    runtime_probe,
+    rollout_stage_gate,
     smoke_test,
-    stage_gate,
 )
 
 APPROVED = {
@@ -47,12 +47,12 @@ SMOKE = (
     (bigquery_setup, "analytics", ""),
     (native_bigquery_setup, "native", ""),
     (cdc_reconcile, "cdc-reconcile", "run 2026-01-01 2026-01-01 --output unused"),
-    (observability_inventory, "monitoring-validate", ""),
+    (monitoring_inventory, "monitoring-validate", ""),
     (monitoring_apply, "monitoring-apply", ""),
     (load_test, "load", "--execute"),
     (smoke_test, "verify", SMOKE),
     (
-        stage_gate,
+        rollout_stage_gate,
         "runtime-promote",
         "--bundle unused --commit " + "a" * 40 + " --revision app-001 --run-id 1 --percent 5",
     ),
@@ -60,10 +60,10 @@ SMOKE = (
 def test_stale_or_incomplete_authority_prevents_contact(monkeypatch, gate, module, action, args):
     forbidden = Mock(side_effect=AssertionError("provider called"))
     monkeypatch.setattr(bigquery_setup.bigquery, "Client", forbidden)
-    monkeypatch.setattr(observability_inventory, "gcloud_json", forbidden)
-    monkeypatch.setattr(observability_inventory, "fetch_inventory", forbidden)
+    monkeypatch.setattr(monitoring_inventory, "gcloud_json", forbidden)
+    monkeypatch.setattr(monitoring_inventory, "fetch_inventory", forbidden)
     monkeypatch.setattr(monitoring_apply, "_execute", forbidden)
-    monkeypatch.setattr(runtime_probe, "_command", forbidden)
+    monkeypatch.setattr(candidate_probe, "_command", forbidden)
     monkeypatch.setattr(smoke_test, "identity_token", forbidden)
     monkeypatch.setattr("toolbox_core.ToolboxSyncClient", forbidden)
     monkeypatch.setattr(sys, "argv", ["command", *args.split()])
@@ -89,7 +89,7 @@ def test_identity_setup_refuses_stale_or_incomplete_authority(monkeypatch, gate)
         "IDENTITY_TENANT_CLAIM": "tenant_id",
         "IDENTITY_ROLE_CLAIM": "role",
         "DEFAULT_TENANT_ID": "11111111-1111-4111-8111-111111111111",
-        "IDENTITY_CONTROLLED_REGISTRATION": "false",
+        "ENABLE_IDENTITY_CONTROLLED_REGISTRATION": "false",
         "IDENTITY_PASSWORD_MIN_LENGTH": "12",
         "IDENTITY_PASSWORD_MAX_LENGTH": "128",
     }.items():
@@ -100,13 +100,13 @@ def test_identity_setup_refuses_stale_or_incomplete_authority(monkeypatch, gate)
     forbidden.assert_not_called()
 
 
-def test_runtime_probe_execute_fails_gate_before_contact(monkeypatch):
+def test_candidate_probe_execute_fails_gate_before_contact(monkeypatch):
     forbidden = Mock(side_effect=AssertionError("provider called"))
-    monkeypatch.setattr(runtime_probe, "_command", forbidden)
-    monkeypatch.setattr(runtime_probe, "_read", forbidden)
+    monkeypatch.setattr(candidate_probe, "_command", forbidden)
+    monkeypatch.setattr(candidate_probe, "_read", forbidden)
     for key, value in {**APPROVED, "CLOUD_APPROVED_ACTION": "stale"}.items():
         monkeypatch.setenv(key, value)
-    result = runtime_probe.probe(execute=True)
+    result = candidate_probe.probe(execute=True)
     assert result["passed"] is False
     assert result["cloud_accessed"] is False
     assert result["failure"] == "gate"

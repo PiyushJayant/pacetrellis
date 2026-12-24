@@ -42,7 +42,7 @@ TEST_ENV = {
     "DEFAULT_TIMEZONE": "Asia/Kolkata",
     "DEFAULT_PAGE_SIZE": "20",
     "LOG_LEVEL": "INFO",
-    "STRUCTURED_LOGGING": "true",
+    "ENABLE_STRUCTURED_LOGGING": "true",
     "ENABLE_REQUEST_LOGGING": "true",
     "REQUEST_ID_HEADER": "X-Request-ID",
     "AUTH_MODE": "disabled",
@@ -57,6 +57,17 @@ TEST_ENV = {
 
 for key, value in TEST_ENV.items():
     os.environ.setdefault(key, value)
+
+
+def pytest_collection_modifyitems(items):
+    """Keep database selection explicit for dedicated modules and mixed suites."""
+    for item in items:
+        postgres = item.get_closest_marker("postgres") is not None
+        dedicated = item.path.name.endswith("_postgres.py")
+        if not postgres and (dedicated or "db" in getattr(item, "fixturenames", ())):
+            raise pytest.UsageError(f"Missing postgres marker on {item.nodeid}")
+        if postgres and not os.getenv("TEST_POSTGRES_HOST"):
+            item.add_marker(pytest.mark.skip(reason="requires disposable PostgreSQL"))
 
 
 @pytest.fixture

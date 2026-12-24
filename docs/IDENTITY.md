@@ -9,6 +9,12 @@ outage or a missing or malformed `validSince` revocation timestamp blocks
 access. Health checks and static console assets
 are exempt from application authentication. Private service ingress still applies.
 
+The assistant calls the Toolbox tool `authorize_session`, which reads
+`role`, `claim_id` and `valid_since` from `public.authorize_session`.
+Keep the Toolbox definition and assistant caller together in each release.
+The chat SDK uses `appName`, `userId` and `sessionId` on the wire. The
+server maps them to Python names at the request boundary.
+
 ## Credentials and private ingress
 
 Staging and production access stay closed. Both the application and deployment
@@ -23,7 +29,7 @@ must review the following route and demonstrate that direct access is denied.
 | Console and health checks | `GET /console`, `/console/console.css`, `/console/console.js`, `/health`, `/healthz` and `/readyz` need no application bearer. |
 | Account exchange | The browser supplies the credentials listed under [session lifecycle](#session-lifecycle). Only the server uses the restricted Identity Platform web key. |
 | Authenticated API and chat | Send the end-user ID token in `Authorization: Bearer …`. The server verifies the provider and live membership before accepting the tenant scope. |
-| Service calls | The assistant invokes its private Toolbox with a separate service token. [Candidate probes](../setup/runtime_probe.py) and [smoke checks](../setup/smoke_test.py) keep service and user tokens separate. Never include either in arguments, redirects, logs or evidence. |
+| Service calls | The assistant invokes its private Toolbox with a separate service token. [Candidate probes](../setup/candidate_probe.py) and [smoke checks](../setup/smoke_test.py) keep service and user tokens separate. Never include either in arguments, redirects, logs or evidence. |
 
 ## Bootstrap the first owner
 
@@ -74,7 +80,7 @@ grant exists.
    expiration. It sends no email. Give the intended recipient the invitation ID
    through an approved private channel. Never put the ID in a URL.
 2. The recipient submits email, password and `invitation_id` through the console.
-   The [session API](../productivity_intelligence/session_api.py) verifies the
+   The [session API](../productivity_intelligence/auth_session_api.py) verifies the
    account and resolves the pending grant by invitation ID and derived subject.
    It refuses to overwrite another application tenant. The provider adapter
    preserves unrelated custom attributes when writing the role, tenant and
@@ -84,6 +90,11 @@ grant exists.
    activates membership and consumes the invitation. The response includes a
    short-lived ID token, refresh token, expiry in seconds, subject, tenant and role.
    A final membership check also runs on sign-in and refresh.
+
+The [membership adapter](../productivity_intelligence/membership.py) translates
+`actor_subject_id` and `target_subject_id` to the existing SQL payload keys
+`actor` and `target`. The invitation commands are `issue`, `prepare`,
+`accept` and `cancel`.
 
 Invitations expire after 24 hours. Issuing another for the same subject and
 tenant replaces the previous invitation. The issuing admin or an owner may

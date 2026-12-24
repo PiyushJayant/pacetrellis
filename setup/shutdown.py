@@ -11,8 +11,18 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from productivity_intelligence.resource_names import (
+    QUEUE_ID,
+    SCHEDULER_ID,
+    SERVICE_ID,
+    validate_inventory,
+)
+
 RESOURCE = r"[a-z][a-z0-9-]{0,61}[a-z0-9]"
-JOB = r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}"
+UPTIME_ID = r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}"
 UPTIME = "Productivity Intelligence hosted liveness"
 
 
@@ -54,28 +64,22 @@ def inventory(data: Any, env: dict) -> None:
     require(region == env["ALLOYDB_REGION"], "AlloyDB region mismatch")
     valid_name(env["GOOGLE_CLOUD_PROJECT"])
     valid_name(region)
-    for key in ("ALLOYDB_CLUSTER", "ALLOYDB_INSTANCE", "ALLOYDB_READ_POOL",
-                "LIFECYCLE_JOB_NAME", "PRIVACY_JOB_NAME", "MIGRATION_JOB_NAME"):
+    for key in ("ALLOYDB_CLUSTER", "ALLOYDB_INSTANCE", "ALLOYDB_READ_POOL"):
         valid_name(env[key])
     require(env["ENABLE_ALLOYDB_READ_POOL"] in {"true", "false"})
-    require(env.get("ENABLE_WORKFLOW_DISPATCH", "false") in {"true", "false"})
+    try:
+        validate_inventory(env)
+    except ValueError as error:
+        raise ShutdownError(str(error)) from error
     require(bool(re.fullmatch("[1-9][0-9]{0,4}", env["ALLOYDB_STATE_TIMEOUT_SECONDS"])))
     assistant, toolbox = env["ASSISTANT_SERVICE_NAME"], env["TOOLBOX_SERVICE_NAME"]
     worker = env.get("WORKER_SERVICE_NAME", "")
-    scheduler = env.get("DISPATCH_SCHEDULER_NAME", "")
-    queue = env.get("DISPATCH_QUEUE", "")
-    services = [valid_name(assistant), valid_name(toolbox)]
-    if worker or scheduler or queue or env.get("ENABLE_WORKFLOW_DISPATCH") == "true":
-        services.extend([valid_name(worker), valid_name(toolbox + "-dispatch")])
-        valid_name(scheduler, JOB)
-        valid_name(queue, JOB)
-        require(scheduler not in {env["LIFECYCLE_JOB_NAME"] + "-resume",
-                                  env["LIFECYCLE_JOB_NAME"] + "-suspend",
-                                  env["PRIVACY_JOB_NAME"] + "-retention"})
-    require(len(services) == len(set(services)), "Service identities overlap")
+    services = [assistant, toolbox]
+    if worker:
+        services.extend([worker, toolbox + "-dispatch"])
     found: set[str] = set()
     for row in rows(data):
-        name = valid_name(row["metadata"]["name"])
+        name = valid_name(row["metadata"]["name"], SERVICE_ID)
         require(name not in found)
         found.add(name)
         if name == toolbox + "-dispatch":
@@ -95,7 +99,8 @@ def triggers(data: Any, kind: str, targets: list[str], env: dict) -> list[str]:
     states: dict[str, str] = {}
     for row in rows(data):
         require(row["name"].startswith(prefix), "Trigger scope mismatch")
-        name = valid_name(row["name"][len(prefix):], JOB)
+        pattern = SCHEDULER_ID if kind == "scheduler" else QUEUE_ID
+        name = valid_name(row["name"][len(prefix):], pattern)
         require(name not in states)
         states[name] = row["state"]
     require(not expected or expected in states, "Configured dispatch trigger not found")
@@ -210,7 +215,7 @@ def uptime_checks(data: Any, project: str) -> list[str]:
     for check in rows(data):
         if check["displayName"] == UPTIME:
             match = re.fullmatch(
-                rf"projects/{re.escape(project)}/uptimeCheckConfigs/({JOB})", check["name"]
+                rf"projects/{re.escape(project)}/uptimeCheckConfigs/({UPTIME_ID})", check["name"]
             )
             require(match is not None, "Uptime check scope mismatch")
             if match:
@@ -220,7 +225,7 @@ def uptime_checks(data: Any, project: str) -> list[str]:
 
 def check_executions(data: Any, env: dict) -> None:
     jobs = {env["PRIVACY_JOB_NAME"], env["MIGRATION_JOB_NAME"],
-            env["LIFECYCLE_JOB_NAME"] + "-resume", env["LIFECYCLE_JOB_NAME"] + "-suspend"}
+            env["LIFECYCLE_JOB_PREFIX"] + "-resume", env["LIFECYCLE_JOB_PREFIX"] + "-suspend"}
     for execution in rows(data):
         if execution["metadata"]["labels"]["run.googleapis.com/job"] in jobs:
             require(bool(execution["status"].get("completionTime")), "An execution is still active")

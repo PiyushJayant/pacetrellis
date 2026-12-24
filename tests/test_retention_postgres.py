@@ -1,6 +1,5 @@
 """Real retention batches, membership-linked ledger rows and CDC cascades."""
 
-import os
 from contextlib import closing
 
 import pytest
@@ -9,9 +8,7 @@ from test_release_postgres import OWNER, TENANT, connect, operational_database
 
 from setup.privacy_job import run_retention
 
-pytestmark = pytest.mark.skipif(
-    not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL"
-)
+pytestmark = pytest.mark.postgres
 
 PURGE = "SELECT rollup_and_purge_activity(%s, %s)"
 PENDING = "SELECT * FROM list_pending_analytics_export(%s, %s)"

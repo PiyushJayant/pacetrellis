@@ -42,13 +42,14 @@ def test_invalid_templates_stop_before_database_bootstrap(monkeypatch):
 def migration_settings(monkeypatch):
     values = {
         "ALLOYDB_DATABASE": "postgres",
-        "ALLOYDB_USER": "app",
+        "APP_DB_USER": "app",
         "ANALYTICS_DB_USER": "analytics",
         "PRIVACY_DB_USER": "privacy",
         "CDC_DB_USER": "cdc",
         "EMBEDDING_DIMENSIONS": "768",
         "ANALYTICS_QUERY_TIMEOUT_SECONDS": "5",
         "AUTH_MODE": "disabled",
+        "SEED_DEMO": "false",
         "DEMO_SUBJECT_ID": "22222222-2222-4222-8222-222222222222",
         "DEFAULT_TENANT_ID": "11111111-1111-4111-8111-111111111111",
     }
@@ -130,7 +131,7 @@ def test_upgrade_preserves_existing_reporting_credential(monkeypatch, migration_
 
 @pytest.mark.parametrize(
     "setting",
-    ["ADMIN_DB_USER", "ALLOYDB_USER", "ANALYTICS_DB_USER", "PRIVACY_DB_USER", "CDC_DB_USER"],
+    ["ADMIN_DB_USER", "APP_DB_USER", "ANALYTICS_DB_USER", "PRIVACY_DB_USER", "CDC_DB_USER"],
 )
 def test_dispatch_group_is_reserved_and_cannot_become_a_login(monkeypatch, setting):
     monkeypatch.setattr(

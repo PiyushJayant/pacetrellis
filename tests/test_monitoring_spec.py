@@ -5,6 +5,8 @@ from dataclasses import replace
 
 import pytest
 
+from setup.monitoring_contract import ObservabilityContract
+from setup.monitoring_render import manifest
 from setup.monitoring_spec import (
     EXCLUSION_NAME,
     LOG_METRICS,
@@ -13,8 +15,6 @@ from setup.monitoring_spec import (
     UPTIME_NAME,
     desired_resources,
 )
-from setup.observability_contract import ObservabilityContract
-from setup.runtime_monitoring import manifest
 
 HOST = "assistant.example.run.app"
 CHANNEL = "projects/test-project/notificationChannels/"
@@ -31,8 +31,8 @@ def target(monkeypatch):
         "ANALYTICS_ALLOYDB_INSTANCE": "analytics-db",
         "ENABLE_MONITORING": "true", "EXCLUDE_HEALTH_CHECK_LOGS": "true",
         "MONITORING_NOTIFICATION_CHANNELS": f"{CHANNEL}42,{CHANNEL}21",
-        "UPTIME_CHECK_PERIOD": "10", "ENABLE_WORKFLOW_DISPATCH": "false",
-        "WORKER_SERVICE_NAME": "", "DISPATCH_QUEUE": "",
+        "UPTIME_CHECK_PERIOD_MINUTES": "10", "ENABLE_WORKFLOW_DISPATCH": "false",
+        "WORKER_SERVICE_NAME": "", "DISPATCH_QUEUE": "", "DISPATCH_SCHEDULER_NAME": "",
     }.items():
         monkeypatch.setenv(name, value)
 
@@ -106,6 +106,7 @@ def test_uptime_and_log_exclusions_bind_only_the_assistant():
 @pytest.mark.parametrize("enabled", [False, True])
 def test_dispatch_reuses_the_runtime_dashboard_and_only_enabled_metrics(monkeypatch, enabled):
     monkeypatch.setenv("ENABLE_WORKFLOW_DISPATCH", "true")
+    monkeypatch.setenv("DISPATCH_SCHEDULER_NAME", "scan")
     monkeypatch.setenv("WORKER_SERVICE_NAME", "worker")
     monkeypatch.setenv("DISPATCH_QUEUE", "workflow")
     contract = replace(CONTRACT, log_metrics_enabled=enabled)
@@ -141,6 +142,7 @@ def test_privacy_execution_is_job_scoped_even_without_log_metrics():
 
 def test_dispatch_alerts_measure_durable_backlog_and_queue_independently(monkeypatch):
     monkeypatch.setenv("ENABLE_WORKFLOW_DISPATCH", "true")
+    monkeypatch.setenv("DISPATCH_SCHEDULER_NAME", "scan")
     monkeypatch.setenv("WORKER_SERVICE_NAME", "worker")
     monkeypatch.setenv("DISPATCH_QUEUE", "workflow")
     resources = desired_resources(CONTRACT, HOST)
@@ -197,7 +199,7 @@ def test_channels_are_unique_project_scoped_resource_names(monkeypatch, channel)
     ("ASSISTANT_SERVICE_NAME", "assistant-"), ("TOOLBOX_SERVICE_NAME", "assistant"),
     ("PRIVACY_JOB_NAME", 'privacy" OR true'),
     ("EXCLUDE_HEALTH_CHECK_LOGS", "1"), ("ENABLE_WORKFLOW_DISPATCH", "yes"),
-    ("ENABLE_MONITORING", ""), ("UPTIME_CHECK_PERIOD", "2"),
+    ("ENABLE_MONITORING", ""), ("UPTIME_CHECK_PERIOD_MINUTES", "2"),
 ])
 def test_settings_cannot_escape_their_selector(monkeypatch, name, value):
     monkeypatch.setenv(name, value)
@@ -220,6 +222,7 @@ def test_uptime_requires_a_bare_hostname(host):
 ])
 def test_dispatch_requires_valid_dedicated_targets(monkeypatch, worker, queue):
     monkeypatch.setenv("ENABLE_WORKFLOW_DISPATCH", "true")
+    monkeypatch.setenv("DISPATCH_SCHEDULER_NAME", "scan")
     monkeypatch.setenv("WORKER_SERVICE_NAME", worker)
     monkeypatch.setenv("DISPATCH_QUEUE", queue)
     with pytest.raises(ValueError):
@@ -229,6 +232,7 @@ def test_dispatch_requires_valid_dedicated_targets(monkeypatch, worker, queue):
 def test_disabled_monitoring_produces_no_effective_requirements(monkeypatch):
     monkeypatch.setenv("ENABLE_MONITORING", "false")
     monkeypatch.setenv("ENABLE_WORKFLOW_DISPATCH", "true")
+    monkeypatch.setenv("DISPATCH_SCHEDULER_NAME", "scan")
     evidence = CONTRACT.manifest()
     assert not any(desired_resources(CONTRACT, HOST).values())
     assert evidence["required_alert_policies"] == []

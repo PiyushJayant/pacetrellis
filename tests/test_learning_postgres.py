@@ -1,17 +1,14 @@
 """Assert the learning planner reads a bounded snapshot under the real application role."""
 
 import json
-import os
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from test_memory_postgres import SAVE, command
 from test_release_postgres import OWNER, TENANT
-from test_task_goal_postgres import call, key, plan, scalar, task
+from test_task_goals_postgres import call, key, plan, scalar, task
 
-pytestmark = pytest.mark.skipif(
-    not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL"
-)
+pytestmark = pytest.mark.postgres
 
 
 def inputs(db, goal, owner=OWNER, tenant=TENANT, **extra):

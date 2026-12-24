@@ -316,6 +316,39 @@ def test_two_tabs_cannot_approve_one_booking_twice(tmp_path):
     """, two_tabs=True)
 
 
+def test_viewer_and_invalid_credentials_have_distinct_recovery_messages(tmp_path):
+    run_console(tmp_path, """
+    for (const valid of [false, true]) {
+      routes['/auth/sign-in'] = {...login, role: 'viewer', id_token: valid ? 'demo' : ''};
+      el('email').value = 'viewer@example.test';
+      el('password').value = 'synthetic';
+      await click('open');
+      check(el('workspace').hidden && !el('password').value, 'viewer opened console');
+      check(el('notice').textContent.includes('member, admin or owner') === valid,
+        'inappropriate role explanation');
+    }
+    """)
+
+
+def test_approval_labels_describe_each_action_without_changing_wire_values(tmp_path):
+    run_console(tmp_path, """
+    const actions = [
+      ['delete_task', null, 'Delete task'], ['delete_tasks', null, 'Delete tasks'],
+      ['delete_note', null, 'Delete note'], ['delete_notes', null, 'Delete notes'],
+      ['delete_event', null, 'Delete event'], ['delete_events', null, 'Delete events'],
+      ['update_task_status', 'done', 'Set task status to Completed'],
+      ['update_tasks_status', 'pending', 'Set status for selected tasks to Pending']
+    ];
+    routes['/api/approvals'].approvals = actions.map(([operation, status]) => ({
+      approval_id: crypto.randomUUID(), operation, status, ids: [7], state: 'pending',
+      expires_at: booking.expires_at
+    }));
+    await signIn();
+    const rows = el('inbox').querySelectorAll('strong');
+    check(actions.every(([, , label], i) => rows[i].textContent === label), 'wrong approval label');
+    """)
+
+
 def test_approval_decision_matches_displayed_targets_and_status(tmp_path):
     run_console(tmp_path, """
     const approval = {
@@ -333,7 +366,7 @@ def test_approval_decision_matches_displayed_targets_and_status(tmp_path):
     await signIn();
     el('inbox').querySelector('button').click();
     check(el('description').textContent.includes('7, 8') &&
-      el('description').textContent.includes('in progress'), 'omitted the target or status');
+      el('description').textContent.includes('In progress'), 'omitted the target or status');
     for (receipt of [
       {}, {...result, state: 'pending'}, {...result, approval_id: crypto.randomUUID()},
       {...result, ids: [8, 7]}, {...result, status: 'done'}, {...result, ids: [7]},
@@ -399,13 +432,14 @@ def test_study_proposal_must_match_preview_and_remain_pending(tmp_path):
     run_console(tmp_path, """
     const goal_id = crypto.randomUUID();
     const goal = {
-      goal_id, version: 4, outcome: 'Study', state: 'active', deadline: '2030-03-05T03:00:00Z',
+      goal_id, version: 4, outcome: 'Study', state: 'active', deadline: '2030-08-01T00:00:00+05:30',
       done_count: 0, total: 1, checks_left: 5
     };
     const slot = {task_id: 5, title: booking.title, start: '2030-03-04T17:00:00+05:30',
       end: '2030-03-04T17:45:00+05:30'};
     const plan = {goal_id, version: 4, timezone: booking.timezone, minutes_per_task: 45,
-      daily_limit: 3, work_hours: '09:00-18:00', blockers: [], unscheduled_ids: [],
+      daily_limit: 3, work_hours: '09:00-18:00', horizon_end: '2030-04-01T00:00:00+05:30',
+      blockers: [], unscheduled_ids: [],
       missing_ids: [], slots: [slot]};
     const proposal = {...booking, study: {goal_id, version: 4, task_id: 5}};
     routes['/api/console/overview'].goals = [goal];
@@ -417,6 +451,26 @@ def test_study_proposal_must_match_preview_and_remain_pending(tmp_path):
     };
     await preview();
     check(!el('detail').querySelector('li button'), 'stale schedule allowed');
+    for (const code of ['unresolved_calendar', 'conflict']) {
+      const payload = {detail: {code, message: 'private'}};
+      routes['/api/learning/plan'] = Response.json(payload, {status: 409});
+      await preview();
+      const notice = el('notice').textContent;
+      const expected = code === 'unresolved_calendar' ?
+        'Review missing time zones' : 'changed or expired';
+      check(notice.includes(expected) && !notice.includes('private'), 'wrong calendar recovery');
+    }
+    const horizon_end = plan.horizon_end;
+    routes['/api/learning/plan'] = {...plan,
+      slots: [], blockers: ['insufficient_capacity'], unscheduled_ids: [5]};
+    await preview();
+    const horizon = new Date(horizon_end).toLocaleString(undefined, {
+      dateStyle: 'medium', timeStyle: 'short', timeZone: plan.timezone
+    });
+    check(el('detail').querySelector('.warning').textContent.includes(horizon),
+      'missing time window');
+    check(el('filter').selectedOptions[0].textContent === 'All statuses' &&
+      el('filter-help').textContent.includes('100 goals'), 'filter window misstated');
     routes['/api/learning/plan'] = plan;
     await preview();
     const propose = async () => {

@@ -31,8 +31,8 @@ case "${ACTION}" in
     [[ "${ALLOYDB_AVAILABILITY_TYPE}" == "REGIONAL" ]] || {
       echo "HA failover requires a REGIONAL primary instance." >&2; exit 1;
     }
-    [[ "${DR_CONFIRM:-}" == "HA_FAILOVER_APPROVED" ]] || {
-      echo "DR_CONFIRM=HA_FAILOVER_APPROVED is required." >&2; exit 1;
+    [[ "${DR_OPERATION_ACK:-}" == "HA_FAILOVER_APPROVED" ]] || {
+      echo "DR_OPERATION_ACK=HA_FAILOVER_APPROVED is required." >&2; exit 1;
     }
     started="$(date +%s)"
     gcloud alloydb instances failover "${ALLOYDB_INSTANCE}" \
@@ -47,8 +47,8 @@ case "${ACTION}" in
     [[ -n "${DR_PITR_TIMESTAMP}" ]] || {
       echo "DR_PITR_TIMESTAMP must be set in .env." >&2; exit 1;
     }
-    [[ "${DR_CONFIRM:-}" == "OUT_OF_PLACE_PITR_APPROVED" ]] || {
-      echo "DR_CONFIRM=OUT_OF_PLACE_PITR_APPROVED is required." >&2; exit 1;
+    [[ "${DR_OPERATION_ACK:-}" == "OUT_OF_PLACE_PITR_APPROVED" ]] || {
+      echo "DR_OPERATION_ACK=OUT_OF_PLACE_PITR_APPROVED is required." >&2; exit 1;
     }
     if gcloud alloydb clusters describe "${DR_RESTORE_CLUSTER}" \
         --region="${REGION}" --project="${PROJECT_ID}" >/dev/null 2>&1; then
@@ -71,8 +71,8 @@ case "${ACTION}" in
   cleanup-restore)
     require_cloud_approval dr-cleanup
     validate_restore_target
-    [[ "${DR_CONFIRM:-}" == "DELETE_RESTORE_APPROVED" ]] || {
-      echo "DR_CONFIRM=DELETE_RESTORE_APPROVED is required." >&2; exit 1;
+    [[ "${DR_OPERATION_ACK:-}" == "DELETE_RESTORE_APPROVED" ]] || {
+      echo "DR_OPERATION_ACK=DELETE_RESTORE_APPROVED is required." >&2; exit 1;
     }
     gcloud alloydb clusters delete "${DR_RESTORE_CLUSTER}" \
       --region="${REGION}" --project="${PROJECT_ID}" --quiet

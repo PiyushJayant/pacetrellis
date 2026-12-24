@@ -52,4 +52,5 @@ setup/*
 !setup/migrations/*.sql
 !productivity_intelligence/__init__.py
 !productivity_intelligence/tokenization.py
+!productivity_intelligence/resource_names.py
 !setup/seed_demo.sql

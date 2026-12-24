@@ -26,6 +26,7 @@ from productivity_intelligence.analytics_contract import (  # noqa: E402
     require_retained_start,
     validate_rows,
 )
+from productivity_intelligence.config_values import boolean, pseudonymization_key  # noqa: E402
 from productivity_intelligence.tokenization import subject_token, tenant_token  # noqa: E402
 from setup.cloud_guard import require_cloud_approval  # noqa: E402
 
@@ -58,7 +59,7 @@ def _scope() -> dict[str, object]:
         os.getenv("ANALYTICS_SCAN_BYTES_PER_DAY")
     )
     binding["actor"] = subject_token(
-        os.environ["PSEUDONYMIZATION_KEY"],
+        pseudonymization_key(os.getenv("PSEUDONYMIZATION_KEY", "")),
         os.environ["LOAD_TEST_TENANT_ID"],
         os.environ["LOAD_TEST_SUBJECT_ID"],
     )
@@ -98,7 +99,7 @@ def reconcile(start: date, end: date) -> dict[str, object]:
     require_cloud_approval(project, "cdc-reconcile")
     if os.getenv("CLOUD_OPERATION_TARGET") != f"{start}/{end}":
         raise RuntimeError("CDC reconciliation dates differ from the approved dates")
-    if os.getenv("ENABLE_DATASTREAM") != "true":
+    if not boolean("ENABLE_DATASTREAM", os.getenv("ENABLE_DATASTREAM", "false")):
         raise RuntimeError("CDC reconciliation requires cloud approval and an enabled stream")
     client = bigquery.Client(project=project)
     shared = [
@@ -116,7 +117,7 @@ def reconcile(start: date, end: date) -> dict[str, object]:
         ],
         labels={"component": "cdc-reconciliation", "contract": "v2"},
     )
-    key = os.environ["PSEUDONYMIZATION_KEY"]
+    key = pseudonymization_key(os.getenv("PSEUDONYMIZATION_KEY", ""))
     v3_config = bigquery.QueryJobConfig(
         query_parameters=shared
         + [
@@ -226,7 +227,7 @@ def main() -> None:
     args = parser.parse_args()
     if args.action == "run":
         require_cloud_approval(os.getenv("GOOGLE_CLOUD_PROJECT", ""), "cdc-reconcile")
-        if os.getenv("ENABLE_DATASTREAM") != "true":
+        if not boolean("ENABLE_DATASTREAM", os.getenv("ENABLE_DATASTREAM", "false")):
             raise RuntimeError("CDC reconciliation requires cloud approval and an enabled stream")
         evidence = reconcile(args.start, args.end)
         args.output.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")

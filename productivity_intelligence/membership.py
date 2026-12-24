@@ -6,7 +6,7 @@ import atexit
 import json
 import uuid
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from productivity_intelligence.toolbox_store import ToolboxStore, decode_rows
 
@@ -80,7 +80,7 @@ class ToolboxMembershipStore(ToolboxStore):
         external_subject: str,
     ) -> SessionGrant:
         rows = self._invoke(
-            "authorize_identity",
+            "authorize_session",
             tenant_id=str(tenant_id),
             subject_id=str(subject_id),
             issuer=issuer,
@@ -114,7 +114,31 @@ class ToolboxMembershipStore(ToolboxStore):
             raise MembershipDeniedError("stale session grant")
         return grant.role
 
-    def invitation(self, operation: str, **fields: str) -> dict[str, Any]:
+    def invitation(
+        self,
+        operation: Literal["issue", "prepare", "cancel", "accept"],
+        *,
+        tenant_id: str | None = None,
+        actor_subject_id: str | None = None,
+        target_subject_id: str | None = None,
+        invitation_id: str | None = None,
+        role: str | None = None,
+        issuer: str | None = None,
+        external_subject: str | None = None,
+        authenticated_at: str | None = None,
+    ) -> dict[str, Any]:
+        """Translate subject IDs to the existing invitation SQL payload in one place."""
+        payload = {
+            "tenant_id": tenant_id,
+            "actor": actor_subject_id,
+            "target": target_subject_id,
+            "invitation_id": invitation_id,
+            "role": role,
+            "issuer": issuer,
+            "external_subject": external_subject,
+            "authenticated_at": authenticated_at,
+        }
+        fields = {key: value for key, value in payload.items() if value is not None}
         rows = self._invoke(
             "invitation_command", policy_operation=True, operation=operation,
             payload=json.dumps(fields),

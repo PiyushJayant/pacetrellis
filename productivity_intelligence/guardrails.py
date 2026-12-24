@@ -7,6 +7,9 @@ import json
 import re
 from typing import Any
 
+# JavaScript cannot distinguish consecutive numeric IDs at or above this value.
+BROWSER_ID_LIMIT = 2**53
+
 # Only side-effect free operations share the identical-read limit. Every call,
 # including agent transfers, writes and approval proposals, uses the total limit.
 READ_TOOLS = frozenset({
@@ -171,7 +174,9 @@ def approval_arguments(operation: str, args: dict[str, Any]) -> dict[str, Any]:
         ids = [int(item) for item in value.split(",")]
     else:
         ids = [value]
-    if any(type(i) is not int or not 0 < i < 2**63 for i in ids) or len(set(ids)) != len(ids):
+    if any(type(i) is not int or not 0 < i < BROWSER_ID_LIMIT for i in ids) or (
+        len(set(ids)) != len(ids)
+    ):
         raise ValueError("Invalid target IDs")
     payload: dict[str, Any] = {"operation": operation, "ids": ids}
     if update:

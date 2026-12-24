@@ -13,14 +13,15 @@ from pathlib import Path
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from productivity_intelligence.resource_names import validate_inventory
+from setup.monitoring_contract import ObservabilityContract
+from setup.monitoring_render import manifest
 from setup.monitoring_spec import LOG_METRICS, POLICIES, conflicts_with_analytics_cpu
 from setup.monitoring_spec import UPTIME_NAME as UPTIME
-from setup.observability_contract import ObservabilityContract
-from setup.runtime_monitoring import manifest
 
 TARGETS = """
 ASSISTANT_SERVICE_NAME TOOLBOX_SERVICE_NAME WORKER_SERVICE_NAME
-MIGRATION_JOB_NAME LIFECYCLE_JOB_NAME PRIVACY_JOB_NAME
+MIGRATION_JOB_NAME LIFECYCLE_JOB_PREFIX PRIVACY_JOB_NAME
 DISPATCH_SCHEDULER_NAME DISPATCH_QUEUE ALLOYDB_CLUSTER
 BIGQUERY_DATASET BIGQUERY_CONNECTION_ID AR_REPO
 ADMIN_DB_SECRET APP_DB_SECRET ANALYTICS_DB_SECRET PRIVACY_DB_SECRET
@@ -85,6 +86,7 @@ def budget_for_project(
 
 
 def configured_targets(env: dict[str, str]) -> dict[str, str]:
+    validate_inventory(env)
     result = {key: env.get(key, "") for key in TARGETS}
     for key, value in result.items():
         if not value and key in OPTIONAL:
@@ -100,11 +102,6 @@ def configured_targets(env: dict[str, str]) -> dict[str, str]:
     for suffix in ("_SECRET", "_SA", "_SERVICE_NAME", "_JOB_NAME", "_PROFILE"):
         values = [v for k, v in result.items() if k.endswith(suffix) and v]
         require(len(values) == len(set(values)))
-    if result["WORKER_SERVICE_NAME"]:
-        require(result["DISPATCH_QUEUE"])
-        require(result["TOOLBOX_SERVICE_NAME"] + "-dispatch" not in {
-            result["WORKER_SERVICE_NAME"], result["ASSISTANT_SERVICE_NAME"],
-        })
     return result
 
 

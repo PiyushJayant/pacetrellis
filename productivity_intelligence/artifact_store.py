@@ -1,4 +1,4 @@
-"""Authenticated ADK artifacts and the boundary between history and trusted memory."""
+"""Authenticated, versioned ADK artifacts."""
 
 from __future__ import annotations
 
@@ -13,21 +13,14 @@ from google.adk.artifacts.base_artifact_service import (
     ensure_part,
 )
 from google.adk.errors.input_validation_error import InputValidationError
-from google.adk.memory.base_memory_service import BaseMemoryService, SearchMemoryResponse
-from google.adk.sessions import Session
 from google.genai import types
 
 from productivity_intelligence.identity import require_identity
-from productivity_intelligence.runtime_store import execute
-
-
-def _authorize(app_name: str, user_id: str) -> None:
-    if app_name != "productivity_intelligence" or user_id != str(require_identity().subject_id):
-        raise PermissionError("The requested scope is not authorized.")
+from productivity_intelligence.runtime_store import authorize_scope, execute
 
 
 def _scope(app_name: str, user_id: str, session_id: str | None, filename: str) -> dict[str, str]:
-    _authorize(app_name, user_id)
+    authorize_scope(app_name, user_id)
     # ADK reserves user: for artifacts shared across this user's sessions.
     name = filename.removeprefix("user:")
     if (
@@ -140,7 +133,7 @@ class TenantArtifactService(BaseArtifactService):
         user_id: str,
         session_id: str | None = None,
     ) -> list[str]:
-        _authorize(app_name, user_id)
+        authorize_scope(app_name, user_id)
         result = await execute("artifact_keys", {"session_id": session_id or ""})
         return sorted(result["keys"])
 
@@ -203,69 +196,3 @@ class TenantArtifactService(BaseArtifactService):
         return next(
             (v for v in reversed(versions) if version is None or v.version == version), None
         )
-
-
-class ScopedMemoryService(BaseMemoryService):
-    """ADK cannot convert untrusted messages or tool output into approved facts."""
-
-    async def add_session_to_memory(self, session: Session) -> None:
-        _authorize(session.app_name, session.user_id)
-        raise PermissionError("Conversation history cannot authorize memory writes.")
-
-    async def add_events_to_memory(
-        self,
-        *,
-        app_name: str,
-        user_id: str,
-        events,
-        session_id=None,
-        custom_metadata=None,
-    ) -> None:
-        _authorize(app_name, user_id)
-        raise PermissionError("Events cannot authorize memory writes.")
-
-    async def add_memory(
-        self,
-        *,
-        app_name: str,
-        user_id: str,
-        memories,
-        custom_metadata=None,
-    ) -> None:
-        _authorize(app_name, user_id)
-        raise PermissionError("Memory writes require a separate approval.")
-
-    async def search_memory(
-        self,
-        *,
-        app_name: str,
-        user_id: str,
-        query: str,
-    ) -> SearchMemoryResponse:
-        from datetime import UTC, datetime
-
-        from google.adk.memory.memory_entry import MemoryEntry
-
-        from productivity_intelligence.memory_api import relevant_topics, validate_records
-
-        _authorize(app_name, user_id)
-        topics = relevant_topics(query)
-        if not topics:
-            return SearchMemoryResponse(memories=[])
-        rows = validate_records(await execute("memory_search", {"topics": topics}))
-        entries = [
-            MemoryEntry(
-                author="user_confirmed",
-                content=types.Content(
-                    role="user", parts=[types.Part(text=json.dumps({row.topic: row.value}))]
-                ),
-                timestamp=row.updated_at.isoformat(),
-                custom_metadata={"kind": row.kind, "version": row.version},
-            )
-            for row in rows
-            if row.topic in topics
-            and row.kind in {"fact", "preference"}
-            and row.source == "user_confirmed"
-            and row.expires_at > datetime.now(UTC)
-        ]
-        return SearchMemoryResponse(memories=entries)

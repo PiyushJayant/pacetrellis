@@ -53,6 +53,8 @@ def payload(image: str, root: Path) -> dict[str, bytes]:
         sources = [
             "requirements-migrate.txt",
             "productivity_intelligence/__init__.py", "productivity_intelligence/tokenization.py",
+            "productivity_intelligence/config_values.py",
+            "productivity_intelligence/resource_names.py",
             "setup/__init__.py", "setup/migrate.py", "setup/job_guard.py", "setup/env_values.py",
             "setup/migration_runner.py", "setup/privacy_job.py", "setup/cdc_database.py",
             "setup/cdc_contract.py", "setup/lifecycle.py", "setup/seed_demo.sql",

@@ -12,7 +12,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException
 from pydantic import AwareDatetime, Field, ValidationError, model_validator
 
-from productivity_intelligence.api_types import ApiModel, OperationKey
+from productivity_intelligence.api_types import ApiModel, BrowserId, OperationKey
 from productivity_intelligence.config import settings
 from productivity_intelligence.identity import require_identity
 from productivity_intelligence.runtime_store import StorageUnavailable, execute
@@ -27,7 +27,7 @@ class StartReview(ApiModel):
     goal_id: UUID
 
 
-class _Claim(ApiModel):
+class _ReviewClaim(ApiModel):
     review_id: UUID
     lease_id: UUID
 
@@ -47,7 +47,7 @@ class _Calendar(ApiModel):
 class Review(ApiModel):
     review_id: UUID
     goal_id: UUID
-    goal_version: int = Field(strict=True, ge=1)
+    goal_version: BrowserId
     revision: int = Field(strict=True, ge=1, le=32)
     state: Literal["pending", "running", "completed", "cancelled", "failed", "stale"]
     attempts: int = Field(strict=True, ge=0, le=3)
@@ -98,7 +98,7 @@ async def _command(op: str, payload: dict) -> dict:
         if op == "review_claim":
             if set(result) == {"idle"} and result["idle"] is True:
                 return result
-            row = _Claim.model_validate(result).model_dump(mode="json")
+            row = _ReviewClaim.model_validate(result).model_dump(mode="json")
         else:
             row = Review.model_validate(result).model_dump(mode="json")
         for field in ("review_id", "goal_id"):

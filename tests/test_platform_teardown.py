@@ -47,6 +47,8 @@ case "${1} ${2} ${3:-}" in
     return 0 ;;
   "monitoring uptime list-configs") echo "${UPTIME_LIST:-[]}"; return 0 ;;
   "monitoring dashboards list") echo "${DASHBOARDS:-[]}"; return 0 ;;
+  "scheduler jobs list") echo "${SCHEDULERS:-[]}"; return 0 ;;
+  "run jobs list") echo "${RUN_JOBS:-[]}"; return 0 ;;
   "projects describe "*) echo "123456789"; return 0 ;;
   "billing projects describe") echo "${ACCOUNT}"; return 0 ;;
   "billing budgets list")
@@ -110,10 +112,14 @@ def _run_cleanup(tmp_path: Path, *, confirmation: str = "test-project", extra_en
     script = Path("cleanup/teardown_platform.sh")
     shutil.copy2(ROOT / script, sandbox / script)
     for module in (
-        "teardown_inventory.py", "observability_contract.py", "monitoring_spec.py",
-        "runtime_monitoring.py",
+        "teardown_inventory.py", "job_ownership.py", "monitoring_contract.py", "monitoring_spec.py",
+        "monitoring_render.py",
     ):
         shutil.copy2(ROOT / "setup" / module, sandbox / "setup" / module)
+    package = sandbox / "productivity_intelligence"
+    package.mkdir()
+    for module in ("__init__.py", "resource_names.py"):
+        shutil.copy2(ROOT / package.name / module, package / module)
     (sandbox / "setup" / "__init__.py").touch()
     (sandbox / "setup" / "common.sh").write_text(STUB_COMMON, encoding="utf-8", newline="\n")
     call_log = tmp_path / "calls.log"
@@ -135,7 +141,7 @@ def _run_cleanup(tmp_path: Path, *, confirmation: str = "test-project", extra_en
         "ASSISTANT_SERVICE_NAME": "assistant",
         "TOOLBOX_SERVICE_NAME": "toolbox",
         "MIGRATION_JOB_NAME": "migrate",
-        "LIFECYCLE_JOB_NAME": "cycle",
+        "LIFECYCLE_JOB_PREFIX": "cycle",
         "PRIVACY_JOB_NAME": "privacy",
         "ALLOYDB_CLUSTER": "cluster",
         "BIGQUERY_DATASET": "analytics",
@@ -211,11 +217,50 @@ def _run_cleanup(tmp_path: Path, *, confirmation: str = "test-project", extra_en
     ), call_log.read_text(encoding="utf-8")
 
 
+def test_unowned_run_job_blocks_every_delete_including_valid_scheduler(tmp_path):
+    scheduler = "projects/test-project/locations/us-central1/jobs/cycle-resume"
+    spec = {
+        "serviceAccountName": "other@test-project.iam.gserviceaccount.com",
+        "containers": [{"env": [
+            {"name": "APPROVED_JOB_SCOPE", "value": "test-project/cycle-resume/resume"},
+        ]}],
+    }
+    result, calls = _run_cleanup(tmp_path, extra_env={
+        "SCHEDULERS": json.dumps([{
+            "name": scheduler,
+            "httpTarget": {
+                "httpMethod": "POST", "uri": f"https://run.googleapis.com/v2/{scheduler}:run",
+                "oauthToken": {"serviceAccountEmail": "s@test-project.iam.gserviceaccount.com"},
+            },
+        }]),
+        "RUN_JOBS": json.dumps([{
+            "metadata": {"name": "cycle-resume"},
+            "spec": {"template": {"spec": {"template": {"spec": spec}}}},
+        }]),
+    })
+    assert result.returncode != 0
+    assert "run jobs list" in calls
+    assert "ownership could not be verified" in result.stderr
+    assert " delete " not in calls
+
+
 def test_cleanup_verifies_absence_and_handles_optional_dispatch(tmp_path):
     result, calls = _run_cleanup(tmp_path, extra_env={
         "WORKER_SERVICE_NAME": "worker",
         "DISPATCH_SCHEDULER_NAME": "scan",
         "DISPATCH_QUEUE": "work",
+        "DISPATCH_URL": "https://worker.run.app",
+        "DISPATCH_SCHEDULER_SA": "scanner@test-project.iam.gserviceaccount.com",
+        "SCHEDULERS": json.dumps([{
+            "name": "projects/test-project/locations/us-central1/jobs/scan",
+            "httpTarget": {
+                "httpMethod": "POST", "uri": "https://worker.run.app/internal/scan",
+                "oidcToken": {
+                    "audience": "https://worker.run.app",
+                    "serviceAccountEmail": "scanner@test-project.iam.gserviceaccount.com",
+                },
+            },
+        }]),
     })
     assert result.returncode == 0, result.stderr
     assert "[OK]" in result.stdout and "absence verified" in result.stdout

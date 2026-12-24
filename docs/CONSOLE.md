@@ -7,7 +7,8 @@ describes sign-in, invitations and the separate service and user credentials.
 
 ## Using the console
 
-1. Sign in to the intended tenant. Sign in again if the
+1. Sign in to the intended tenant as a member, admin or owner. A viewer can
+   sign in but cannot access the console. Sign in again if the
    session expires or a refresh fails. Sign-out clears in-memory credentials, timers,
    requests and displayed state. It does not revoke all provider sessions.
 2. Choose existing task IDs in the order you want the workflow to use them.
@@ -15,7 +16,11 @@ describes sign-in, invitations and the separate service and user credentials.
    IANA zone. If it changes, review the deadline again. Correct skipped local
    times before continuing.
 3. Launch the goal and review remaining tasks and calendar conflicts.
-   A study preview leaves the calendar unchanged. Check the proposed time,
+   A study preview leaves the calendar unchanged. It checks at most 30 local
+   dates and stops at the deadline. A capacity warning applies only until
+   the displayed cutoff. If a calendar needs confirmation, select **Review
+   missing time zones** in Approvals before running the preview again.
+   Check the proposed time,
    duration and zone, then find the matching pending proposal in the inbox.
 4. Inspect each proposal before deciding. Confirm only the displayed slot,
    task IDs and status. For legacy events, supply the timezone and UTC offset
@@ -48,8 +53,11 @@ Use a synthetic member, a fake identity provider and local browser and API fixtu
 
 ## Session and retry behavior
 
-- `GET /api/console/overview` returns up to 100 owner-scoped goals. The
-  task picker reads 20 open tasks per page from `GET /api/console/tasks`
+- `GET /api/console/overview` returns up to 100 owner-scoped goals, prioritizing
+  active deadlines. The status filter applies to this set only.
+- Numeric IDs and positive versions must be integers from 1 to
+  9,007,199,254,740,991 so browsers can return them exactly.
+- The task picker reads 20 open tasks per page from `GET /api/console/tasks`
   with `before_id`. Legacy events load only on explicit review.
 - The browser keeps tokens in page memory. Within 30 seconds of expiry,
   the next request first calls `POST /auth/refresh` and checks tenant and
@@ -85,7 +93,7 @@ and model or tool internals never appear in the final answer.
 
 ## Authenticated journey and infrastructure smoke
 
-The [offline journey](../tests/test_learning_journey.py) exchanges synthetic
+The [offline journey](../tests/test_learning_journey_postgres.py) exchanges synthetic
 credentials, checks `/auth/me`, replays lost task and note creation responses,
 retrieves context, reviews a goal and approves a proposed study booking.
 A model double exercises the real `/run` mutation callback. Task status must

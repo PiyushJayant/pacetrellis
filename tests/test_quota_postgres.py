@@ -10,9 +10,7 @@ from uuid import uuid4
 import pytest
 from test_release_postgres import OWNER, TENANT, connect, operational_database
 
-pytestmark = pytest.mark.skipif(
-    not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL"
-)
+pytestmark = pytest.mark.postgres
 
 
 def query(db, sql, args=()):

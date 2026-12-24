@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import APIRouter, HTTPException
 from pydantic import AwareDatetime, Field
 
-from productivity_intelligence.api_types import ApiModel, PositiveId
+from productivity_intelligence.api_types import ApiModel, BrowserId
 from productivity_intelligence.config import settings
 from productivity_intelligence.identity import require_identity
 from productivity_intelligence.runtime_store import StorageUnavailable, execute
@@ -26,7 +26,7 @@ class StudyRequest(ApiModel):
 
 
 class _Task(ApiModel):
-    task_id: PositiveId
+    task_id: BrowserId
     title: str = Field(min_length=1, max_length=180)
 
 
@@ -37,7 +37,7 @@ class _Busy(ApiModel):
 
 class _Inputs(ApiModel):
     goal_id: UUID
-    version: PositiveId
+    version: BrowserId
     outcome: str = Field(min_length=1, max_length=500)
     deadline: AwareDatetime
     now: AwareDatetime
@@ -45,7 +45,7 @@ class _Inputs(ApiModel):
     timezone: str = Field(max_length=64, pattern=r"^(UTC|[A-Za-z_]+/[A-Za-z_0-9+/-]+)$")
     work_hours: str = Field(pattern=rf"^{_CLOCK}-{_CLOCK}$")
     tasks: list[_Task] = Field(max_length=32)
-    missing_ids: list[PositiveId] = Field(max_length=32)
+    missing_ids: list[BrowserId] = Field(max_length=32)
     busy: list[_Busy] = Field(max_length=500)
 
 
@@ -136,7 +136,10 @@ async def learning_plan(body: StudyRequest):
     try:
         result = await execute("learning_inputs", {"goal_id": str(body.goal_id)})
         if result.get("unresolved_calendar") is True:
-            raise HTTPException(409, "Confirm the source timezone of legacy events first.")
+            raise HTTPException(409, {
+                "code": "unresolved_calendar",
+                "message": "Confirm the source time zone of legacy events first.",
+            })
         if result.get("error") in ("not_found", "conflict", "invalid"):
             code = {"not_found": 404, "conflict": 409, "invalid": 422}[result["error"]]
             raise HTTPException(code, "Cannot plan this goal. Review its state and schedule.")

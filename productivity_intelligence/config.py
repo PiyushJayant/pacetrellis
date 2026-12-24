@@ -8,13 +8,18 @@ import uuid
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dotenv import load_dotenv
 
 from productivity_intelligence.analytics_contract import (
     parse_scan_bytes_per_day,
     require_query_budget,
+)
+from productivity_intelligence.config_values import (
+    boolean,
+    model_temperature,
+    pseudonymization_key,
+    timezone_name,
 )
 
 VALID_APP_MODES = {"full", "analytics_only"}
@@ -55,29 +60,11 @@ def _float(name: str) -> float:
         value = float(raw)
     except ValueError as error:
         raise ValueError(f"{name} must be a number") from error
-    if name == "MODEL_TEMPERATURE" and not 0 <= value <= 2:
-        raise ValueError("MODEL_TEMPERATURE must be between 0 and 2")
-    return value
-
-
-def _boolean(name: str) -> bool:
-    raw = _required(name).lower()
-    if raw not in {"true", "false"}:
-        raise ValueError(f"{name} must be true or false")
-    return raw == "true"
-
-
-def _timezone(name: str) -> str:
-    value = _required(name)
-    try:
-        ZoneInfo(value)
-    except ZoneInfoNotFoundError as error:
-        raise ValueError(f"{name} must be a valid IANA timezone") from error
     return value
 
 
 def _log_level(name: str) -> str:
-    value = _required(name).upper()
+    value = os.getenv(name, "").upper()
     if value not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
         raise ValueError(f"{name} must be DEBUG, INFO, WARNING, ERROR, or CRITICAL")
     return value
@@ -127,16 +114,6 @@ def _uuid(name: str) -> uuid.UUID:
         raise ValueError(f"{name} must be a UUID") from error
 
 
-def _secret(name: str, minimum_length: int = 32) -> str:
-    value = _required(name)
-    if value.startswith(("change-me", "replace-", "your-")):
-        if os.getenv("ENVIRONMENT", "").lower() == "production":
-            raise ValueError(f"{name} is still a placeholder")
-    elif len(value) < minimum_length:
-        raise ValueError(f"{name} must be at least {minimum_length} characters")
-    return value
-
-
 @dataclass(frozen=True)
 class Settings:
     app_mode: str
@@ -165,6 +142,7 @@ class Settings:
     log_level: str
     structured_logging: bool
     enable_request_logging: bool
+    enable_context_embeddings: bool
     request_id_header: str
     auth_mode: str
     identity_platform_project_id: str
@@ -180,7 +158,7 @@ class Settings:
     analytics_retry_attempts: int
     analytics_retry_base_seconds: float
     analytics_retry_max_seconds: float
-    pseudonymization_key: str
+    pseudonymization_key: str = field(repr=False)
     privacy_retention_days: int
     agent_max_model_calls: int
     agent_max_elapsed_seconds: int
@@ -191,14 +169,14 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
-        app_mode = _required("APP_MODE").lower()
+        app_mode = os.getenv("APP_MODE", "")
         if app_mode not in VALID_APP_MODES:
             raise ValueError(
                 f"APP_MODE must be one of {sorted(VALID_APP_MODES)}, got {app_mode!r}"
             )
 
         model = _required("MODEL")
-        auth_mode = _required("AUTH_MODE").lower()
+        auth_mode = os.getenv("AUTH_MODE", "")
         if auth_mode not in VALID_AUTH_MODES:
             raise ValueError(
                 f"AUTH_MODE must be one of {sorted(VALID_AUTH_MODES)}, "
@@ -220,7 +198,7 @@ class Settings:
             for key in ("ENVIRONMENT", "COST_PROFILE")
         ):
             raise ValueError("AUTH_MODE=disabled is forbidden in production and staging")
-        analytics_backend = _required("ANALYTICS_BACKEND").lower()
+        analytics_backend = os.getenv("ANALYTICS_BACKEND", "")
         if analytics_backend not in VALID_ANALYTICS_BACKENDS:
             raise ValueError(
                 "ANALYTICS_BACKEND must be federated or native"
@@ -269,12 +247,19 @@ class Settings:
             agent_max_cost_usd=cost,
             model_input_usd_per_million=input_rate,
             model_output_usd_per_million=output_rate,
-            model_temperature=_float("MODEL_TEMPERATURE"),
-            default_timezone=_timezone("DEFAULT_TIMEZONE"),
+            model_temperature=model_temperature(os.getenv("MODEL_TEMPERATURE", "")),
+            default_timezone=timezone_name("DEFAULT_TIMEZONE", os.getenv("DEFAULT_TIMEZONE", "")),
             default_page_size=_positive_integer("DEFAULT_PAGE_SIZE"),
             log_level=_log_level("LOG_LEVEL"),
-            structured_logging=_boolean("STRUCTURED_LOGGING"),
-            enable_request_logging=_boolean("ENABLE_REQUEST_LOGGING"),
+            structured_logging=boolean(
+                "ENABLE_STRUCTURED_LOGGING", os.getenv("ENABLE_STRUCTURED_LOGGING", "")
+            ),
+            enable_request_logging=boolean(
+                "ENABLE_REQUEST_LOGGING", os.getenv("ENABLE_REQUEST_LOGGING", "")
+            ),
+            enable_context_embeddings=boolean(
+                "ENABLE_CONTEXT_EMBEDDINGS", os.getenv("ENABLE_CONTEXT_EMBEDDINGS", "false")
+            ),
             request_id_header=_header_name("REQUEST_ID_HEADER"),
             auth_mode=auth_mode,
             identity_platform_project_id=identity_project,
@@ -296,7 +281,7 @@ class Settings:
             analytics_retry_max_seconds=_float(
                 "ANALYTICS_RETRY_MAX_SECONDS"
             ),
-            pseudonymization_key=_secret("PSEUDONYMIZATION_KEY"),
+            pseudonymization_key=pseudonymization_key(os.getenv("PSEUDONYMIZATION_KEY", "")),
             privacy_retention_days=_positive_integer("PRIVACY_RETENTION_DAYS"),
         )
 

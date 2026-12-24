@@ -1,6 +1,5 @@
 """Test bounded state cleanup through the maintenance role."""
 
-import os
 from contextlib import closing
 
 import pytest
@@ -9,15 +8,13 @@ from test_booking_postgres import approval, booking, slot
 from test_create_receipts_postgres import NOTE, TASK, command, payload
 from test_membership_postgres import MEMBER, REQUEST, REVOKE, app_cursor, rejected
 from test_release_postgres import OWNER, TENANT, connect, operational_database
-from test_task_goal_postgres import scalar
+from test_task_goals_postgres import scalar
 from test_watch_postgres import RULE, complete
 from test_watch_postgres import invoke as watch
 
 from setup.privacy_job import run_erasure, run_retention
 
-pytestmark = pytest.mark.skipif(
-    not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL"
-)
+pytestmark = pytest.mark.postgres
 PURGE = "SELECT purge_expired_state(%s)"
 
 

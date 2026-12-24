@@ -11,15 +11,15 @@ Follow the [telemetry policy](TELEMETRY.md) before enabling an exporter or chang
 | Readiness & startup | `productivity_startup_failures` (`STARTUP TCP probe failed`) across assistant, Toolbox, and optional worker ([monitoring_spec.py](../setup/monitoring_spec.py)). | Verify alert delivery, acknowledgement and recovery. |
 | Latency & 5xx | `p95 latency` (`run.googleapis.com/request_latencies`) and `5xx rate` (`run.googleapis.com/request_count`, `5xx`). | Verify scope and distribution alignment. |
 | Authorization | `productivity_toolbox_authorization_failures` (Toolbox `401`/`403`). | Trigger controlled denials in both directions. |
-| Query & MCP failures | `productivity_bigquery_errors` and `productivity_mcp_failures` checked against emitted log formats ([test_runtime_monitoring.py](../tests/test_runtime_monitoring.py)). | Verify log ingestion and alert routing. |
+| Query & MCP failures | `productivity_bigquery_errors` and `productivity_mcp_failures` checked against emitted log formats ([test_monitoring_render.py](../tests/test_monitoring_render.py)). | Verify log ingestion and alert routing. |
 | Database saturation | `AlloyDB connections` (`total_connections`) and `analytics instance CPU` (`maximum_utilization`). | Check both instance identities and measurement units. The analytics target is the read pool when enabled and the primary instance otherwise. |
-| Worker & dispatch | Alert on sustained positive queue depth and excessive delivery delay. A read-only [SQL snapshot](../setup/runtime_metrics.sql) measures queue age and expired goal/workflow leases. | Use `python -m setup.runtime_monitoring --service NAME --queue QUEUE --region REGION --backlog-snapshot FILE` on the numeric dispatch backlog column. A separately approved global-resource log ingestion path is required for snapshot alerts. The formatter does not upload. |
+| Worker & dispatch | Alert on sustained positive queue depth and excessive delivery delay. A read-only [SQL snapshot](../setup/runtime_metrics.sql) measures queue age and expired goal/workflow leases. | Use `python -m setup.monitoring_render --service NAME --queue QUEUE --region REGION --backlog-snapshot FILE` on the numeric dispatch backlog column. A separately approved global-resource log ingestion path is required for snapshot alerts. The formatter does not upload. |
 | Quota stops & privacy jobs | Policies select structured tenant quota, unavailable quota and model budget denials, plus failed Cloud Run privacy job executions. | Verify delivery and recovery separately. |
 | Redaction & exporters | Allowlisted JSON/text log fields, hashed `request_id`, constant span names, ADK/GenAI content capture disabled ([test_runtime_tracing.py](../tests/test_runtime_tracing.py), [test_observability.py](../tests/test_observability.py)). | External OTLP and provider exporters remain off pending collector-side verification during authorized live validation. |
 
 ## Evidence boundaries
 
-- Liveness paths `/healthz` and `/health` show process availability. Check `/readyz` and the expected agent set separately. Registration alone supplies no evidence of a working user journey.
+- Hosted uptime checks use `/health`. The deployment probe tries `/healthz` and falls back to `/health` on HTTP 404. Both report process liveness. Check `/readyz` and the expected agent set separately. Registration alone supplies no evidence of a working user journey.
 - A [smoke run](../setup/smoke_test.py) can write synthetic data. Verify Toolbox authorization, synthetic ledger exclusion, optional chat and cleanup receipts. A passing smoke check cannot establish throughput or recovery.
 - [Candidate probes](#candidate-probes) exercise five bounded reads. Only the production report can enter the [stage bundle](ROLLOUT.md#review-the-next-stage). The gate also needs an independent restore, measured load, cleanup receipt and approved state records.
 - The [load runner](../setup/load_test.py) checks reporting output for one isolated owner. A count match cannot establish physical ledger size, index choice, bytes scanned or seven sustained days of CDC evidence. Preserve base-table and query-job readback separately.
@@ -62,14 +62,18 @@ Record each run-owned table, row count, query job ID and temporary path. Remove 
 | `remaining` | The same four keys, each with integer zero. |
 | `open_jobs`, `temporary_paths_remaining` | Integer zero for each. |
 
+Use `MONITORING_ALIGNMENT_SECONDS` from 60 to 3,600 seconds in whole-minute
+steps. The AlloyDB CPU threshold is a percentage from 1 to 100. A zero
+5xx request-rate threshold is valid.
+
 ## Candidate probes
 
-Use a fresh, private output file and an independent approval per action. Both probes require `APP_MODE=full`, `AUTH_MODE=identity_platform`, distinct private invoker and end-user credentials and the configured latency ceiling of at most 5,000 ms per request. Keep both credentials out of deployment configuration and evidence. Each read requires HTTP 200 and UTF-8 JSON within 256 KiB. Both probes reject duplicate JSON keys, repeated item identifiers, unrecognized fields and invalid projections. The checks include goal limits, approval targets and status, and watch timezones and quiet-hour pairs. Evidence excludes response bodies.
+Use a fresh, private output file and an independent approval per action. Both probes require `APP_MODE=full`, `AUTH_MODE=identity_platform`, distinct private invoker and end-user credentials and `PROBE_MAX_READ_LATENCY_MS` from 1 through 5,000 ms for each request. The production evidence check applies the same ceiling. `MONITORING_P95_LATENCY_MS` configures the separate percentile alert from 1 through 300,000 ms. Keep both credentials out of deployment configuration and evidence. Each read requires HTTP 200 and UTF-8 JSON within 256 KiB. Both probes reject duplicate JSON keys, repeated item identifiers, unrecognized fields and invalid projections. The checks include goal limits, approval targets and status, and watch timezones and quiet-hour pairs. Evidence excludes response bodies.
 
 | Approved action | Scope | Output |
 |---|---|---|
 | [`staging-probe`](../setup/staging_probe.py) | `ENVIRONMENT` and `COST_PROFILE` both `staging`. Bind `STAGING_PROJECT` and `STAGING_ASSISTANT_HOST` separately from `PRODUCTION_PROJECT` and `PRODUCTION_ASSISTANT_HOST`. Pin both `STAGING_SMOKE_ID_TOKEN` and `STAGING_ASSISTANT_INVOKER_TOKEN` by digest in the approval. | `staging_runtime_probe` schema 1. Always `promotion_eligible=false`. |
-| [`runtime-probe`](../setup/runtime_probe.py) | Both settings `production`. Supply `SMOKE_ID_TOKEN` and `ASSISTANT_INVOKER_TOKEN`. Verify clean source, the four-image manifest and the tagged candidate before and after the reads. | `runtime_probe` schema 2. Bind the exact revision, release and migration digests. Maximum age one hour. |
+| [`runtime-probe`](../setup/candidate_probe.py) | Both settings `production`. Supply `SMOKE_ID_TOKEN` and `ASSISTANT_INVOKER_TOKEN`. Verify clean source, the four-image manifest and the tagged candidate before and after the reads. | `runtime_probe` schema 2. Bind the exact revision, release and migration digests. Maximum age one hour. |
 
 | Authenticated GET | Expected projection |
 |---|---|

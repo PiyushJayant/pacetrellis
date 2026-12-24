@@ -9,6 +9,8 @@ from __future__ import annotations
 import os
 import re
 
+from productivity_intelligence.resource_names import RUN_JOB_ID
+
 RESOURCE_NAME = r"[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?"
 
 
@@ -19,7 +21,7 @@ def require_job(action: str) -> str:
     execution = os.getenv("CLOUD_RUN_EXECUTION", "")
     if (
         not re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", project)
-        or not re.fullmatch(RESOURCE_NAME, job)
+        or not re.fullmatch(RUN_JOB_ID, job)
         or not re.fullmatch(RESOURCE_NAME, execution)
         or execution.rpartition("-")[0] != job
         or os.getenv("APPROVED_JOB_SCOPE") != f"{project}/{job}/{action}"

@@ -39,8 +39,10 @@ verify_billing_and_approval() {
     }
   fi
   if [[ "${ACTION}" == runtime-probe || "${ACTION}" == staging-probe ]]; then
+    local probe_module=setup.candidate_probe
+    if [[ "${ACTION}" == staging-probe ]]; then probe_module=setup.staging_probe; fi
     (cd "${REPO_ROOT}" &&
-      "${PYTHON_BIN}" -m "setup.${ACTION//-/_}" --check-evidence --evidence "$1") || exit 2
+      "${PYTHON_BIN}" -m "${probe_module}" --check-evidence --evidence "$1") || exit 2
   fi
   local enabled
   if ! enabled="$(gcloud billing projects describe "${PROJECT_ID}" \
@@ -96,7 +98,7 @@ Usage: setup/cloud_operations.sh ACTION
   plan       print validated configuration without cloud mutation
   preflight  verify deployment configuration and project access
   resume     resume the application
-  cleanup    request deletion after separate interactive project confirmation
+  cleanup    teardown-platform (all reviewed resources, interactive project confirmation)
   identity   configure and validate Identity Platform
   provision  provision networking, data and security resources
   build      build immutable images
@@ -126,9 +128,9 @@ Usage: setup/cloud_operations.sh ACTION
   monitoring-apply  configure monitoring
   monitoring-validate  compare deployed monitoring inventory to the contract
   dr-plan    validate the HA/PITR drill contract without cloud mutation
-  dr-ha      execute an approved HA failover drill
-  dr-pitr    execute an approved out-of-place PITR drill
-  dr-cleanup delete the explicitly named PITR restore cluster
+  dr-ha      HA failover (ha-failover, DR_RESULT_OPERATION=ha_failover)
+  dr-pitr    out-of-place restore (pitr-restore, DR_RESULT_OPERATION=pitr_restore)
+  dr-cleanup delete-restore-cluster (only the reviewed PITR copy)
   full       provision, configure identity, build, migrate, deploy and verify
              demo and lean can promote after verification. Staging cannot promote.
              Production promotion requires APP_MODE=full and an approved runtime-promote.
@@ -181,7 +183,7 @@ EOF
     (
       cd "${REPO_ROOT}"
       export SMOKE_ID_TOKEN ASSISTANT_INVOKER_TOKEN
-      "${PYTHON_BIN}" -m setup.runtime_probe --execute --evidence "${2:-runtime-probe.json}"
+      "${PYTHON_BIN}" -m setup.candidate_probe --execute --evidence "${2:-runtime-probe.json}"
     )
     ;;
   identity|provision|build|migrate|deploy|verify|promote|rollback|security|privacy|privacy-erase|native|cdc-provision|cdc-start|cdc-pause|cdc-reconcile|load|monitoring-validate|monitoring-apply|dr-ha|dr-pitr|dr-cleanup|full|preflight|resume|cleanup|toolbox|assistant|lifecycle|analytics|analytics-connection|bootstrap-assistant)
@@ -216,7 +218,7 @@ EOF
       load) "${PYTHON_BIN}" "${SCRIPT_DIR}/load_test.py" --execute ;;
       monitoring-apply) bash "${SCRIPT_DIR}/monitoring.sh" apply ;;
       monitoring-validate)
-        (cd "${REPO_ROOT}" && "${PYTHON_BIN}" -m setup.observability_inventory)
+        (cd "${REPO_ROOT}" && "${PYTHON_BIN}" -m setup.monitoring_inventory)
         ;;
       dr-ha) bash "${SCRIPT_DIR}/dr_drill.sh" ha-failover ;;
       dr-pitr) bash "${SCRIPT_DIR}/dr_drill.sh" pitr-restore ;;

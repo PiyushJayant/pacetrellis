@@ -24,14 +24,13 @@
       dateStyle: 'medium', timeStyle: 'short', timeZone
     });
   }
-  const pathID = id => encodeURIComponent(id);
+  const pathId = id => encodeURIComponent(id);
   const trustedOrigin = location.protocol === 'https:' ||
     (location.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(location.hostname));
   const labels = {
     missing_task: 'A task in this goal is missing.',
     overdue: 'The deadline has passed.',
     check_budget_exhausted: 'No checks remain for this goal.',
-    insufficient_capacity: 'There is not enough free time for every task.',
     inspect_missing: 'Check for missing tasks before planning another session.',
     verify_completion: 'All tasks appear done. Verify completion to close the goal.',
     reschedule: 'Check the deadline and calendar conflicts before scheduling.',
@@ -154,13 +153,16 @@
         'Sign-in is temporarily unavailable.' : 'Check your account and invitation, then sign in again.');
       const result = await response.json();
       if (started !== session) throw new SessionClosed();
-      if (![result.subject_id, result.tenant_id].every(validUUID) ||
-          !['member', 'admin', 'owner'].includes(result.role) ||
+      if (![result.subject_id, result.tenant_id].every(validUuid) ||
+          !['viewer', 'member', 'admin', 'owner'].includes(result.role) ||
           ![result.id_token, result.refresh_token].every(t =>
             typeof t === 'string' && t.length <= 8192 && !/\s/.test(t) && t.length > 0) ||
           !Number.isInteger(result.expires_in) || result.expires_in <= 0 || result.expires_in > 86400 ||
           (account && (account.subject_id !== result.subject_id || account.tenant_id !== result.tenant_id))) {
         throw new RequestError('Sign in with an active workspace account.');
+      }
+      if (result.role === 'viewer') {
+        throw new RequestError('The console requires member, admin or owner access.');
       }
       const lifetime = result.expires_in * 1000;
       account = {...result, until: Date.now() + lifetime};
@@ -195,6 +197,14 @@
       throw new SessionClosed();
     }
     if (!response.ok) {
+      if (response.status === 409 && ['/api/learning/plan', '/api/bookings/study'].includes(path)) {
+        const failure = await response.json().catch(() => null);
+        if (started !== session) throw new SessionClosed();
+        if (failure?.detail?.code === 'unresolved_calendar') {
+          throw new RequestError(
+            'Select Review missing time zones in Approvals, then preview the schedule again.', 409);
+        }
+      }
       const messages = {
         404: 'This item is no longer available. Refresh the workspace.',
         409: 'The item changed or expired. Refresh before trying again.',
@@ -271,7 +281,7 @@
   }
 
   const validId = id => Number.isSafeInteger(id) && id > 0;
-  const validUUID = id => typeof id === 'string' &&
+  const validUuid = id => typeof id === 'string' &&
     /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id);
   const validTime = value => typeof value === 'string' &&
     /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(value) &&
@@ -293,22 +303,30 @@
     }
   }
   function validBooking(b, state) {
-    return validUUID(b?.booking_id) && !('error' in b) && b.state === state &&
+    return validUuid(b?.booking_id) && !('error' in b) && b.state === state &&
       (state === 'approved' ? validId(b.event_id) : b.event_id === null) &&
       validTime(b.start) && validTime(b.expires_at) && validZone(b.timezone) &&
       typeof b.title === 'string' && b.title.trim() && typeof b.description === 'string' &&
       validId(b.duration_minutes) && b.duration_minutes <= 1440 &&
-      (b.study === null || (validUUID(b.study?.goal_id) &&
+      (b.study === null || (validUuid(b.study?.goal_id) &&
         validId(b.study.task_id) && validId(b.study.version)));
   }
+  const approvalLabels = {
+    delete_task: 'Delete task', delete_tasks: 'Delete tasks',
+    delete_note: 'Delete note', delete_notes: 'Delete notes',
+    delete_event: 'Delete event', delete_events: 'Delete events',
+    update_task_status: 'Set task status', update_tasks_status: 'Set status for selected tasks'
+  };
+  const statusLabels = {pending: 'Pending', in_progress: 'In progress', done: 'Completed'};
   function validApproval(a, state) {
-    if (!validUUID(a?.approval_id) || 'error' in a || a.state !== state || !validTime(a.expires_at) ||
+    if (!validUuid(a?.approval_id) || 'error' in a || a.state !== state || !validTime(a.expires_at) ||
         !Array.isArray(a.ids) || !a.ids.length || a.ids.length > 32 || !a.ids.every(validId) ||
-        new Set(a.ids).size !== a.ids.length || typeof a.operation !== 'string') return false;
-    if (/^delete_(task|note|event)s?$/.test(a.operation)) {
+        new Set(a.ids).size !== a.ids.length || typeof a.operation !== 'string' ||
+        !Object.hasOwn(approvalLabels, a.operation)) return false;
+    if (a.operation.startsWith('delete_')) {
       return a.status === null && (a.operation.endsWith('s') || a.ids.length === 1);
     }
-    return ['pending', 'in_progress', 'done'].includes(a.status) &&
+    return typeof a.status === 'string' && Object.hasOwn(statusLabels, a.status) &&
       (a.operation === 'update_tasks_status' || (a.operation === 'update_task_status' && a.ids.length === 1));
   }
   function validPending(items, id, validate) {
@@ -341,7 +359,9 @@
     const snapshot = await api('console/overview');
     const inbox = await api('approvals');
     const proposals = await api('bookings');
-    if (!validPending(inbox?.approvals, 'approval_id', validApproval) ||
+    if (!Array.isArray(snapshot?.goals) || snapshot.goals.length > 100 ||
+        !snapshot.goals.every(goal => validId(goal?.version)) ||
+        !validPending(inbox?.approvals, 'approval_id', validApproval) ||
         !validPending(proposals?.bookings, 'booking_id', validBooking)) {
       discardDecisions();
       throw new RequestError('Cannot verify pending changes. Refresh the workspace.');
@@ -397,7 +417,7 @@
   }
   function transition(goal, command, label) {
     confirmChange(label + '?', goal.outcome, label, async () => {
-      await api('task-goals/' + pathID(goal.goal_id) + '/commands',
+      await api('task-goals/' + pathId(goal.goal_id) + '/commands',
         { action: command, version: goal.version }, true);
       el('decision').close();
       reviews.delete(goal.goal_id);
@@ -435,7 +455,7 @@
     }
     if (g.run_id) {
       controls.prepend(button('Check next steps', () => action(async () => {
-        await api('workflows/' + pathID(g.run_id) + '/advance', {});
+        await api('workflows/' + pathId(g.run_id) + '/advance', {});
         await refresh();
         return 'Workflow checked.';
       }), 'primary'));
@@ -460,13 +480,13 @@
       const review = pending ? r : await api('reviews', { goal_id: g.goal_id }, true);
       reviews.set(g.goal_id, review);
       showGoals();
-      const result = await api('reviews/' + pathID(review.review_id) + '/advance', {});
+      const result = await api('reviews/' + pathId(review.review_id) + '/advance', {});
       reviews.set(g.goal_id, result);
       showGoals();
       return 'Review ' + result.state + '.';
     }), 'primary'));
     if (pending) controls.append(button('Cancel review', () => action(async () => {
-      const result = await api('reviews/' + pathID(r.review_id) + '/cancel', {});
+      const result = await api('reviews/' + pathId(r.review_id) + '/cancel', {});
       reviews.set(g.goal_id, result);
       showGoals();
       return 'Review cancelled.';
@@ -478,7 +498,7 @@
   function planPanel(g) {
     const plan = plans.get(g.goal_id);
     const panel = group('tools', node('h3', 'Study schedule'),
-      node('p', 'Find free time before the deadline. This preview leaves your calendar unchanged.'));
+      node('p', 'Check up to 30 days, stopping at the deadline. This preview leaves your calendar unchanged.'));
     const settings = group('settings');
     for (const [key, label, min, max, fallback] of [
       ['minutes_per_task','Minutes per task',15,180,45], ['daily_limit','Tasks per day',1,8,3]
@@ -500,7 +520,10 @@
         const result = await api('learning/plan', body);
         if (result?.version !== g.version || !validId(result.version) ||
             !sameFields(result, body, ['goal_id', 'minutes_per_task', 'daily_limit']) ||
-            !validZone(result.timezone) || !Array.isArray(result.slots) ||
+            !validZone(result.timezone) || !validTime(result.horizon_end) ||
+            !Array.isArray(result.blockers) || !Array.isArray(result.slots) ||
+            ![result.missing_ids, result.unscheduled_ids].every(ids =>
+              Array.isArray(ids) && ids.every(validId)) ||
             !result.slots.every(slot => validId(slot?.task_id) &&
               typeof slot.title === 'string' && slot.title.trim() &&
               validTime(slot.start) && validTime(slot.end) &&
@@ -515,7 +538,13 @@
     panel.append(form);
     if (plan) {
       panel.append(node('p', plan.timezone + ' working hours ' + plan.work_hours));
-      for (const issue of plan.blockers) panel.append(node('p', labels[issue], 'warning'));
+      for (const issue of plan.blockers) {
+        const reason = issue === 'insufficient_capacity' ?
+          'Not enough free time for every task in the period checked up to ' +
+            date(plan.horizon_end, plan.timezone) + ' (' + plan.timezone + ').' :
+          labels[issue];
+        panel.append(node('p', reason, 'warning'));
+      }
       if (plan.unscheduled_ids.length) panel.append(node('p', 'Unscheduled task IDs ' + plan.unscheduled_ids.join(', ')));
       if (plan.missing_ids.length) panel.append(node('p', 'Missing task IDs ' + plan.missing_ids.join(', ')));
       if (!plan.slots.length && !plan.blockers.length) panel.append(node('p', 'All tasks finished.'));
@@ -573,7 +602,7 @@
         controls.append(button(label, () => confirmChange(label + '?',
           details + '. Title ' + b.title + (b.description ? '. Description ' + b.description : ''),
           label, async () => {
-            await submitDecision('bookings/' + pathID(b.booking_id) + (approve ? '/approve' : '/decline'),
+            await submitDecision('bookings/' + pathId(b.booking_id) + (approve ? '/approve' : '/decline'),
               { confirmation: approve ? 'BOOK_EVENT' : 'DECLINE' }, true,
               result => validBooking(result, approve ? 'approved' : 'declined') &&
                 sameBooking(result, b));
@@ -588,15 +617,14 @@
       el('inbox').append(row);
     }
     for (const a of approvals) {
-      const op = a.operation.replaceAll('_',' ') + (a.status ? ' to ' + a.status.replaceAll('_',' ') : '');
-      const text = op[0].toUpperCase() + op.slice(1);
+      const text = approvalLabels[a.operation] + (a.status ? ' to ' + statusLabels[a.status] : '');
       const row = node('section');
       const ids = 'Target IDs ' + a.ids.join(', ');
       const controls = group('row');
       for (const label of ['Approve','Decline']) {
         controls.append(button(label, () => confirmChange(label + ' this change?', text + '. ' + ids +
           (label === 'Approve' && a.operation.startsWith('delete') ? '. Deletion is permanent.' : ''), label, async () => {
-            await submitDecision('approvals/' + pathID(a.approval_id) + '/' + label.toLowerCase(),
+            await submitDecision('approvals/' + pathId(a.approval_id) + '/' + label.toLowerCase(),
               { confirmation: label.toUpperCase() }, true,
               result => validApproval(result, label === 'Approve' ? 'approved' : 'declined') &&
                 sameFields(result, a, ['approval_id', 'operation', 'status', 'expires_at']) &&
@@ -675,7 +703,7 @@
       const start = entry.wall_time + offset;
       confirmChange('Confirm event time zone?', entry.title + ' · ' + details + '. ' +
         start + ' in ' + timezone + ' is ' + utc + ' UTC.', 'Confirm time zone', async () => {
-          await submitDecision('bookings/legacy/' + pathID(entry.event_id) + '/resolve',
+          await submitDecision('bookings/legacy/' + pathId(entry.event_id) + '/resolve',
             {timezone, start, version: entry.version, confirmation: 'CONFIRM_TIMEZONE'}, false,
             result => result?.resolved === true && result.event_id === entry.event_id);
           discardDecisions();
@@ -686,7 +714,7 @@
     return form;
   }
   async function loadLegacy(beforeId) {
-    const path = 'bookings/legacy' + (beforeId ? '?before_id=' + pathID(beforeId) : '');
+    const path = 'bookings/legacy' + (beforeId ? '?before_id=' + pathId(beforeId) : '');
     const page = await api(path);
     if (!Array.isArray(page?.events) || page.events.length > 20 ||
         !page.events.every(entry => validId(entry?.event_id) && validId(entry.version) &&
@@ -749,7 +777,7 @@
       const appName = 'productivity_intelligence';
       const userId = account.subject_id;
       if (!chatId) {
-        const result = await authorized('/apps/' + appName + '/users/' + pathID(userId) + '/sessions', {});
+        const result = await authorized('/apps/' + appName + '/users/' + pathId(userId) + '/sessions', {});
         if (typeof result.id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(result.id)) {
           throw new RequestError('Unable to start your conversation.');
         }
@@ -814,7 +842,7 @@
     if (busy) return;
     let loaded = false;
     await action(async () => {
-      const path = 'console/tasks' + (beforeId ? '?before_id=' + pathID(beforeId) : '');
+      const path = 'console/tasks' + (beforeId ? '?before_id=' + pathId(beforeId) : '');
       const page = await api(path);
       const list = el('task-list');
       list.replaceChildren();
