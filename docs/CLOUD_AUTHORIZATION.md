@@ -12,6 +12,54 @@ The shell maps `GOOGLE_CLOUD_PROJECT` to `PROJECT_ID` and
 `GOOGLE_CLOUD_LOCATION` to `VERTEX_LOCATION`. Vertex AI can use `global`
 while `REGION` specifies the regional infrastructure location.
 
+## Initializing an empty project
+
+Use `python -m setup.init_env --project PROJECT_ID` with the intended project ID.
+Initialization creates five independent local database passwords, a pseudonymization
+key and four UUIDs for the tenant, demo subject and two load-test identities.
+The project and identity service use the same project ID. No cloud operation runs.
+An existing private file is protected unless you supply `--force`. That option
+replaces local credentials and IDs. It cannot reset a database or synchronize
+remote secrets. Use the fresh profile only for a new installation.
+
+Review [model and cost defaults](QUOTAS.md) and run `python -m setup.init_env --check-demo`.
+Leave billing disabled and the owner and registration hook pending for offline work.
+
+## Repairing a private demo offline
+
+Run these commands from the repository root with the release interpreter.
+They read the local file as literal assignments and do not call cloud services.
+Use the first command on its own for a read-only check.
+
+~~~sh
+python -m setup.init_env --check-demo
+python -m setup.init_env --migrate-demo
+python -m setup.init_env --check-demo
+~~~
+
+Use migration only for an existing local demo after reviewing the mapping below.
+Both profiles must explicitly say `demo`. Keep Identity Platform and controlled registration
+enabled, the analytics backend federated, AlloyDB activation at `NEVER` and both service
+minimums at zero. Leave scheduling, workflow dispatch, uptime checks and Datastream off.
+The migration resets all acknowledgments and disables billable operations. It
+preserves independent database passwords and existing pseudonymization keys.
+If the key is missing, empty or still the template value, it generates a local key.
+Recover the previous key first if existing pseudonyms must remain stable.
+
+The migration preserves comments and explicit overrides, appends missing defaults
+and gives colliding load fixtures dedicated UUIDs. It replaces the retired native
+table default only for the original source schema and table. Check any external
+use of `BIGQUERY_MCP_URL` before retiring it. Duplicate assignments, conflicting
+renames, unrecognized keys and shell expressions stop migration before replacement.
+Each successful write replaces the private file atomically. A repeated migration
+leaves an unchanged file alone. Use `--sync` for append-only updates.
+
+A successful local check can still report outstanding deployment requirements.
+Supply `BOOTSTRAP_IDP_SUBJECT` and `IDENTITY_BEFORE_CREATE_URL` privately only after
+verifying the owner and the HTTPS registration hook. The offline check validates
+their syntax only. Deployment preflight and independent approvals still apply.
+Keep the CDC host and evidence fields inactive until a separate CDC review.
+
 ## Reviewing configuration changes
 
 Use [the template](../.env.example) to review a protected copy before an
@@ -25,6 +73,7 @@ keep billing disabled, and obtain new approval for any changed configuration.
 | `ALLOYDB_USER` | `APP_DB_USER` | Keep the application login and `APP_DB_PASSWORD`. Only Toolbox receives `ALLOYDB_USER` and `ALLOYDB_PASSWORD`. |
 | `STRUCTURED_LOGGING` | `ENABLE_STRUCTURED_LOGGING` | Use lowercase `true` or `false` for all switches. |
 | `IDENTITY_CONTROLLED_REGISTRATION` | `ENABLE_IDENTITY_CONTROLLED_REGISTRATION` | Keep registration controls enabled for private profiles. |
+| `ENABLE_BILLABLE_PHASE` | `ENABLE_BILLABLE_OPERATIONS` | Always reset to `false` and leave billing unacknowledged. |
 | `DR_CONFIRM` | `DR_OPERATION_ACK` | Reset to `NOT_ACKNOWLEDGED`. A new drill requires its own approval. |
 | `ASSISTANT_TIMEOUT`, `TOOLBOX_TIMEOUT`, `MIGRATION_TIMEOUT` | `ASSISTANT_TIMEOUT_SECONDS`, `TOOLBOX_TIMEOUT_SECONDS`, `MIGRATION_TIMEOUT_SECONDS` | Preserve whole seconds without a suffix. |
 | `UPTIME_CHECK_PERIOD` | `UPTIME_CHECK_PERIOD_MINUTES` | Keep the period in minutes. Five minutes renders as `300s`. |

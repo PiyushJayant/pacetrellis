@@ -64,7 +64,7 @@ def test_embedding_is_explicit_computed_once_and_thresholded(db):
     cursor = db.cursor()
     cursor.execute("CREATE SEQUENCE embedding_calls")
     cursor.execute("""
-        CREATE OR REPLACE FUNCTION google_ml.embedding(text,text) RETURNS vector
+        CREATE OR REPLACE FUNCTION google_ml.text_embedding(text,text) RETURNS vector
         LANGUAGE plpgsql AS $$
         BEGIN
           IF $1<>'test-model' OR $2<>'joins' THEN RAISE EXCEPTION 'wrong embedding input'; END IF;

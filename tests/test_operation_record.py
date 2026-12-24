@@ -223,6 +223,8 @@ def test_independent_staging_inventory_precedes_transport(review, monkeypatch, k
 @pytest.mark.parametrize("optimized", ["0", "1"])
 @pytest.mark.parametrize("override,reason", [
     ("LOAD_TEST_P95_LIMIT_SECONDS=11", "load-test latency"),
+    ("BOOTSTRAP_IDP_SUBJECT=replace-with-identity-platform-uid", "BOOTSTRAP_IDP_SUBJECT"),
+    ("IDENTITY_BEFORE_CREATE_URL=", "IDENTITY_BEFORE_CREATE_URL"),
     ("IDENTITY_BEFORE_CREATE_URL=http://fixture.invalid", "IDENTITY_BEFORE_CREATE_URL"),
     ("DATASTREAM_PEERING_CIDR=10.0.0.0/24", "DATASTREAM_PEERING_CIDR"),
     ("", "Cloud operation approval"),

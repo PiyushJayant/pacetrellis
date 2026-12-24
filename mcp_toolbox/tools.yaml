@@ -265,7 +265,7 @@ tools:
       )
       VALUES (
         $1, $2, $3,
-        google_ml.embedding('${EMBEDDING_MODEL}', $1 || ' ' || $2)::vector,
+        google_ml.text_embedding('${EMBEDDING_MODEL}', $1 || ' ' || $2)::vector,
         $4::uuid, $5::uuid, $6, $7
       )
       RETURNING id, title, LEFT(content, 180) AS content_preview,
@@ -289,14 +289,19 @@ tools:
         type: string
         description: Server-bound subject UUID
     statement: >
-      WITH ranked AS (
+      WITH probe AS MATERIALIZED (
+        SELECT google_ml.text_embedding('${EMBEDDING_MODEL}', $1)::vector AS query_vector
+        WHERE (SELECT public.tenant_actor_role($2::uuid, $3::uuid)) IS NOT NULL
+          AND EXISTS (
+            SELECT 1 FROM notes WHERE tenant_id = $2::uuid
+              AND created_by_subject_id = $3::uuid AND embedding IS NOT NULL
+          )
+      ), ranked AS (
         SELECT id, title, content, tags, created_at,
-          1 - (embedding <=> google_ml.embedding('${EMBEDDING_MODEL}', $1)::vector)
-            AS relevance_score
-        FROM notes
+          1 - (embedding <=> probe.query_vector) AS relevance_score
+        FROM notes CROSS JOIN probe
         WHERE embedding IS NOT NULL AND tenant_id = $2::uuid
           AND created_by_subject_id = $3::uuid
-          AND (SELECT public.tenant_actor_role($2::uuid, $3::uuid)) IS NOT NULL
       )
       SELECT id, title, content, tags, created_at,
         ROUND(relevance_score::numeric, 3) AS relevance_score

@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -46,7 +47,8 @@ def migration_settings(monkeypatch):
         "ANALYTICS_DB_USER": "analytics",
         "PRIVACY_DB_USER": "privacy",
         "CDC_DB_USER": "cdc",
-        "EMBEDDING_DIMENSIONS": "768",
+        "EMBEDDING_MODEL": "gemini-embedding-2",
+        "EMBEDDING_DIMENSIONS": "3072",
         "ANALYTICS_QUERY_TIMEOUT_SECONDS": "5",
         "AUTH_MODE": "disabled",
         "SEED_DEMO": "false",
@@ -54,6 +56,39 @@ def migration_settings(monkeypatch):
         "DEFAULT_TENANT_ID": "11111111-1111-4111-8111-111111111111",
     }
     monkeypatch.setattr(migrate, "required", lambda name: values.get(name, "fixture"))
+
+
+def test_fresh_embedding_endpoint_covers_grant_reads_writes_and_seed():
+    migrations = migrate.discover_migrations(Path("setup"))
+    rendered = [migrate.bind_note_endpoint(m.sql) for m in migrations]
+    sql = "\n".join(rendered).replace("__EMBEDDING_MODEL__", "gemini-embedding-2")
+    assert "GRANT EXECUTE ON FUNCTION google_ml.text_embedding TO productivity_app" in sql
+    assert sql.count("google_ml.text_embedding('gemini-embedding-2',") == 2
+    assert "google_ml.embedding(" not in sql
+    assert "google_ml.text_embedding(" in Path("setup/seed_demo.sql").read_text(encoding="utf8")
+
+
+def test_wrong_note_width_rejected_before_credentials(monkeypatch, migration_settings):
+    original = migrate.required
+    monkeypatch.setattr(
+        migrate, "required", lambda key: "768" if key == "EMBEDDING_DIMENSIONS" else original(key)
+    )
+    connector = MagicMock()
+    monkeypatch.setattr(migrate, "Connector", connector)
+    with pytest.raises(ValueError, match="EMBEDDING_DIMENSIONS"):
+        migrate.main()
+    connector.assert_not_called()
+
+
+def test_incompatible_note_table_stops_before_role_changes(monkeypatch, migration_settings):
+    connector = MagicMock()
+    cursor = connector.connect.return_value.cursor.return_value
+    cursor.fetchone.return_value = [768]
+    monkeypatch.setattr(migrate, "Connector", lambda: connector)
+    monkeypatch.setattr(migrate, "plan_migrations", lambda *_: MigrationPlan((), (), (), "test"))
+    with pytest.raises(RuntimeError, match="separate embedding migration"):
+        migrate.main()
+    assert not any("ROLE" in call.args[0] for call in cursor.execute.call_args_list)
 
 
 def test_invalid_history_stops_before_role_bootstrap(monkeypatch, migration_settings):
@@ -72,7 +107,7 @@ def test_invalid_history_stops_before_role_bootstrap(monkeypatch, migration_sett
     connector.close.assert_called_once()
 
 
-@pytest.mark.parametrize("dimensions", [768, 512, None], ids=["ok", "bad-vector", "unsafe-role"])
+@pytest.mark.parametrize("dimensions", [3072, 768, None], ids=["ok", "bad-vector", "unsafe-role"])
 def test_only_emit_verified_evidence_after_postchecks(
     monkeypatch, tmp_path, capsys, dimensions, migration_settings
 ):
@@ -81,8 +116,8 @@ def test_only_emit_verified_evidence_after_postchecks(
     connector = MagicMock()
     connection = connector.connect.return_value
     cursor = connection.cursor.return_value
-    # Four application roles and a NOLOGIN group precede the privilege check.
-    cursor.fetchone.side_effect = [None] * 5 + ([None, [dimensions]] if dimensions else [[1]])
+    # Inspect note dimensions, then four logins and the NOLOGIN group.
+    cursor.fetchone.side_effect = [None] * 6 + ([None, [dimensions]] if dimensions else [[1]])
     monkeypatch.setattr(migrate, "Connector", lambda: connector)
     monkeypatch.setattr(migrate, "discover_migrations", lambda _: [])
     monkeypatch.setattr(migrate, "plan_migrations", lambda *_: MigrationPlan((), (), (), "test"))
@@ -92,7 +127,7 @@ def test_only_emit_verified_evidence_after_postchecks(
             migrate.main()
         assert not evidence.exists()
         assert not any("ALTER ROLE" in call.args[0] for call in cursor.execute.call_args_list)
-    elif dimensions == 768:
+    elif dimensions == 3072:
         migrate.main()
         assert any(
             'ALTER ROLE "analytics" LOGIN PASSWORD' in call.args[0]
@@ -116,7 +151,7 @@ def test_only_emit_verified_evidence_after_postchecks(
 def test_upgrade_preserves_existing_reporting_credential(monkeypatch, migration_settings):
     connector = MagicMock()
     cursor = connector.connect.return_value.cursor.return_value
-    cursor.fetchone.side_effect = [[1]] * 5 + [None, [768]]
+    cursor.fetchone.side_effect = [[3072]] + [[1]] * 5 + [None, [3072]]
     monkeypatch.setattr(migrate, "Connector", lambda: connector)
     monkeypatch.setattr(migrate, "discover_migrations", lambda _: [])
     monkeypatch.setattr(migrate, "plan_migrations", lambda *_: MigrationPlan((), (), (), "test"))

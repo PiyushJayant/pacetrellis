@@ -12,7 +12,9 @@ if not __package__:
 
 from productivity_intelligence.config_values import (
     boolean,
+    model_pricing,
     model_temperature,
+    note_embedding_spec,
     pseudonymization_key,
     timezone_name,
 )
@@ -46,6 +48,8 @@ def validate() -> str:
     probe_max_read_latency_ms()
     from_environment()
     boolean("ENABLE_CONTEXT_EMBEDDINGS", os.getenv("ENABLE_CONTEXT_EMBEDDINGS", "false"))
+    note_embedding_spec(os.environ["EMBEDDING_MODEL"], os.environ["EMBEDDING_DIMENSIONS"])
+    model_pricing(os.environ)
     model_temperature(os.environ["MODEL_TEMPERATURE"])
     pseudonymization_key(os.environ["PSEUDONYMIZATION_KEY"])
     for name in ("DEFAULT_TIMEZONE", "LIFECYCLE_TIMEZONE", "PRIVACY_TIMEZONE"):

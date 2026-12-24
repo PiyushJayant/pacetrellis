@@ -2,6 +2,48 @@
 
 The orchestrator and four specialists apply [request limits](../productivity_intelligence/context_policy.py) before [shared admission](../productivity_intelligence/tenant_quota.py). Authenticated runs require a successful private Toolbox reservation. Local development with authentication disabled uses only the request limits.
 
+## Demo model and cost estimates
+
+The [demo template](../.env.example) selects `gemini-3.5-flash-lite` on the global
+Vertex AI endpoint. The [standard global prices](https://cloud.google.com/vertex-ai/generative-ai/pricing)
+reviewed on 25 December 2026 are **$0.30 per million input tokens** and **$2.50 per
+million output tokens**. A turn with 10,000 input and 1,000 output tokens is
+estimated at $0.0055. The estimate includes reasoning tokens and counts cached
+input at full price. Database compute, embeddings and other services are separate.
+
+The [Gemini Developer API free tier](https://ai.google.dev/gemini-api/docs/pricing)
+is a separate offering. This configuration keeps the existing provider and leaves
+billable operations disabled. No automatic provider fallback is configured.
+When switching model, region or service tier, review both rates together.
+Leave both blank to disable estimates only when no USD limit is configured.
+
+The [3.5 Flash-Lite request format](https://docs.cloud.google.com/gemini/platform/models/guides/gemini-3-5-flash-lite)
+uses thinking levels. The existing role settings select `MINIMAL` for zero and
+`LOW` for a positive budget. The router and specialists use `MINIMAL`, while
+analytics uses `LOW`. The SDK omits numeric thinking budgets and temperature
+overrides for this model. Each role retains its output token limit.
+
+Demo analytics uses the primary AlloyDB instance so a new demo does not provision
+a separate read pool. A full demo deployment requests automatic suspension.
+Demo data seeding and optional semantic context retrieval start disabled.
+
+## Note embeddings on a fresh installation
+
+[Gemini Embedding 2](https://docs.cloud.google.com/gemini/platform/models/gemini/embedding-2)
+accepts up to 8,192 text tokens and returns 3,072 dimensions by default.
+AlloyDB [pre-registers the model](https://docs.cloud.google.com/alloydb/docs/reference/supported-ai-models)
+as a multimodal endpoint. The migration renderer binds the existing reviewed
+SQL templates to `google_ml.text_embedding` before it substitutes the model ID.
+The Toolbox, optional seed and migration health check use the same endpoint.
+Use [the migration job](../setup/migrate.py) to render the schema. Raw historical
+templates alone do not include the endpoint binding.
+
+Creating a note embeds its title and content. An authorized semantic search
+computes one query embedding for all of the caller's notes, and skips that call
+when the caller has no searchable notes. These calls are billed separately from
+generation and fall outside the agent's per-turn estimate. An existing database
+with the wrong vector width requires a separate migration before it can be used.
+
 ## Per-turn limits
 
 | Control | Default and behavior |
@@ -9,7 +51,7 @@ The orchestrator and four specialists apply [request limits](../productivity_int
 | `AGENT_MAX_MODEL_CALLS` | 12 model attempts. |
 | `AGENT_MAX_ELAPSED_SECONDS` | 120 seconds. The remaining allowance limits each model request timeout. |
 | `AGENT_MAX_TOTAL_TOKENS` | 65,536 tokens. This also sets the shared hold for each model attempt. |
-| `AGENT_MAX_COST_USD` | Optional cost estimate. Configure both `MODEL_INPUT_USD_PER_MILLION` and `MODEL_OUTPUT_USD_PER_MILLION` for cost accounting. |
+| `AGENT_MAX_COST_USD` | The demo stops further calls at an estimated $0.01 per turn. An in-flight request can exceed the threshold. Both token rates must be set. |
 | Tool and repeat limits | 24 tool reservations. A third identical recognized read stops the turn and blocks later calls and proposals. |
 
 See [runtime configuration](../productivity_intelligence/config.py) for overrides and [evaluation](EVALUATION.md) for the fixed comparison profile.

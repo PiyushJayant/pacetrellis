@@ -27,7 +27,7 @@ def reload_config(monkeypatch, **values):
         monkeypatch.delenv(name, raising=False)
     values = {
         "APP_MODE": "full",
-        "MODEL": "gemini-2.5-flash",
+        "MODEL": "gemini-3.5-flash-lite",
         "DEFAULT_TIMEZONE": "Asia/Kolkata",
         "LOG_LEVEL": "INFO",
         "REQUEST_ID_HEADER": "X-Request-ID",
@@ -49,7 +49,7 @@ def reload_config(monkeypatch, **values):
 def test_configured_full_mode(monkeypatch):
     module = reload_config(monkeypatch)
     assert module.settings.app_mode == "full"
-    assert module.settings.model == "gemini-2.5-flash"
+    assert module.settings.model == "gemini-3.5-flash-lite"
 
 
 def test_explicit_mode_and_model(monkeypatch):

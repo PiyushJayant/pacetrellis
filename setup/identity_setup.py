@@ -9,7 +9,6 @@ import re
 import sys
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 from uuid import UUID
 
 import google.auth
@@ -22,7 +21,12 @@ if not __package__:
 
 from productivity_intelligence.config_values import boolean  # noqa: E402
 from setup.cloud_guard import require_cloud_approval  # noqa: E402
-from setup.env_values import bounded_integer, required  # noqa: E402
+from setup.env_values import (  # noqa: E402
+    bounded_integer,
+    required,
+    valid_before_create_url,
+    valid_owner_uid,
+)
 
 API = "https://identitytoolkit.googleapis.com"
 BINDING = "app_membership_id"
@@ -112,7 +116,7 @@ def configure(*, apply: bool) -> dict[str, object]:
     subject = required("BOOTSTRAP_IDP_SUBJECT")
     if subject.startswith("replace-"):
         raise ValueError("BOOTSTRAP_IDP_SUBJECT is still a placeholder")
-    if subject != os.environ["BOOTSTRAP_IDP_SUBJECT"] or len(subject) > 128:
+    if not valid_owner_uid(os.environ["BOOTSTRAP_IDP_SUBJECT"]):
         raise ValueError("Invalid BOOTSTRAP_IDP_SUBJECT")
     tenant_key, role_key = required("IDENTITY_TENANT_CLAIM"), required("IDENTITY_ROLE_CLAIM")
     if tenant_key == role_key or {tenant_key, role_key} & {
@@ -124,7 +128,7 @@ def configure(*, apply: bool) -> dict[str, object]:
         "ENABLE_IDENTITY_CONTROLLED_REGISTRATION",
         os.getenv("ENABLE_IDENTITY_CONTROLLED_REGISTRATION", ""),
     )
-    before_create_url = os.getenv("IDENTITY_BEFORE_CREATE_URL", "").strip()
+    before_create_url = os.getenv("IDENTITY_BEFORE_CREATE_URL", "")
     min_password_length = bounded_integer("IDENTITY_PASSWORD_MIN_LENGTH", 6, 30)
     max_password_length = bounded_integer("IDENTITY_PASSWORD_MAX_LENGTH", 6, 4096)
     if min_password_length > max_password_length:
@@ -159,12 +163,8 @@ def configure(*, apply: bool) -> dict[str, object]:
         raise ValueError(
             "IDENTITY_BEFORE_CREATE_URL is required for controlled registration"
         )
-    if controlled_registration:
-        hook = urlsplit(before_create_url)
-        if (hook.scheme != "https" or not hook.hostname or hook.username is not None
-                or hook.password is not None or hook.port == 0 or hook.fragment
-                or any(c.isspace() for c in hook.netloc)):
-            raise ValueError("IDENTITY_BEFORE_CREATE_URL must be an HTTPS endpoint")
+    if controlled_registration and not valid_before_create_url(before_create_url):
+        raise ValueError("IDENTITY_BEFORE_CREATE_URL must be an HTTPS endpoint")
     # Keep the offline plan stable while using the v2 password policy wire format.
     policy = {
         "passwordPolicyEnforcementState": "ENFORCE",

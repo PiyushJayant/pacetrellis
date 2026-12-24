@@ -17,7 +17,7 @@ SELECT
   'smoke-demo-Focus routine',
   'Silence notifications, choose one important task, and work without interruptions for 45 minutes.',
   'productivity,focus',
-  google_ml.embedding(
+  google_ml.text_embedding(
     '__EMBEDDING_MODEL__',
     'Focus routine Silence notifications, choose one important task, and work without interruptions for 45 minutes.'
   )::vector
