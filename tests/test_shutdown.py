@@ -141,6 +141,52 @@ gcloud() {
 """
 
 
+@pytest.mark.parametrize("override,expected", [
+    ({}, ["check"]),
+    ({"ENABLE_UPTIME_CHECK": "false"}, ["provision"]),
+    ({"ENABLE_MONITORING": "false"}, ["provision"]),
+    ({"AUTO_SUSPEND_AFTER_DEPLOY": "false"}, ["provision"]),
+    ({"CHECK_STATUS": "0"}, ["check", "provision"]),
+])
+def test_full_checks_automatic_suspension_before_provisioning(tmp_path, override, expected):
+    bash = shutil.which("bash")
+    if os.name == "nt":
+        bash = shutil.which(str(Path(os.environ["ProgramFiles"]) / "Git/bin/bash.exe"))
+    if not bash:
+        pytest.skip("Bash required")
+    common = (ROOT / "setup/common.sh").read_text(encoding="utf-8")
+    deploy = (ROOT / "setup/deploy.sh").read_text(encoding="utf-8")
+    start = common.index("requires_existing_uptime() {")
+    predicate = common[start:common.index("verify_operation() {", start)]
+    full = deploy.split("  full)\n", 1)[1].split("    ;;", 1)[0]
+    script = r"""
+set -euo pipefail
+ACTION=full
+REPO_ROOT=.
+SCRIPT_DIR=setup
+PYTHON_BIN=check
+check() {
+  [[ "$*" == "-m setup.monitoring_apply --check-auto-suspend" ]] || exit 91
+  echo check
+  return "$CHECK_STATUS"
+}
+bash() {
+  [[ "$*" == "setup/provision.sh" ]] || exit 92
+  echo provision
+  exit 0
+}
+""" + predicate + full
+    env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "TEMP", "TMP") if k in os.environ}
+    result = subprocess.run(
+        [bash, "--noprofile", "--norc", "-s"], input=script, cwd=tmp_path,
+        env={**env, "ENABLE_MONITORING": "true", "ENABLE_UPTIME_CHECK": "true",
+             "AUTO_SUSPEND_AFTER_DEPLOY": "true", "CHECK_STATUS": "93", **override},
+        text=True, capture_output=True, timeout=30,
+    )
+    assert result.returncode == (93 if expected == ["check"] else 0), result.stderr
+    assert result.stdout.splitlines() == expected
+
+
 def run(tmp_path, action="suspend_application", **changes):
     bash = shutil.which("bash")
     if os.name == "nt":

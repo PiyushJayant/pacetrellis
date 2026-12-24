@@ -19,6 +19,7 @@ Follow the [telemetry policy](TELEMETRY.md) before enabling an exporter or chang
 
 ## Evidence boundaries
 
+- With [automatic suspension](SHUTDOWN.md#before-the-window), `full` can reuse an existing approved hosted check. Keep hosted uptime disabled for a fresh deployment. Creating a check requires a separate authorized operation or a deployment without automatic suspension.
 - Hosted uptime checks use `/health`. The deployment probe tries `/healthz` and falls back to `/health` on HTTP 404. Both report process liveness. Check `/readyz` and the expected agent set separately. Registration alone supplies no evidence of a working user journey.
 - A [smoke run](../setup/smoke_test.py) can write synthetic data. Verify Toolbox authorization, synthetic ledger exclusion, optional chat and cleanup receipts. A passing smoke check cannot establish throughput or recovery.
 - [Candidate probes](#candidate-probes) exercise five bounded reads. Only the production report can enter the [stage bundle](ROLLOUT.md#review-the-next-stage). The gate also needs an independent restore, measured load, cleanup receipt and approved state records.

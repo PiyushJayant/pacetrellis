@@ -113,6 +113,19 @@ def _checked_removal(project: str, checks: list[Row], host: str) -> list[str]:
         raise RuntimeError(f"Monitoring uptime removal blocked. {error}") from None
 
 
+def _require_removable_uptime(project: str, checks: list[Row], host: str) -> None:
+    # New IDs are assigned by the provider and cannot be approved in advance.
+    if not _checked_removal(project, checks, host):
+        raise RuntimeError("Automatic suspension requires an existing approved uptime check")
+
+
+def _auto_suspend() -> bool:
+    return (
+        os.getenv("CLOUD_APPROVED_ACTION") == "full"
+        and os.getenv("AUTO_SUSPEND_AFTER_DEPLOY") == "true"
+    )
+
+
 def plan_changes(
     project: str, actual: Resources, expected: Resources, *, host: str = "",
 ) -> list[Change]:
@@ -121,6 +134,8 @@ def plan_changes(
     Keep existing policies, dashboards, metric descriptors, uptime targets and
     notification channels intact. Drift in those fields requires operator review.
     """
+    if expected["uptime"] and _auto_suspend():
+        _require_removable_uptime(project, actual["uptime"], host)
     projected = {kind: list(actual[kind]) for kind in expected}
     changes = []
     for kind in ("metrics", "policies", "dashboards", "uptime", "exclusions"):
@@ -189,8 +204,20 @@ def plan_changes(
 
 
 def main(argv: list[str] | None = None) -> None:
-    argparse.ArgumentParser(description=__doc__).parse_args(argv)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--check-auto-suspend", action="store_true")
+    args = parser.parse_args(argv)
     project = os.getenv("GOOGLE_CLOUD_PROJECT", "")
+    if args.check_auto_suspend:
+        require_cloud_approval(project, "full")
+        if not _auto_suspend() or not os.getenv("SHUTDOWN_UPTIME_NAME"):
+            raise RuntimeError("Automatic suspension requires an approved SHUTDOWN_UPTIME_NAME")
+        host = inventory.assistant_host(project)
+        checks = inventory.gcloud_json([
+            "monitoring", "uptime", "list-configs", "--project=" + project,
+        ])
+        _require_removable_uptime(project, checks, host)
+        return
     require_cloud_approval(project, "monitoring-apply", "full", "resume")
     contract = from_environment()
     if not monitoring_enabled():
@@ -210,6 +237,8 @@ def main(argv: list[str] | None = None) -> None:
                         raise RuntimeError("Hosted uptime check changed before removal")
                 _execute(project, change, Path(directory))
     after = inventory.fetch_inventory(project)
+    if contract.uptime_enabled and _auto_suspend():
+        _require_removable_uptime(project, after["uptime"], host)
     if not contract.uptime_enabled and _checked_removal(project, after["uptime"], host):
         raise RuntimeError("Monitoring postcheck failed. Hosted uptime check remains")
     _check(after, expected, "postcheck")

@@ -158,6 +158,7 @@ jobs:
         shell: bash
         env:
           PRIVATE_PROBE_READY: ${{ secrets.SMOKE_ID_TOKEN != '' && secrets.ASSISTANT_INVOKER_TOKEN != '' }}
+          SHUTDOWN_UPTIME_NAME: ${{ inputs.action == 'full' && secrets.SHUTDOWN_UPTIME_NAME || '' }}
           APPROVAL: ${{ secrets.CLOUD_APPROVAL_JSON }}
           CLOUD_APPROVAL_SHA256: ${{ secrets.CLOUD_APPROVAL_SHA256 }}
           ACTION: ${{ inputs.action }}
@@ -228,6 +229,7 @@ jobs:
         env:
           APPROVED_ACTION: ${{ inputs.action }}
           REVISION: ${{ inputs.revision }}
+          SHUTDOWN_UPTIME_NAME: ${{ inputs.action == 'full' && secrets.SHUTDOWN_UPTIME_NAME || '' }}
           SMOKE_ID_TOKEN: ${{ contains(fromJSON('["verify","promote","full"]'), inputs.action) && secrets.SMOKE_ID_TOKEN || '' }}
         run: |
           if [[ "$APPROVED_ACTION" == rollback ]]; then

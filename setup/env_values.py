@@ -1,8 +1,10 @@
 """Strict environment readers shared by provisioning and Cloud Run jobs."""
 
+import json
 import os
 import re
 from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -64,6 +66,14 @@ def bounded_integer(name: str, minimum: int, maximum: int) -> int:
     return value
 
 
+def encode_bootstrap_claims(claims: dict[str, Any]) -> str:
+    """Measure the exact customAttributes string, including JSON escaping."""
+    encoded = json.dumps(claims, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
+    if len(encoded) > 1000:
+        raise ValueError("Bootstrap account attributes exceed provider limit")
+    return encoded
+
+
 @dataclass(frozen=True, repr=False)
 class IdentitySettings:
     project: str
@@ -90,6 +100,7 @@ def identity_settings(*, for_plan: bool = False) -> IdentitySettings:
         raise ValueError("Invalid BOOTSTRAP_IDP_SUBJECT")
     tenant_key, role_key = identity_claim_names(os.environ)
     owner = {tenant_key: str(UUID(required("DEFAULT_TENANT_ID"))), role_key: "owner"}
+    encode_bootstrap_claims(owner)
     controlled = boolean(
         "ENABLE_IDENTITY_CONTROLLED_REGISTRATION",
         os.getenv("ENABLE_IDENTITY_CONTROLLED_REGISTRATION", ""),

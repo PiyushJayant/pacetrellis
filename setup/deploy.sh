@@ -1097,6 +1097,9 @@ case "${ACTION}" in
   runtime-promote) runtime_promote "${@:2}" ;;
   rollback) rollback "${2:-}" ;;
   full)
+    if requires_existing_uptime "${ACTION}"; then
+      (cd "${REPO_ROOT}" && "${PYTHON_BIN}" -m setup.monitoring_apply --check-auto-suspend)
+    fi
     bash "${SCRIPT_DIR}/provision.sh"
     if [[ "${AUTH_MODE}" == "identity_platform" ]]; then
       "${PYTHON_BIN}" "${SCRIPT_DIR}/identity_setup.py" --apply

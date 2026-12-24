@@ -77,8 +77,9 @@ def test_cdc_resume_binds_reviewed_owner_and_slot_position(review, monkeypatch, 
         guard.verify_operation("cdc-start")
 
 
-@pytest.mark.parametrize("action", ["suspend", "monitoring-apply"])
-def test_uptime_removal_id_must_match_independent_review(review, monkeypatch, action):
+@pytest.mark.parametrize("action", ["suspend", "monitoring-apply", "full"])
+def test_uptime_removal_id_must_match_independent_review(identity_review, monkeypatch, action):
+    review = identity_review
     check = "projects/test-project/uptimeCheckConfigs/ping"
     monkeypatch.setenv("SHUTDOWN_UPTIME_NAME", check)
     review.update(action=action, resources=guard._resources(action))
@@ -259,6 +260,11 @@ def test_independent_staging_inventory_precedes_transport(review, monkeypatch, k
     ("IDENTITY_ROLE_CLAIM=app_tenant_id", "Identity claim names"),
     ("IDENTITY_TENANT_CLAIM=app_membership_id", "Identity claim names"),
     ("IDENTITY_ROLE_CLAIM=auth_time", "Identity claim names"),
+    ("IDENTITY_TENANT_CLAIM=" + "x" * 1000, "Bootstrap account attributes exceed provider limit"),
+    ("IDENTITY_ROLE_CLAIM=" + "x" * 1000, "Bootstrap account attributes exceed provider limit"),
+    ("ENABLE_UPTIME_CHECK=true", "SHUTDOWN_UPTIME_NAME"),
+    ("ENABLE_UPTIME_CHECK=true\nAUTO_SUSPEND_AFTER_DEPLOY=false", "Cloud operation approval"),
+    ("ENABLE_UPTIME_CHECK=true\nENABLE_MONITORING=false", "Cloud operation approval"),
     ("IDENTITY_PLATFORM_TENANT_ID=../other", "IDENTITY_PLATFORM_TENANT_ID"),
     ("DATASTREAM_PEERING_CIDR=10.0.0.0/24", "DATASTREAM_PEERING_CIDR"),
     ("", "Cloud operation approval"),
@@ -314,7 +320,8 @@ def test_real_wrapper_rejects_before_any_provider(tmp_path, optimized, override,
         source setup/cloud_operations.sh "${OPERATION}"
         """],
         env={**env, "PYTHONOPTIMIZE": optimized, "INTERPRETER": Path(sys.executable).as_posix(),
-             "OPERATION": "full" if override.startswith("IDENTITY_") else "resume"},
+             "OPERATION": "full" if override.startswith(("IDENTITY_", "ENABLE_UPTIME_CHECK="))
+             else "resume"},
         cwd=tmp_path, text=True, capture_output=True, timeout=30,
     )
     assert result.returncode and not (tmp_path / "calls").exists()

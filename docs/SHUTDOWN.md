@@ -18,6 +18,15 @@ validation. Stop on ambiguity or drift. Recheck immediately before deletion
 and verify absence by both name and ID. Leave the value unset when there is
 no check to remove.
 
+For a new deployment with automatic suspension, keep `ENABLE_UPTIME_CHECK=false`.
+A `full` deployment with monitoring, hosted uptime and automatic suspension
+enabled can reuse only an existing check. The provider assigns new IDs after
+creation, too late for the operation record. The wrapper requires the approved
+name before any cloud lookup. Deployment verifies the check before provisioning.
+Monitoring verifies it again before writes and after reconciliation. A missing,
+replaced or mismatched check stops the operation. If a later check fails, verify
+suspension separately and escalate any resources still running.
+
 For a deployed worker, configure all three values even when dispatch is already disabled.
 
 | Setting | Resource |

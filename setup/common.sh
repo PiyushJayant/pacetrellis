@@ -142,7 +142,16 @@ LIFECYCLE_SA="${LIFECYCLE_SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
 PRIVACY_SA="${PRIVACY_SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
 SCHEDULER_SA="${SCHEDULER_SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
 
+requires_existing_uptime() {
+  [[ "$1" == full && "${AUTO_SUSPEND_AFTER_DEPLOY}" == true &&
+     "${ENABLE_MONITORING}" == true && "${ENABLE_UPTIME_CHECK}" == true ]]
+}
+
 verify_operation() {
+  if requires_existing_uptime "$1" && [[ -z "${SHUTDOWN_UPTIME_NAME:-}" ]]; then
+    echo "Automatic suspension requires an existing check and an approved SHUTDOWN_UPTIME_NAME." >&2
+    return 1
+  fi
   if [[ "$1" == staging-probe ]]; then
     STAGING_SMOKE_ID_TOKEN="${STAGING_SMOKE_ID_TOKEN:-}" \
       STAGING_ASSISTANT_INVOKER_TOKEN="${STAGING_ASSISTANT_INVOKER_TOKEN:-}" \

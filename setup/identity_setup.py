@@ -17,7 +17,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from setup.cloud_guard import require_cloud_approval  # noqa: E402
-from setup.env_values import identity_settings  # noqa: E402
+from setup.env_values import encode_bootstrap_claims, identity_settings  # noqa: E402
 
 API = "https://identitytoolkit.googleapis.com"
 BINDING = "app_membership_id"
@@ -149,9 +149,7 @@ def configure(*, apply: bool) -> dict[str, object]:
             if BINDING in claims or any(k in claims and claims[k] != v for k, v in owner.items()):
                 raise RuntimeError("Existing membership claims require reconciliation")
             merged = {**claims, **owner}
-            encoded = json.dumps(merged, separators=(",", ":"), allow_nan=False)
-            if len(encoded) > 1000:
-                raise ValueError("Bootstrap account attributes exceed provider limit")
+            encoded = encode_bootstrap_claims(merged)
             _configure_policy(
                 session, project, realm, policy,
                 settings.before_create_url if settings.controlled_registration else "", sign_in,

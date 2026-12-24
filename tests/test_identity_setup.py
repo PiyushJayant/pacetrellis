@@ -73,6 +73,55 @@ def lookup(attributes, realm=""):
     return response({"users": [account]})
 
 
+@pytest.mark.parametrize(("setting", "original"), [
+    ("IDENTITY_TENANT_CLAIM", "app_tenant_id"), ("IDENTITY_ROLE_CLAIM", "app_role"),
+])
+@pytest.mark.parametrize("prefix", ["custom", 'quoted"\\\u2603'])
+@pytest.mark.parametrize("size", [1000, 1001])
+def test_owner_claim_size_before_lookup(provider, monkeypatch, setting, original, prefix, size):
+    owner = OWNER.copy()
+    value = owner.pop(original)
+    base = json.dumps({**owner, prefix: value}, separators=(",", ":"))
+    key = prefix + "x" * (size - len(base))
+    owner[key] = value
+    monkeypatch.setenv(setting, key)
+    if size > 1000:
+        for apply in (False, True):
+            with pytest.raises(ValueError, match="attributes exceed provider limit") as error:
+                identity_setup.configure(apply=apply)
+            assert key not in str(error.value)
+        provider.adc.assert_not_called()
+        provider.post.assert_not_called()
+        provider.patch.assert_not_called()
+        return
+    identity_setup.configure(apply=False)
+    provider.adc.assert_not_called()
+    provider.post.side_effect = [lookup({}), response({"localId": UID}), lookup(owner)]
+    identity_setup.configure(apply=True)
+    sent = provider.post.call_args_list[1].kwargs["json"]["customAttributes"]
+    assert len(sent) == size
+    assert json.loads(sent) == owner
+
+
+@pytest.mark.parametrize("size", [1000, 1001])
+def test_merged_claim_size_before_writes(provider, size):
+    base = json.dumps({**OWNER, "other": ""}, separators=(",", ":"))
+    existing = {"other": "x" * (size - len(base))}
+    merged = {**existing, **OWNER}
+    provider.post.side_effect = [lookup(existing), response({"localId": UID}), lookup(merged)]
+    if size > 1000:
+        with pytest.raises(ValueError, match="attributes exceed provider limit"):
+            identity_setup.configure(apply=True)
+        provider.post.assert_called_once()
+        provider.get.assert_not_called()
+        provider.patch.assert_not_called()
+        return
+    identity_setup.configure(apply=True)
+    sent = provider.post.call_args_list[1].kwargs["json"]["customAttributes"]
+    assert len(sent) == size
+    assert json.loads(sent) == merged
+
+
 @pytest.mark.parametrize("realm", ["", "realm-1"])
 def test_bootstrap_targets_exact_account_and_preserves_attributes(provider, monkeypatch, realm):
     monkeypatch.setenv("IDENTITY_PLATFORM_TENANT_ID", realm)
