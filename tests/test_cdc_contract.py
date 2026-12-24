@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import sys
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -8,7 +10,7 @@ from uuid import uuid4
 
 import pytest
 
-from setup import cdc_database, cdc_reconcile, native_bigquery_setup
+from setup import cdc_database, cdc_reconcile, evaluate_cdc_trigger, native_bigquery_setup
 from setup.cdc_contract import build_contract
 from setup.cdc_reconcile import evidence_sha256 as reconciliation_sha256
 from setup.cdc_reconcile import verify as verify_reconciliation
@@ -77,7 +79,7 @@ def _approved_evidence(metrics: Metrics, *, now: datetime, **overrides):
         daily | {"window_start": (settings["window_start"] + timedelta(days=i)).isoformat()}
         for i in range(days)
     ]
-    return build_evidence(metrics, **settings)
+    return build_evidence(metrics, now=now, **settings)
 
 
 def test_cdc_evidence_is_threshold_bound_current_and_tamper_evident():
@@ -88,6 +90,69 @@ def test_cdc_evidence_is_threshold_bound_current_and_tamper_evident():
     evidence["metrics"]["p95_seconds"] = 1
     with pytest.raises(ValueError, match="checksum"):
         verify_evidence(evidence, digest, now=now, expected_source=SOURCE)
+
+
+def test_evaluator_output_round_trips_through_independent_verification(
+    tmp_path, monkeypatch, capsys,
+):
+    now = datetime.now(UTC)
+    valid = _approved_evidence(Metrics(6, 8, 50, 3, 8, 7, 700), now=now)
+    measurements = tmp_path / "metrics.json"
+    measurements.write_text(json.dumps({
+        **valid["metrics"], "daily_metrics": valid["daily_metrics"],
+    }))
+    output = tmp_path / "evidence.json"
+    monkeypatch.setattr(sys, "argv", [
+        "evaluate_cdc_trigger", "evaluate", str(measurements),
+        "--source", SOURCE, "--window-start", valid["window_start"],
+        "--window-end", valid["window_end"], "--producer", valid["review"]["producer"],
+        "--reviewer", valid["review"]["reviewer"], "--reviewed-at", valid["review"]["reviewed_at"],
+        "--output", str(output),
+    ])
+    evaluate_cdc_trigger.main()
+    digest = capsys.readouterr().out.splitlines()[-1].removeprefix("sha256=")
+    assert digest == evidence_sha256(valid)
+    assert json.loads(output.read_bytes()) == valid
+    assert valid["automatic_change_performed"] is False
+    monkeypatch.setattr(sys, "argv", [
+        "evaluate_cdc_trigger", "verify", str(output),
+        "--expected-sha256", digest, "--expected-source", SOURCE,
+    ])
+    evaluate_cdc_trigger.main()
+    assert "[OK]" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("problem", [
+    "missing", "sparse", "overlap", "mixed_trigger", "count", "early_review", "future", "stale",
+])
+def test_producer_refuses_unverified_daily_recommendations(problem):
+    now = datetime.now(UTC)
+    end = now - timedelta(hours=1)
+    metrics = Metrics(6, 8, 50, 3, 8, 7, 700)
+    daily = _approved_evidence(metrics, now=end)["daily_metrics"]
+    reviewed = measured = end
+    if problem == "missing":
+        daily = None
+    elif problem == "sparse":
+        daily[0]["sample_count"] = 99
+    elif problem == "overlap":
+        daily[2]["window_start"] = daily[1]["window_start"]
+    elif problem == "mixed_trigger":
+        daily[0].update(p95_seconds=2, read_pool_cpu_percent=90)
+    elif problem == "count":
+        daily[0]["sample_count"] = 101
+    elif problem == "early_review":
+        measured = now
+    elif problem == "future":
+        reviewed = now + timedelta(seconds=1)
+    else:
+        now += timedelta(days=1)
+    with pytest.raises(ValueError):
+        build_evidence(
+            metrics, daily_metrics=daily, window_start=end - timedelta(days=7), window_end=end,
+            source=SOURCE, producer="producer", reviewer="reviewer", reviewed_at=reviewed,
+            measured_at=measured, now=now,
+        )
 
 
 def test_cdc_evidence_rejects_stale_or_healthy_measurements():
@@ -166,14 +231,9 @@ def test_cdc_evidence_requires_window_binding_source_and_independent_review():
         _parse_strict_json('{"p95_seconds": NaN}')
     with pytest.raises(ValueError, match="duplicate"):
         _parse_strict_json('{"p95_seconds": 1, "p95_seconds": 2}')
-    stale_review = _approved_evidence(
-        metrics,
-        now=now,
-        window_start=now - timedelta(days=9),
-        window_end=now - timedelta(hours=30),
-        reviewed_at=now - timedelta(hours=25),
-        measured_at=now,
-    )
+    stale_review = _approved_evidence(metrics, now=now - timedelta(hours=30))
+    stale_review["measured_at"] = now.isoformat()
+    stale_review["review"]["reviewed_at"] = (now - timedelta(hours=25)).isoformat()
     with pytest.raises(ValueError, match="measurement window is stale"):
         verify_evidence(
             stale_review, evidence_sha256(stale_review), now=now, expected_source=SOURCE
@@ -197,10 +257,8 @@ def test_cdc_rejects_unproven_measurements_even_with_matching_digest(problem):
     source = payload["source"]
     day = payload["daily_metrics"][2]
     if problem == "restamped":
-        payload = _approved_evidence(
-            Metrics(2, 11, 30, 2, 3, 7, 700), now=now - timedelta(days=30),
-            measured_at=now, reviewed_at=now,
-        )
+        payload = _approved_evidence(Metrics(2, 11, 30, 2, 3, 7, 700), now=now - timedelta(days=30))
+        payload["measured_at"] = payload["review"]["reviewed_at"] = now.isoformat()
     elif problem == "missing":
         payload.pop("daily_metrics")
     elif problem == "gap":

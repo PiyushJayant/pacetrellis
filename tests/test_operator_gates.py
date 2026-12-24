@@ -144,6 +144,7 @@ def test_approved_analytics_action_invokes_intended_target_only(monkeypatch, app
 @pytest.mark.parametrize("name,source", [
     ("run.py", "def main():\n    # require_phase5()\n    print('PHASE5_ACTIVE')"),
     ("run.py", "def other(): require_phase5()\ndef main(): pass"),
+    ("run.py", "def main():\n    def unused(): require_phase5()\n    return 1"),
     ("run.sh", "# require_phase5\necho PHASE5_ACTIVE"),
 ])
 def test_evidence_refuses_comment_only_or_unrelated_guards(tmp_path, name, source):

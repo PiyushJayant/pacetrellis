@@ -10,14 +10,20 @@ import re
 import shutil
 import subprocess
 import time
-from collections.abc import Callable
-from contextlib import ExitStack
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from http.client import HTTPSConnection
 from pathlib import Path
+from typing import TextIO
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+from productivity_intelligence.guardrails import (
+    APPROVAL_TARGETS,
+    DESTRUCTIVE_TOOL_ID_ARGUMENT,
+    TASK_STATES,
+)
 from setup.cloud_guard import BILLING_GATES, require_phase5
 from setup.migration_runner import discover_migrations, migration_manifest_sha256
 
@@ -54,7 +60,10 @@ def _command(*args: str) -> str:
         stderr=subprocess.DEVNULL,
         env={
             key: value for key, value in os.environ.items()
-            if key not in {"SMOKE_ID_TOKEN", "ASSISTANT_INVOKER_TOKEN"}
+            if key not in {
+                "SMOKE_ID_TOKEN", "ASSISTANT_INVOKER_TOKEN",
+                "STAGING_SMOKE_ID_TOKEN", "STAGING_ASSISTANT_INVOKER_TOKEN",
+            }
         },
     ).stdout.strip()
 
@@ -75,7 +84,7 @@ def release_manifest(sha: str) -> tuple[str, list[str]]:
     ) or len(set(names)) != len(names):
         raise ValueError()
     path = ROOT / "release-manifest.txt"
-    if not path.is_file() or path.stat().st_size > 4096:
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 4096:
         raise ValueError()
     raw = path.read_bytes()
     release, *images = raw.decode("ascii").splitlines()
@@ -185,10 +194,73 @@ def _tasks(rows: list[dict], cursor: object) -> bool:
     return cursor is None or (type(cursor) is int and len(rows) == 20 and cursor == previous)
 
 
+def _goal(row: dict) -> bool:
+    if set(row) != {
+        "goal_id", "run_id", "version", "outcome", "state", "deadline",
+        "done_count", "total", "blocker", "checks_left",
+    }:
+        return False
+    UUID(row["goal_id"])
+    if row["run_id"] is not None:
+        UUID(row["run_id"])
+    return (
+        type(row["version"]) is int and row["version"] > 0
+        and isinstance(row["outcome"], str) and 1 <= len(row["outcome"]) <= 500
+        and row["state"] in {"active", "completed", "failed", "paused", "cancelled"}
+        and datetime.fromisoformat(row["deadline"]).tzinfo is not None
+        and type(row["done_count"]) is int and type(row["total"]) is int
+        and 0 <= row["done_count"] <= row["total"] <= 32 and row["total"] > 0
+        and row["blocker"] in {None, "missing_task", "overdue"}
+        and type(row["checks_left"]) is int and 0 <= row["checks_left"] <= 1000
+    )
+
+
+def _approval(row: dict) -> bool:
+    if set(row) != {"approval_id", "operation", "ids", "status", "state", "expires_at"}:
+        return False
+    UUID(row["approval_id"])
+    operation, ids = row["operation"], row["ids"]
+    field = APPROVAL_TARGETS.get(operation)
+    return (
+        field is not None and row["state"] == "pending"
+        and datetime.fromisoformat(row["expires_at"]).tzinfo is not None
+        and isinstance(ids, list) and 1 <= len(ids) <= 32
+        and (field.endswith("_ids") or len(ids) == 1)
+        and all(type(i) is int and 0 < i < 2**63 for i in ids)
+        and len(ids) == len(set(ids))
+        and (row["status"] is None if operation in DESTRUCTIVE_TOOL_ID_ARGUMENT
+             else row["status"] in TASK_STATES)
+    )
+
+
+def _watch(row: dict) -> bool:
+    if set(row) != {"source", "muted", "timezone", "quiet_start", "quiet_end"}:
+        return False
+    start, end = row["quiet_start"], row["quiet_end"]
+    if start is not None or end is not None:
+        if start == end or not all(
+            isinstance(value, str) and re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", value)
+            for value in (start, end)
+        ):
+            return False
+    return (
+        row["source"] in {"task", "calendar"} and type(row["muted"]) is bool
+        and isinstance(row["timezone"], str) and 1 <= len(row["timezone"]) <= 80
+        and ZoneInfo(row["timezone"]).key == row["timezone"]
+    )
+
+
+def _unique_fields(pairs: list[tuple[str, object]]) -> dict:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate response field")
+    return result
+
+
 def _shape(path: str, raw: bytes) -> bool:
     if len(raw) > LIMIT or not raw:
         return False
-    data = json.loads(raw)
+    data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_fields)
     key, limit, extra = RESPONSES[path]
     if not isinstance(data, dict) or set(data) != {key} | extra:
         return False
@@ -199,34 +271,15 @@ def _shape(path: str, raw: bytes) -> bool:
         or not all(isinstance(r, dict) for r in rows)
     ):
         return False
-    if key == "goals":
-        return datetime.fromisoformat(data["updated_at"]).tzinfo is not None and all(
-            UUID(r["goal_id"])
-            and r["state"] in {"active", "completed", "failed", "paused", "cancelled"}
-            and type(r["done_count"]) is int
-            and type(r["total"]) is int
-            and 0 <= r["done_count"] <= r["total"] <= 32
-            and r["total"] > 0
-            for r in rows
-        )
-    if key == "approvals":
-        return all(
-            UUID(r["approval_id"])
-            and r["state"] == "pending"
-            and isinstance(r["ids"], list)
-            and 1 <= len(r["ids"]) <= 32
-            for r in rows
-        )
-    if key == "bookings":
-        return all(_booking(r) for r in rows)
     if key == "tasks":
         return _tasks(rows, data["next_before_id"])
-    return all(
-        r["source"] in {"task", "calendar"}
-        and type(r["muted"]) is bool
-        and isinstance(r["timezone"], str)
-        for r in rows
-    )
+    if key == "goals" and datetime.fromisoformat(data["updated_at"]).tzinfo is None:
+        return False
+    field, check = {
+        "goals": ("goal_id", _goal), "approvals": ("approval_id", _approval),
+        "bookings": ("booking_id", _booking), "subscriptions": ("source", _watch),
+    }[key]
+    return all(check(r) for r in rows) and len({r[field] for r in rows}) == len(rows)
 
 
 def probe(execute: bool = False) -> dict:
@@ -306,8 +359,8 @@ def probe(execute: bool = False) -> dict:
     return result
 
 
-def _destination(path: Path, default_name: str) -> Path:
-    """Only the ignored default for this probe may be created in the checkout."""
+def _destination(path: Path, default_name: str | None) -> Path:
+    """Only a probe's ignored default may be created in the checkout."""
     if (
         ".." in path.parts or path.suffix != ".json" or path.name.startswith(".")
         or ":" in path.name or str(path).startswith(("//", "\\\\"))
@@ -317,11 +370,23 @@ def _destination(path: Path, default_name: str) -> Path:
     if (
         path.parent.resolve(strict=True) != path.parent
         or not path.parent.is_dir() or not os.access(path.parent, os.W_OK)
-        or (path.is_relative_to(ROOT) and path != ROOT / default_name)
+        or (path.is_relative_to(ROOT) and (not default_name or path != ROOT / default_name))
         or os.path.lexists(path)
     ):
         raise ValueError()
     return path
+
+
+@contextmanager
+def evidence_file(path: Path, default_name: str | None = None) -> Iterator[TextIO]:
+    """Reserve one private output before any query and verify the original handle."""
+    path = _destination(path, default_name)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    with os.fdopen(os.open(path, flags, 0o600), "w", encoding="utf-8", newline="\n") as stream:
+        yield stream
+        stream.flush()
+        if not os.path.samestat(os.fstat(stream.fileno()), path.lstat()):
+            raise ValueError("Evidence destination changed during the run")
 
 
 def probe_cli(run: Callable[[bool], dict], default_name: str, description: str | None) -> None:
@@ -338,14 +403,10 @@ def probe_cli(run: Callable[[bool], dict], default_name: str, description: str |
         stream = None
         if args.evidence:
             try:
-                path = _destination(args.evidence, default_name)
                 if args.check_evidence:
+                    _destination(args.evidence, default_name)
                     return
-                # Keep the exclusive handle for the whole run. Never reopen a
-                # path that another process could have claimed after preflight.
-                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-                stream = stack.enter_context(os.fdopen(os.open(path, flags, 0o600), "w",
-                                                       encoding="utf-8", newline="\n"))
+                stream = stack.enter_context(evidence_file(args.evidence, default_name))
             except (OSError, ValueError, RuntimeError):
                 parser.error("Expected a fresh JSON evidence file outside the checkout "
                              f"or the default {default_name}")
@@ -353,9 +414,6 @@ def probe_cli(run: Callable[[bool], dict], default_name: str, description: str |
         output = json.dumps(result, sort_keys=True, indent=2) + "\n"
         if stream is not None:
             stream.write(output)
-            stream.flush()
-            if not os.path.samestat(os.fstat(stream.fileno()), path.lstat()):
-                parser.error("Probe evidence destination changed during the run")
     print(output, end="")
     if args.execute and not result["passed"]:
         raise SystemExit(1)

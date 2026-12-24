@@ -46,7 +46,7 @@ Keep passwords out of logs, history and evidence.
 
 ## CDC review threshold
 
-The [evaluator](../setup/evaluate_cdc_trigger.py) uses schema 4. It has no activation path. Retain the raw measurement source and signed review separately from the JSON. A matching SHA-256 identifies the reviewed bytes. The independent approval for `cdc-start` binds that checksum and the authorized resources.
+The [evaluator](../setup/evaluate_cdc_trigger.py) uses schema 4. It has no activation path. Both creation and verification check every daily observation, the measurement window, aggregate sample count and review chronology. A pending report cannot pass verification. Retain the raw measurement source and signed review separately from the JSON. The SHA-256 covers compact, key-sorted UTF-8 JSON. The independent approval for `cdc-start` binds that checksum and the authorized resources.
 
 - Set `source` to the exact `PROJECT_ID/REGION/ANALYTICS_ALLOYDB_INSTANCE` used by the reporting workload. The verification CLI requires `--expected-source` and [the wrapper](../setup/datastream_setup.sh) supplies the configured value.
 - Supply aggregate `p95_seconds`, `p99_seconds`, `read_pool_cpu_percent`, `crud_degradation_percent`, `concurrent_users`, `sample_count` and `sustained_days`. Add a `daily_metrics` array. Each object repeats those fields except `sustained_days` and supplies its own timezone-aware `window_start`. Each row represents 24 hours. Ordered UTC intervals must cover the full window without gaps or overlaps. Require at least 100 samples per row and an aggregate count equal to their sum.

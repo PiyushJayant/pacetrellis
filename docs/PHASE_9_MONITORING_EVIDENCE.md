@@ -41,6 +41,13 @@ Follow the [telemetry policy](TELEMETRY.md) before enabling an exporter or chang
 
 ## Load profiles and cleanup
 
+For a saved report, supply a new JSON file outside the checkout using
+`--evidence` or `LOAD_TEST_EVIDENCE_PATH`. Keep it separate from the approved
+inventory. The runner reserves a private file before submitting any query,
+rejects existing files and redirected parents, and verifies the original
+handle before reporting success. Treat an empty or partial file as a failed
+run. If no path is supplied, the report goes to standard output.
+
 The default diagnostic uses 20 samples, concurrency 5, a 90-day window, a 60-second timeout and a 1 GiB query ceiling. It cannot qualify for promotion. Even diagnostic provider queries require approval. The contract permits 1–730 days, a 1–300 second timeout and at most 10 GiB billed per query. Apply any tighter retention, byte, latency and spending limits.
 
 Approve the 1,000,000 and 10,000,000 event profiles separately. Each qualifying run must last at least 30 seconds, reach peak concurrency of at least five and stay within 20 configured workers. Require 100 or more successes in at most 200 attempts, error rate at most 1%, p95 at most 5 seconds and p99 at most 10 seconds. Check successful samples, elapsed time, mean latency, peak concurrency, nearest-rank percentiles and the independently observed fixture counts. Reject failed or inconsistent results. See [the rollout validator](../setup/rollout.py) for the exact checks.
@@ -57,7 +64,7 @@ Record each run-owned table, row count, query job ID and temporary path. Remove 
 
 ## Candidate probes
 
-Use a fresh, private output file and an independent approval per action. Both probes require `APP_MODE=full`, `AUTH_MODE=identity_platform`, distinct private invoker and end-user credentials and the configured latency ceiling of at most 5,000 ms per request. Keep both credentials out of deployment configuration and evidence. Each read requires HTTP 200, JSON within 256 KiB and the expected response shape.
+Use a fresh, private output file and an independent approval per action. Both probes require `APP_MODE=full`, `AUTH_MODE=identity_platform`, distinct private invoker and end-user credentials and the configured latency ceiling of at most 5,000 ms per request. Keep both credentials out of deployment configuration and evidence. Each read requires HTTP 200 and UTF-8 JSON within 256 KiB. Both probes reject duplicate JSON keys, repeated item identifiers, unrecognized fields and invalid projections. The checks include goal limits, approval targets and status, and watch timezones and quiet-hour pairs. Evidence excludes response bodies.
 
 | Approved action | Scope | Output |
 |---|---|---|

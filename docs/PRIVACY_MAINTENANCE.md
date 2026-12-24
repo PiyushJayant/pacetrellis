@@ -58,6 +58,10 @@ Activity rollup, token export and state cleanup each have a budget of
 `PRIVACY_BATCH_SIZE` rows (1–10,000) **per state table** across 12 tables. Locked rows
 remain eligible on the next run. A failed transaction rolls back independently.
 Only the privacy role can invoke the maintenance function among runtime roles.
+The job checks the activity purge count against the batch limit, verifies that
+every selected export row was updated and requires counts for all 12 state
+tables before committing. Missing, extra, noninteger or out-of-range results
+abort the affected transaction.
 
 Inspect `purged`, `exported`, `batches` (nonempty export batches),
 `expired_state`, `state_batches` and `state_limit_reached`. A value of 1 for
@@ -66,6 +70,11 @@ Compare repeated runs with ingestion volume, lock contention and available
 maintenance time. A partial batch can still leave locked rows. Capture counts
 only. Stop on unexpected deletion, authorization failure or repeated backlogs
 and review workload and retention settings before changing schedules.
+
+The job reports the operation and status plus retention counts where applicable.
+It omits erasure request IDs and provider errors. A timeout or failure exits
+nonzero. Use the restricted request ledger to reconcile an interrupted erasure
+before resubmitting it.
 
 ## Subject tokens and secret versions
 

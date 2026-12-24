@@ -21,7 +21,9 @@ STAGING_INVOKER = "staging.invoker.token"
 PAYLOADS = {
     "/api/console/overview": {"goals": [], "updated_at": "2026-12-20T00:00:00Z"},
     "/api/approvals": {"approvals": []},
-    "/api/watches": {"subscriptions": [{"source": "task", "muted": True, "timezone": "UTC"}]},
+    "/api/watches": {"subscriptions": [{
+        "source": "task", "muted": True, "timezone": "UTC", "quiet_start": None, "quiet_end": None,
+    }]},
     "/api/bookings": {"bookings": []},
     "/api/console/tasks": {"tasks": [], "next_before_id": None},
 }

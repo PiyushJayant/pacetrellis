@@ -3,6 +3,7 @@
 import hashlib
 import json
 import math
+import os
 import sys
 from datetime import UTC, datetime, timedelta
 from threading import Barrier
@@ -12,7 +13,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from google.cloud import bigquery
 
-from setup import load_inventory, load_test
+from setup import load_inventory, load_test, runtime_probe
 
 SUBJECT = "55555555-5555-4555-8555-555555555555"
 TENANT = "44444444-4444-4444-8444-444444444444"
@@ -168,3 +169,44 @@ def test_equal_total_different_event_types_fail(configured):
     with pytest.raises(SystemExit):
         load_test.main()
     assert not json.loads(report.read_bytes())["fixture_size_verified"]
+
+
+@pytest.mark.parametrize("mode", ["existing", "checkout", "race", "abbreviation"])
+def test_load_evidence_must_be_reserved_before_any_query(configured, monkeypatch, mode):
+    _, report = configured
+    if mode == "existing":
+        report.write_bytes(b"original")
+    elif mode == "checkout":
+        monkeypatch.setattr(runtime_probe, "ROOT", report.parent)
+    elif mode == "race":
+        original = runtime_probe._destination
+
+        def claim_file(path, name):
+            safe = original(path, name)
+            safe.write_bytes(b"original")
+            return safe
+
+        monkeypatch.setattr(runtime_probe, "_destination", claim_file)
+    else:
+        monkeypatch.setattr(sys, "argv", ["load_test", "--ex", "--evidence", str(report)])
+    with pytest.raises(SystemExit if mode == "abbreviation" else ValueError):
+        load_test.main()
+    bigquery.Client.assert_not_called()
+    if mode in {"existing", "race"}:
+        assert report.read_bytes() == b"original"
+    else:
+        assert not report.exists()
+
+
+def test_load_report_is_private_and_empty_before_queries(configured):
+    client, report = configured
+
+    def sample(**kwargs):
+        assert report.read_bytes() == b""
+        if os.name == "posix":
+            assert report.stat().st_mode & 0o777 == 0o600
+        return rows(1_000_000)
+
+    client.query.return_value.result.side_effect = sample
+    load_test.main()
+    assert json.loads(report.read_bytes())["status"] == "pass"

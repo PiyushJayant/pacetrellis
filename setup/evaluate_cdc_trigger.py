@@ -157,6 +157,15 @@ def _check_days(metrics: Metrics, days: Any, start: datetime, end: datetime) -> 
         raise ValueError("aggregate sample_count does not match daily_metrics")
 
 
+def _check_freshness(end: datetime, measured: datetime, current: datetime) -> None:
+    if measured < end:
+        raise ValueError("measured_at must not precede window_end")
+    if measured > current:
+        raise ValueError("CDC evidence timestamp is in the future")
+    if current - end > timedelta(hours=MAX_EVIDENCE_AGE_HOURS):
+        raise ValueError("CDC evidence measurement window is stale")
+
+
 def build_evidence(
     metrics: Metrics,
     *,
@@ -168,6 +177,7 @@ def build_evidence(
     reviewed_at: datetime | None = None,
     measured_at: datetime | None = None,
     daily_metrics: list[dict[str, Any]] | None = None,
+    now: datetime | None = None,
 ) -> dict[str, Any]:
     metrics.validate()
     validated_source = _require_identifier(source, _SOURCE_RE, "source")
@@ -178,11 +188,10 @@ def build_evidence(
         raise ValueError("window_end must be after window_start")
     if end - start < timedelta(days=metrics.sustained_days):
         raise ValueError("measurement window is shorter than sustained_days")
-    measured = _parse_timestamp(
-        (measured_at or datetime.now(UTC)).isoformat(), "measured_at"
-    )
-    if measured < end:
-        raise ValueError("measured_at must not precede window_end")
+    current = now or datetime.now(UTC)
+    measured = _parse_timestamp((measured_at or current).isoformat(), "measured_at")
+    _check_freshness(end, measured, current)
+    _check_days(metrics, daily_metrics, start, end)
     if (reviewer is None) != (reviewed_at is None):
         raise ValueError("reviewer and reviewed_at must be provided together")
     review: dict[str, str | None]
@@ -191,8 +200,8 @@ def build_evidence(
         if validated_reviewer.casefold() == validated_producer.casefold():
             raise ValueError("independent reviewer must differ from producer")
         review_ts = _parse_timestamp(reviewed_at.isoformat(), "reviewed_at")
-        if review_ts < end:
-            raise ValueError("reviewed_at must not precede window_end")
+        if not measured <= review_ts <= current:
+            raise ValueError("CDC evidence review timestamp is invalid")
         review = {
             "status": "approved",
             "producer": validated_producer,
@@ -256,13 +265,8 @@ def verify_evidence(
     measured_at = _parse_timestamp(payload.get("measured_at"), "measured_at")
     if window_end <= window_start:
         raise ValueError("window_end must be after window_start")
-    if measured_at < window_end:
-        raise ValueError("measured_at must not precede window_end")
     current = now or datetime.now(UTC)
-    if measured_at > current or window_end > current:
-        raise ValueError("CDC evidence timestamp is in the future")
-    if current - window_end > timedelta(hours=MAX_EVIDENCE_AGE_HOURS):
-        raise ValueError("CDC evidence measurement window is stale")
+    _check_freshness(window_end, measured_at, current)
     raw_metrics = payload.get("metrics")
     expected_metric_fields = {
         "p95_seconds", "p99_seconds", "read_pool_cpu_percent",

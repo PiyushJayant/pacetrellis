@@ -1,12 +1,17 @@
 from __future__ import annotations
 
 import json
+import sys
 import uuid
 from unittest.mock import MagicMock
 
 import pytest
 
 from setup import privacy_job
+
+
+def state_counts(**overrides):
+    return {**dict.fromkeys(privacy_job.STATE_TABLES, 0), **overrides}
 
 
 class FakeCursor:
@@ -17,7 +22,8 @@ class FakeCursor:
         self.payloads: list[str] = []
         self.purge_calls = []
         self.export_calls = []
-        self.state = [{"chat_events": 0}]
+        self.state = [state_counts()]
+        self.exported = None
         self.closed = False
 
     def execute(self, sql, parameters):
@@ -39,6 +45,8 @@ class FakeCursor:
         if "purge_expired_state" in self.last_sql:
             return (self.state.pop(0),)
         if "apply_activity_export_tokens" in self.last_sql:
+            if self.exported is not None:
+                return (self.exported,)
             return (len(json.loads(self.payloads[-1])),)
         deleted = next(self.purges)
         if isinstance(deleted, Exception):
@@ -100,19 +108,42 @@ def test_purge_budget_leaves_work_for_the_next_run(retention_config):
 
 def test_state_sweep_budget_is_per_table_and_reports_pressure(retention_config):
     connection = FakeConnection([], purges=[0])
-    connection.cursor_instance.state = [{"chat_events": 2}, {"quota_days": 1, "quota_receipts": 2}]
+    connection.cursor_instance.state = [
+        state_counts(chat_events=2), state_counts(quota_days=1, quota_receipts=2),
+    ]
     result = privacy_job.run_retention(connection)
     assert result["expired_state"] == 5 and result["state_batches"] == 2
     assert result["state_limit_reached"] == 1 and connection.commits == 4
 
 
-@pytest.mark.parametrize("invalid", [None, {}, {"count": False}, {"count": -1}, {"count": 3}])
+@pytest.mark.parametrize("invalid", [
+    None, {}, {"chat_events": 0}, state_counts(unexpected=0), state_counts(chat_events=False),
+    state_counts(chat_sessions=-1), state_counts(watch_inbox=3),
+])
 def test_malformed_state_counts_rollback_one_batch(retention_config, invalid):
     connection = FakeConnection([], purges=[1])
-    connection.cursor_instance.state = [{"chat_events": 2}, invalid]
+    connection.cursor_instance.state = [state_counts(chat_events=2), invalid]
     with pytest.raises(RuntimeError, match="invalid state cleanup result"):
         privacy_job.run_retention(connection)
     assert connection.rollbacks == 1 and connection.commits == 3
+
+
+@pytest.mark.parametrize("count", [True, -1, 3, "1", 0.5])
+def test_invalid_activity_counts_never_commit(retention_config, count):
+    connection = FakeConnection([], purges=[count])
+    with pytest.raises(RuntimeError, match="activity cleanup"):
+        privacy_job.run_retention(connection)
+    assert connection.rollbacks == 1 and connection.commits == 0
+
+
+@pytest.mark.parametrize("selected,updated", [(3, 3), (1, True), (1, 2), (2, 1)])
+def test_invalid_export_batches_rollback(retention_config, selected, updated):
+    rows = [(i, "tenant", "subject") for i in range(1, selected + 1)]
+    connection = FakeConnection([rows], purges=[0])
+    connection.cursor_instance.exported = updated
+    with pytest.raises(RuntimeError, match="export"):
+        privacy_job.run_retention(connection)
+    assert connection.rollbacks == 1 and connection.commits == 1
 
 
 def test_partial_purge_stops_without_a_second_call(retention_config):
@@ -160,3 +191,31 @@ def test_erasure_failure_closes_both_cursors_and_records_only_a_safe_code():
     )
     failure.close.assert_called_once()
     db.commit.assert_called_once()
+
+
+def test_erasure_result_omits_request_identifier():
+    request = str(uuid.uuid4())
+    db = MagicMock()
+    assert privacy_job.run_erasure(db, request) == {"status": "completed"}
+    db.cursor.return_value.execute.assert_called_once_with(
+        "SELECT erase_subject_data(%s)", (request,)
+    )
+
+
+@pytest.mark.parametrize("error,status", [(RuntimeError, "failed"), (TimeoutError, "timeout")])
+def test_job_failure_exits_nonzero_without_sensitive_details(monkeypatch, capsys, error, status):
+    request = str(uuid.uuid4())
+    monkeypatch.setattr(sys, "argv", ["privacy_job", "erase", "--request-id", request])
+    monkeypatch.setattr(privacy_job, "run", MagicMock(side_effect=error("private " + request)))
+    with pytest.raises(SystemExit) as stop:
+        privacy_job.main()
+    captured = capsys.readouterr()
+    assert stop.value.code == 1 and captured.err == ""
+    assert json.loads(captured.out) == {"operation": "erase", "status": status}
+
+
+def test_invalid_job_arguments_are_redacted(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["privacy_job", "private-input"])
+    with pytest.raises(SystemExit) as stop:
+        privacy_job.main()
+    assert stop.value.code == 2 and "private-input" not in capsys.readouterr().err

@@ -23,10 +23,23 @@ BOOKING = {
     "study": {"goal_id": "22222222-2222-4222-8222-222222222222", "task_id": 123456, "version": 1},
 }
 TASK = {"task_id": 5195904627639181, "title": "private lesson", "status": "in_progress"}
+GOAL = {
+    "goal_id": "33333333-3333-4333-8333-333333333333", "run_id": None, "version": 1,
+    "outcome": "private outcome", "state": "active", "deadline": "2027-01-14T03:00:00Z",
+    "done_count": 0, "total": 3, "blocker": None, "checks_left": 4,
+}
+APPROVAL = {
+    "approval_id": "44444444-4444-4444-8444-444444444444", "operation": "update_tasks_status",
+    "ids": [7, 9], "state": "pending", "status": "done", "expires_at": "2027-01-01T00:05:00Z",
+}
+WATCH = {
+    "source": "task", "muted": True, "timezone": "UTC",
+    "quiet_start": "21:00", "quiet_end": "07:00",
+}
 PAYLOADS = {
-    "/api/console/overview": {"goals": [], "updated_at": "2026-12-20T00:00:00Z"},
-    "/api/approvals": {"approvals": []},
-    "/api/watches": {"subscriptions": [{"source": "task", "muted": True, "timezone": "UTC"}]},
+    "/api/console/overview": {"goals": [GOAL], "updated_at": "2026-12-20T00:00:00Z"},
+    "/api/approvals": {"approvals": [APPROVAL]},
+    "/api/watches": {"subscriptions": [WATCH]},
     "/api/bookings": {"bookings": [BOOKING]},
     "/api/console/tasks": {"tasks": [TASK], "next_before_id": None},
 }
@@ -38,6 +51,8 @@ def fake(approved_operation, monkeypatch, tmp_path):
         **probe.GATES,
         "PHASE5_APPROVED_ACTION": "runtime-probe", "PHASE5_APPROVED_PROJECT": "test-project",
         "SMOKE_ID_TOKEN": TOKEN, "ASSISTANT_INVOKER_TOKEN": "synthetic.invoker",
+        "STAGING_SMOKE_ID_TOKEN": "synthetic.staging",
+        "STAGING_ASSISTANT_INVOKER_TOKEN": "synthetic.staging.invoker",
         "GOOGLE_CLOUD_PROJECT": "test-project",
         "REGION": "us-central1",
         "AR_REPO": "test-repo",
@@ -57,7 +72,11 @@ def fake(approved_operation, monkeypatch, tmp_path):
     candidate = {"revisionName": "assistant-001", "url": f"https://{HOST}", "tag": "candidate"}
 
     def command(args, **kwargs):
-        assert "SMOKE_ID_TOKEN" not in kwargs["env"] and TOKEN not in str(args)
+        assert TOKEN not in str(args)
+        assert not {
+            "SMOKE_ID_TOKEN", "ASSISTANT_INVOKER_TOKEN",
+            "STAGING_SMOKE_ID_TOKEN", "STAGING_ASSISTANT_INVOKER_TOKEN",
+        }.intersection(kwargs["env"])
         if args[0] == "git":
             return MagicMock(stdout=SHA if "HEAD" in args else "")
         assert "--project=test-project" in args
@@ -203,6 +222,45 @@ def test_empty_lists_chat_booking_and_task_page_cursor_are_supported():
     for tasks, cursor in (([], None), ([dict(TASK, task_id=i) for i in range(20, 0, -1)], 1)):
         body = json.dumps({"tasks": tasks, "next_before_id": cursor}).encode()
         assert probe._shape("/api/console/tasks", body)
+
+
+@pytest.mark.parametrize("key,rows", [
+    ("goals", [dict(GOAL, tenant_id="private")]),
+    ("goals", [dict(GOAL, deadline="2027-01-01")]),
+    ("goals", [dict(GOAL, checks_left=True)]),
+    ("goals", [GOAL, GOAL]),
+    ("approvals", [dict(APPROVAL, ids=[True])]),
+    ("approvals", [dict(APPROVAL, ids=[5, 5])]),
+    ("approvals", [dict(APPROVAL, operation="update_task_status")]),
+    ("approvals", [dict(APPROVAL, operation="delete_tasks")]),
+    ("approvals", [dict(APPROVAL, status="unknown")]),
+    ("approvals", [dict(APPROVAL, expires_at="2027-01-01")]),
+    ("approvals", [dict(APPROVAL, subject="private")]),
+    ("subscriptions", [WATCH, WATCH]),
+    ("subscriptions", [dict(WATCH, timezone="Invalid/Test")]),
+    ("subscriptions", [dict(WATCH, quiet_start=None)]),
+    ("subscriptions", [dict(WATCH, quiet_end="24:00")]),
+    ("bookings", [BOOKING, BOOKING]),
+])
+def test_invalid_scoped_rows_fail_without_recording_contents(fake, key, rows):
+    path, = [path for path, payload in PAYLOADS.items() if key in payload]
+    responses = {**PAYLOADS, path: {**PAYLOADS[path], key: rows}}
+    fake[1].return_value.getresponse.return_value.read.side_effect = [
+        json.dumps(data).encode() for data in responses.values()
+    ]
+    result = probe.probe(True)
+    assert not result["passed"] and result["failure"] == "response"
+    assert result["checks"][-1]["path"] == path
+    assert "private" not in str(result) and APPROVAL["approval_id"] not in str(result)
+
+
+def test_ambiguous_json_never_qualifies(fake):
+    fake[1].return_value.getresponse.return_value.read.side_effect = [
+        b'{"goals":"private","goals":[],"updated_at":"2026-12-20T00:00:00Z"}'
+    ]
+    result = probe.probe(True)
+    assert not result["passed"] and result["failure"] == "response"
+    assert len(result["checks"]) == 1 and "private" not in str(result)
 
 
 @pytest.mark.parametrize("gate", [

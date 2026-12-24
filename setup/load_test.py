@@ -12,10 +12,11 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import ExitStack
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TextIO
 from zoneinfo import ZoneInfo
 
 if TYPE_CHECKING:
@@ -33,6 +34,7 @@ from productivity_intelligence.analytics_contract import (  # noqa: E402
 )
 from setup.cloud_guard import require_phase5  # noqa: E402
 from setup.load_inventory import seed_inventory  # noqa: E402
+from setup.runtime_probe import evidence_file  # noqa: E402
 
 IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,1023}$")
 PROJECT_ID = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
@@ -148,15 +150,8 @@ def _identifier(value: str, label: str) -> str:
     return value
 
 
-def write_evidence(payload: dict[str, object], path: str) -> None:
-    output = json.dumps(payload, indent=2, sort_keys=True) + "\n"
-    if path:
-        Path(path).write_text(output, encoding="utf-8")
-    print(output, end="")
-
-
 def main() -> None:
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("--project", default=os.getenv("GOOGLE_CLOUD_PROJECT", ""))
     parser.add_argument("--region", default=os.getenv("REGION", "us-central1"))
     parser.add_argument("--dataset", default=os.getenv("BIGQUERY_DATASET", ""))
@@ -168,6 +163,25 @@ def main() -> None:
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--evidence", default=os.getenv("LOAD_TEST_EVIDENCE_PATH", ""))
     args = parser.parse_args()
+    with ExitStack() as stack:
+        result, stream = _run(args, stack)
+        output = json.dumps(result, indent=2, sort_keys=True, allow_nan=False) + "\n"
+        if stream is not None:
+            stream.write(output)
+    print(output, end="")
+    if args.execute and result["status"] != "pass":
+        raise SystemExit(1)
+
+
+def _run(args: argparse.Namespace, stack: ExitStack) -> tuple[dict[str, object], TextIO | None]:
+    def reserve() -> TextIO | None:
+        if not args.evidence:
+            return None
+        try:
+            return stack.enter_context(evidence_file(Path(args.evidence)))
+        except (OSError, RuntimeError, ValueError):
+            raise ValueError("Expected a fresh JSON evidence file outside the checkout") from None
+
     contract = LoadTestContract(
         concurrency=int(os.getenv("LOAD_TEST_CONCURRENCY", "5")),
         samples=int(os.getenv("LOAD_TEST_SAMPLES", "20")),
@@ -198,8 +212,7 @@ def main() -> None:
         "contract": asdict(contract),
     }
     if not args.execute:
-        write_evidence(plan, args.evidence)
-        return
+        return plan, reserve()
     require_phase5(args.project, "load")
     if (args.region != os.environ["REGION"] or args.dataset != os.environ["BIGQUERY_DATASET"]
             or args.procedure != os.environ["BIGQUERY_ANALYTICS_PROCEDURE"]
@@ -228,6 +241,7 @@ def main() -> None:
         args.project, args.region, args.tenant_id, args.subject_id, release,
         start, end, timezone, contract.fixture_events,
     )
+    stream = reserve()
     sql = (
         f"CALL `{args.project}.{args.dataset}.{args.procedure}`"
         "(@start,@end,'day',@tenant,@subject)"
@@ -297,9 +311,7 @@ def main() -> None:
         ),
         "elapsed_seconds": duration, "peak_concurrency": peak,
     })
-    write_evidence(result, args.evidence)
-    if result["status"] != "pass":
-        raise SystemExit(1)
+    return result, stream
 
 
 if __name__ == "__main__":

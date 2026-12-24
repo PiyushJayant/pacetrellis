@@ -125,6 +125,7 @@ def test_offline_contract_records_runtime_and_role():
     from setup.phase3_validate import build_evidence
 
     payload = build_evidence(Path("."))
+    assert {"setup/load_test.py", "setup/staging_probe.py"} <= payload["artifact_sha256"].keys()
     minor = platform.python_version().rsplit(".", 1)[0]
     assert payload["python_version"] == platform.python_version()
     assert payload["python_role"] == check_python.check_runtime(minor)
