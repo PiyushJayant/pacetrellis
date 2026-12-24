@@ -200,9 +200,8 @@ and restoration of retained state.
 
 ## Packaging and release boundaries
 
-The [version policy](../pyproject.toml) selects CPython 3.15 for release.
-[CI](../.github/workflows/ci.yml) checks earlier compatibility interpreters
-separately. Runtime, migration, operator and development dependencies are
+The [version policy](../pyproject.toml) requires stable CPython 3.15 for
+development, [CI](../.github/workflows/ci.yml) and release. Runtime, migration, operator and development dependencies are
 declared in [requirements.txt](../requirements.txt),
 [requirements-migrate.txt](../requirements-migrate.txt),
 [requirements-setup.txt](../requirements-setup.txt) and

@@ -4,7 +4,7 @@
 
 ## Dependency and release controls
 
-Verify the [development requirements](requirements-dev.txt), including all runtime, deployment and migration dependencies, in a fresh environment for every supported interpreter. Check installed versions, wheel hashes, the installer and any bundled build tools against the approved inputs. Review the exact installed dependency graph against staged advisory records. Do not suppress findings. Missing records, skipped packages, unresolved findings and failed checks block qualification. Recheck the deployed image contents and dependency graph independently of workstation results.
+Verify the [development requirements](requirements-dev.txt), including all runtime, deployment and migration dependencies, in a fresh CPython 3.15 environment. Check installed versions, wheel hashes, the installer and any bundled build tools against the approved inputs. Review the exact installed dependency graph against staged advisory records. Do not suppress findings. Missing records, skipped packages, unresolved findings and failed checks block qualification. Recheck the deployed image contents and dependency graph independently of workstation results.
 
 Require a clean reviewed commit, a protected build, four immutable images and their five-line manifest. Verify the complete [stage evidence](docs/ROLLOUT.md), including independent approval digests, probe, restore, load, owner inventory and cleanup. Retain the previous compatible version and [component recovery procedure](docs/PHASE_10_RELEASE_SHUTDOWN.md). A successful check grants no permission to deploy.
 

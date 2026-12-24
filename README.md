@@ -17,7 +17,7 @@ Start with the [console journey](docs/CONSOLE.md) and [architecture](docs/ARCHIT
 
 ## Local validation
 
-Use a clean checkout without deployment settings, credential mounts or provider access. Use synthetic identities and a disposable loopback database. No cloud project is required. CPython 3.15 is the release baseline. Independently test 3.14, 3.13, 3.12 and 3.11 for compatibility. On Windows select the interpreter explicitly, for example `py -3.15`, and use the resulting environment's `Scripts\python.exe` for every check.
+Use a clean checkout without deployment settings, credential mounts or provider access. Use synthetic identities and a disposable loopback database. No cloud project is required. Use stable CPython 3.15 for development, validation and release. On Windows select the interpreter explicitly, for example `py -3.15`, and use the resulting environment's `Scripts\python.exe` for every check.
 
 For a dependency-free first check from the repository root, run the following with the selected release interpreter.
 
@@ -26,7 +26,7 @@ python -I -B -S setup/check_python.py
 python -B -S -m setup.phase3_validate
 ```
 
-Follow the [local acceptance sequence](docs/IMPLEMENTATION_PHASES.md#local-acceptance-sequence) for fresh offline installs, direct pin checks, test ownership, the complete regression suite, audit, image builds and cleanup. [CI](.github/workflows/ci.yml) requires all five versions. The [suite guard](setup/ci_pytest.py) rejects missing test modules, skipped cases, deselection and incomplete reports. Never point these tests at a shared PostgreSQL instance.
+Follow the [local acceptance sequence](docs/IMPLEMENTATION_PHASES.md#local-acceptance-sequence) for fresh offline installs, direct pin checks, test ownership, the complete regression suite, audit, image builds and cleanup. [CI](.github/workflows/ci.yml) runs the full set of checks in one required `test` job. The [suite guard](setup/ci_pytest.py) rejects missing test modules, skipped cases, deselection and incomplete reports. Never point these tests at a shared PostgreSQL instance.
 
 ### Offline image checks
 

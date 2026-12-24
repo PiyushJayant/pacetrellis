@@ -14,7 +14,7 @@ During offline validation use browser fixtures, a synthetic member, local test d
 
 ## Validate offline
 
-Follow the [local acceptance sequence](IMPLEMENTATION_PHASES.md#local-acceptance-sequence) for CPython 3.15, separate 3.11–3.14 compatibility checks, fixture ownership, the complete regression suite and cleanup. Review the [image and recovery checks](PHASE_10_RELEASE_SHUTDOWN.md#offline-acceptance) on the same commit. Plan mode on either probe must show `cloud_accessed=false` and `passed=false`.
+Follow the [local acceptance sequence](IMPLEMENTATION_PHASES.md#local-acceptance-sequence) for CPython 3.15, fixture ownership, the complete regression suite and cleanup. Review the [image and recovery checks](PHASE_10_RELEASE_SHUTDOWN.md#offline-acceptance) on the same commit. Plan mode on either probe must show `cloud_accessed=false` and `passed=false`.
 
 Run the offline release validator only with the exact approved repository-root `release-manifest.txt`, the two schema 2 reports, a full commit SHA, and the expected revision. Export the reviewed nonsecret configuration for `GOOGLE_CLOUD_PROJECT`, `REGION`, `AR_REPO`, `ASSISTANT_SERVICE_NAME`, `TOOLBOX_SERVICE_NAME`, `MIGRATION_JOB_NAME`, `ALLOYDB_CLUSTER`, `ALLOYDB_INSTANCE`, `DR_RESTORE_CLUSTER`, `DR_RESTORE_INSTANCE` and any stricter latency or recovery limits. The release validator rejects missing or mismatched inputs. [runtime_release.py](../setup/runtime_release.py) performs no network requests.
 

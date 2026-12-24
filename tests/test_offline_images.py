@@ -148,7 +148,7 @@ def test_short_python_digest_stops_before_reading_inputs(invocation, monkeypatch
     assert error.value.code == 2
 
 
-@pytest.mark.parametrize("result", ["wrong-base", "Python 3.14.1", "Python 3.15.0rc1"])
+@pytest.mark.parametrize("result", ["wrong-base", "Python 0.0.0", "Python 3.15.0rc1"])
 def test_preflight_stops_on_unaddressable_digest_or_wrong_python(
     invocation, recipes, monkeypatch, result,
 ):

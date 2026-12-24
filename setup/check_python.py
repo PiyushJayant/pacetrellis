@@ -1,4 +1,4 @@
-"""Check the selected CPython lane before installing or importing any dependencies."""
+"""Require stable CPython 3.15 before installing dependencies or importing the app."""
 
 import argparse
 import sys
@@ -7,34 +7,28 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 with (ROOT / "pyproject.toml").open("rb") as config:
-    POLICY = tomllib.load(config)["tool"]["release"]
-BASELINE: str = POLICY["python"]
-COMPATIBILITY: list[str] = POLICY["compatibility"]
+    BASELINE: str = tomllib.load(config)["tool"]["release"]["python"]
 
 
-def check_runtime(expected: str) -> str:
-    if expected not in (BASELINE, *COMPATIBILITY):
-        raise ValueError(f"Unsupported Python target {expected}")
+def check_runtime() -> str:
     version = sys.version_info
-    actual = f"{version.major}.{version.minor}"
     if (
         sys.implementation.name != "cpython"
         or version.releaselevel != "final"
-        or actual != expected
+        or f"{version.major}.{version.minor}" != BASELINE
     ):
         raise ValueError(
-            f"Expected stable CPython {expected}. Found {sys.implementation.name} "
+            f"Expected stable CPython {BASELINE}. Found {sys.implementation.name} "
             f"{sys.version.split()[0]} at {sys.executable}"
         )
-    return "release baseline" if expected == BASELINE else "compatibility only"
+    return "release baseline"
 
 
 def check_arguments() -> str:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--expected", default=BASELINE, choices=[BASELINE, *COMPATIBILITY])
+    parser.parse_args()
     try:
-        role = check_runtime(parser.parse_args().expected)
-        return f"CPython {sys.version.split()[0]} ({role})"
+        return f"CPython {sys.version.split()[0]} ({check_runtime()})"
     except ValueError as exc:
         parser.error(str(exc))
 

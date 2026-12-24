@@ -40,7 +40,7 @@ def test_ci_checks_all_built_tags_and_the_complete_requirements_graph():
     smoke, = [step for step in steps if "from setup.offline_images import smoke" in step.get(
         "run", ""
     )]
-    assert smoke["if"] == "matrix.python-version == '3.15'"
+    assert "if" not in smoke and not smoke.get("continue-on-error")
     assert "for tag in (images.ASSISTANT, images.MIGRATE):" in smoke["run"]
     assert "smoke(tag, tag)" in smoke["run"]
     audits = [command for command in commands if "pip-audit" in command]

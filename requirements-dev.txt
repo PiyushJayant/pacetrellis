@@ -1,9 +1,7 @@
 -r requirements.txt
 -r requirements-setup.txt
 -r requirements-migrate.txt
-# Include the installer and the build tooling bundled by Python 3.11 in the audit.
 pip==26.3
-setuptools==84.1.0; python_version == "3.11"
 pytest==9.0.3
 pytest-cov==6.2.1
 ruff==0.12.4

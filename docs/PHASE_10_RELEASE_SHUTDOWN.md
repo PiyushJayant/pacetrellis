@@ -8,7 +8,7 @@ Rehearse release, database and reliability operations with local files, disposab
 
 | Check | Required evidence |
 |---|---|
-| [Local acceptance](IMPLEMENTATION_PHASES.md#local-acceptance-sequence) | Release CPython 3.15 and separate 3.11–3.14 compatibility results. Verify fresh installs, dependency hashes and advisories, direct pins, lint, types, browser, PostgreSQL and application regressions. Record required skips as blockers. |
+| [Local acceptance](IMPLEMENTATION_PHASES.md#local-acceptance-sequence) | Use stable CPython 3.15. Verify the clean installation, dependency hashes and advisories, direct pins, lint, types, browser, PostgreSQL and application regressions. Record required skips as blockers. |
 | [Repository checks](../.github/workflows/ci.yml) | Review the CI definition as source. Rehearse deterministic evaluations, contracts, YAML parsing, script and JavaScript checks, secret scanning of source and history, and offline advisory coverage across development, runtime, setup and migration packages. |
 | [Images](../setup/image_contract.py) | Build the assistant, application Toolbox, dispatch Toolbox and migration image locally from the same clean candidate using verified offline inputs. Compare payloads, separate Toolbox manifests and secret exclusions. Check migration imports and the migration manifest with pulling and networking disabled. Synthetic archive tests alone cannot qualify the images. |
 | [Database upgrades](../tests/test_upgrade_postgres.py) | Compare a clean installation, populated upgrades from 0022 and 0034, grants and a no-op replay. If extending 0038, include its populated upgrade. Reject history drift. Preserve the serving revision's schema and grants. |

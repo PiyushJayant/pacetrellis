@@ -8,7 +8,6 @@ import hashlib
 import json
 import platform
 import re
-import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -89,7 +88,7 @@ def build_evidence(root: Path) -> dict[str, object]:
         "evidence_type": "phase3_offline_release_contract",
         "generated_at": datetime.now(UTC).isoformat(),
         "python_version": platform.python_version(),
-        "python_role": check_runtime(f"{sys.version_info.major}.{sys.version_info.minor}"),
+        "python_role": check_runtime(),
         "cloud_accessed": False,
         "cloud_change_performed": False,
         "status": "pass",
