@@ -58,7 +58,7 @@ def test_replay_conflicts_deletion_and_export_are_atomic(db):
     assert scalar(db, "SELECT embedding FROM notes") == "test-vector"
     assert scalar(db, "SELECT count(*) FROM activity_events WHERE event_type='note_created'") == 1
     # A replay must not call the embedding provider again, even when unavailable.
-    db.cursor().execute("DROP FUNCTION google_ml.embedding(text,text)")
+    db.cursor().execute("DROP FUNCTION google_ml.text_embedding(text,text)")
     assert command(db, note, "create_note") == dict(saved, replayed=True)
 
 

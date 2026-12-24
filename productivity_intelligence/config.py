@@ -17,6 +17,7 @@ from productivity_intelligence.analytics_contract import (
 )
 from productivity_intelligence.config_values import (
     boolean,
+    model_pricing,
     model_temperature,
     pseudonymization_key,
     timezone_name,
@@ -95,15 +96,6 @@ def _budget_limit(name: str, default: int) -> int:
     if not re.fullmatch(r"[1-9][0-9]{0,8}", value):
         raise ValueError(f"{name} must be a positive integer of at most nine digits")
     return int(value)
-
-
-def _amount(name: str) -> Decimal | None:
-    value = _optional(name)
-    if not value:
-        return None
-    if not re.fullmatch(r"[0-9]{1,9}(?:\.[0-9]{1,9})?", value) or Decimal(value) <= 0:
-        raise ValueError(f"{name} must be a positive decimal with up to nine places")
-    return Decimal(value)
 
 
 def _uuid(name: str) -> uuid.UUID:
@@ -212,11 +204,7 @@ class Settings:
             1, max_days=max_days, timeout_seconds=timeout, max_bytes=max_bytes,
             scan_bytes_per_day=scan_bytes,
         )
-        cost = _amount("AGENT_MAX_COST_USD")
-        input_rate = _amount("MODEL_INPUT_USD_PER_MILLION")
-        output_rate = _amount("MODEL_OUTPUT_USD_PER_MILLION")
-        if any((cost, input_rate, output_rate)) and not (input_rate and output_rate):
-            raise ValueError("Set MODEL_INPUT_USD_PER_MILLION and MODEL_OUTPUT_USD_PER_MILLION")
+        input_rate, output_rate, cost = model_pricing(os.environ)
 
         return cls(
             app_mode=app_mode,

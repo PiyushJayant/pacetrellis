@@ -34,7 +34,10 @@ def test_toolbox_configuration_is_valid_and_parameterized():
         "private-runtime",
     }
     statements = "\n".join(tool["statement"] for tool in config["tools"].values())
-    assert "google_ml.embedding" in statements
+    assert "google_ml.text_embedding" in statements
+    search = config["tools"]["search_notes_semantic"]["statement"]
+    assert "probe AS MATERIALIZED" in search and search.count("google_ml.text_embedding(") == 1
+    assert "EXISTS (" in search and "CROSS JOIN probe" in search
     assert "${EMBEDDING_MODEL}" in statements
     assert "NULLIF($4, '')::date" in statements
     assert "NULLIF($5, '')::timestamptz" in statements

@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -7,6 +8,7 @@ import pytest
 from google.adk.models.llm_request import LlmRequest
 from google.genai import _api_client, types
 
+from productivity_intelligence import model_config
 from productivity_intelligence.model_config import (
     apply_request_timeout,
     gemini_generate_content_config,
@@ -93,14 +95,28 @@ def test_each_agent_gets_an_independent_request_config():
     assert first.http_options.retry_options is not second.http_options.retry_options
 
 
-def test_generation_cost_budgets_are_role_specific():
-    router = gemini_generate_content_config("router")
-    specialist = gemini_generate_content_config("specialist")
-    analytics = gemini_generate_content_config("analytics")
+@pytest.mark.parametrize(("role", "limit", "level"), [
+    ("router", 512, "MINIMAL"), ("specialist", 768, "MINIMAL"), ("analytics", 1024, "LOW"),
+])
+def test_flash_lite_generation_uses_only_supported_parameters(role, limit, level):
+    assert model_config.settings.model == "gemini-3.5-flash-lite"
+    config = gemini_generate_content_config(role)
+    payload = config.model_dump(exclude_none=True, mode="json")
+    assert payload["max_output_tokens"] == limit
+    assert payload["thinking_config"] == {"thinking_level": level, "include_thoughts": False}
+    assert "temperature" not in payload
 
-    assert router.max_output_tokens == 512
-    assert router.thinking_config.thinking_budget == 0
-    assert specialist.max_output_tokens == 768
-    assert specialist.thinking_config.thinking_budget == 0
-    assert analytics.max_output_tokens == 1024
-    assert analytics.thinking_config.thinking_budget == 256
+
+@pytest.mark.parametrize("model", ["gemini-3.1-flash-lite", "custom-model"])
+def test_other_model_overrides_keep_supported_controls(model, monkeypatch):
+    monkeypatch.setattr(
+        model_config, "settings", replace(model_config.settings, model=model, model_temperature=0.2)
+    )
+    config = gemini_generate_content_config("analytics")
+    assert config.temperature == 0.2
+    if model == "custom-model":
+        assert config.thinking_config.thinking_level is None
+        assert config.thinking_config.thinking_budget == 256
+    else:
+        assert config.thinking_config.thinking_level == types.ThinkingLevel.LOW
+        assert config.thinking_config.thinking_budget is None

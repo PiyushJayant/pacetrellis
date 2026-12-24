@@ -10,11 +10,12 @@ from pathlib import Path
 
 from google.cloud.alloydb.connector import Connector, IPTypes
 
-from productivity_intelligence.config_values import boolean
+from productivity_intelligence.config_values import boolean, note_embedding_spec
 from setup.job_guard import approved_instance_uri
 from setup.migration_runner import (
     Migration,
     apply_migrations,
+    bind_note_endpoint,
     discover_migrations,
     plan_migrations,
 )
@@ -59,14 +60,7 @@ def main() -> None:
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", taxonomy_version):
         raise ValueError("TAXONOMY_VERSION must be a valid SQL identifier")
     embedding_model = required("EMBEDDING_MODEL")
-    if not re.fullmatch(r"[A-Za-z0-9._@-]+", embedding_model):
-        raise ValueError("EMBEDDING_MODEL contains unsupported characters")
-    try:
-        embedding_dimensions = int(required("EMBEDDING_DIMENSIONS"))
-    except ValueError as error:
-        raise ValueError("EMBEDDING_DIMENSIONS must be an integer") from error
-    if embedding_dimensions < 1:
-        raise ValueError("EMBEDDING_DIMENSIONS must be positive")
+    embedding_dimensions = note_embedding_spec(embedding_model, required("EMBEDDING_DIMENSIONS"))
     admin_password = required("ADMIN_DB_PASSWORD")
     app_password = required("APP_DB_PASSWORD")
     analytics_password = required("ANALYTICS_DB_PASSWORD")
@@ -137,6 +131,18 @@ def main() -> None:
         cursor.execute("SELECT pg_advisory_lock(hashtext('productivity_schema_migrations'))")
         # History uses template checksums, independent of role and tenant substitution.
         initial_plan = plan_migrations(cursor, templates)
+        # A previous installation may have used different runtime substitutions.
+        # Never rotate its logins or mix incompatible embeddings on a fresh setup.
+        cursor.execute(
+            "SELECT a.atttypmod FROM pg_catalog.pg_attribute a "
+            "WHERE a.attrelid = to_regclass('public.notes') "
+            "AND a.attname = 'embedding' AND NOT a.attisdropped"
+        )
+        existing = cursor.fetchone()
+        if (existing and existing[0] != embedding_dimensions) or (
+            initial_plan.applied and not existing
+        ):
+            raise RuntimeError("Existing note schema requires a separate embedding migration")
         role_identifiers = {
             app_user: quote_identifier(app_user, "APP_DB_USER"),
             analytics_user: quote_identifier(analytics_user, "ANALYTICS_DB_USER"),
@@ -183,7 +189,7 @@ def main() -> None:
         }
         migrations = []
         for migration in templates:
-            sql = migration.sql
+            sql = bind_note_endpoint(migration.sql)
             for placeholder, value in replacements.items():
                 sql = sql.replace(placeholder, value)
             migrations.append(
@@ -233,7 +239,7 @@ def main() -> None:
             seed = seed.replace("__BOOTSTRAP_SUBJECT_ID__", bootstrap_subject_id)
             cursor.execute(seed)
         cursor.execute(
-            "SELECT vector_dims(google_ml.embedding(%s, 'health check')::vector)",
+            "SELECT vector_dims(google_ml.text_embedding(%s, 'health check')::vector)",
             (embedding_model,),
         )
         dimensions = cursor.fetchone()[0]

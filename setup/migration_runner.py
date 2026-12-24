@@ -71,6 +71,17 @@ class MigrationPlan:
         }
 
 
+def bind_note_endpoint(sql: str) -> str:
+    """Bind the reviewed templates to AlloyDB's multimodal text endpoint before rendering."""
+    return sql.replace(
+        "google_ml.embedding('__EMBEDDING_MODEL__',",
+        "google_ml.text_embedding('__EMBEDDING_MODEL__',",
+    ).replace(
+        "GRANT EXECUTE ON FUNCTION google_ml.embedding TO productivity_app",
+        "GRANT EXECUTE ON FUNCTION google_ml.text_embedding TO productivity_app",
+    )
+
+
 def discover_migrations(base_dir: Path) -> list[Migration]:
     """Verify the released templates and accept only a consecutive suffix."""
     paths = [base_dir / "alloydb_schema.sql"]

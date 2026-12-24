@@ -10,7 +10,7 @@ import pg8000.dbapi
 import pytest
 import yaml
 
-from setup.migration_runner import apply_migrations, discover_migrations
+from setup.migration_runner import apply_migrations, bind_note_endpoint, discover_migrations
 
 pytestmark = pytest.mark.postgres
 
@@ -20,7 +20,7 @@ OWNER = "22222222-2222-4222-8222-222222222222"
 
 def render(sql):
     return (
-        sql.replace("__DEFAULT_TENANT_ID__", TENANT)
+        bind_note_endpoint(sql).replace("__DEFAULT_TENANT_ID__", TENANT)
         .replace("__BOOTSTRAP_SUBJECT_ID__", OWNER)
         .replace("__BOOTSTRAP_ISSUER__", "test")
         .replace("__BOOTSTRAP_EXTERNAL_SUBJECT__", "owner")
@@ -87,7 +87,7 @@ def operational_database(*, through=None):
                 sql = sql.replace(
                     "CREATE EXTENSION IF NOT EXISTS google_ml_integration;",
                     "CREATE SCHEMA google_ml; "
-                    "CREATE FUNCTION google_ml.embedding(text, text) RETURNS vector "
+                    "CREATE FUNCTION google_ml.text_embedding(text, text) RETURNS vector "
                     "LANGUAGE sql AS $$ SELECT 'test-vector'::vector $$;",
                 )
             migrations.append(replace(migration, sql=sql))

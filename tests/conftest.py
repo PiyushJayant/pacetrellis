@@ -13,8 +13,9 @@ os.environ["PYTHON_DOTENV_DISABLED"] = "1"
 
 TEST_ENV = {
     "APP_MODE": "full",
-    "MODEL": "gemini-2.5-flash",
-    "EMBEDDING_MODEL": "text-embedding-005",
+    "MODEL": "gemini-3.5-flash-lite",
+    "EMBEDDING_MODEL": "gemini-embedding-2",
+    "EMBEDDING_DIMENSIONS": "3072",
     "GOOGLE_CLOUD_PROJECT": "test-project",
     "REGION": "us-central1",
     "TOOLBOX_URL": "http://127.0.0.1:5000",
@@ -38,7 +39,7 @@ TEST_ENV = {
     "ANALYTICS_QUERY_TIMEOUT_SECONDS": "30",
     "ANALYTICS_MAX_BYTES_BILLED": "1073741824",
     "AGENT_CONTEXT_MAX_EVENTS": "16",
-    "MODEL_TEMPERATURE": "0.2",
+    "MODEL_TEMPERATURE": "1.0",
     "DEFAULT_TIMEZONE": "Asia/Kolkata",
     "DEFAULT_PAGE_SIZE": "20",
     "LOG_LEVEL": "INFO",

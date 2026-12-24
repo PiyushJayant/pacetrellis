@@ -45,7 +45,7 @@ def test_batch_rollback_replay_and_single_key_namespace():
         assert first["items"][0]["id"] != first["items"][2]["id"]
         assert scalar(db, "SELECT count(*) FROM activity_events") == 3
         db.cursor().execute("DELETE FROM notes")
-        db.cursor().execute("DROP FUNCTION google_ml.embedding(text,text)")
+        db.cursor().execute("DROP FUNCTION google_ml.text_embedding(text,text)")
         assert command(db, dict(request, tenant_token="d"*64), "create_batch") == dict(
             first, replayed=True,
         )
@@ -124,10 +124,10 @@ def test_mid_batch_embedding_failure_and_revoked_replay(monkeypatch):
     with operational_database() as db:
         cursor = db.cursor()
         original_fn = scalar(
-            db, "SELECT pg_get_functiondef('google_ml.embedding(text,text)'::regprocedure)"
+            db, "SELECT pg_get_functiondef('google_ml.text_embedding(text,text)'::regprocedure)"
         )
         cursor.execute(
-            "CREATE OR REPLACE FUNCTION google_ml.embedding(text, text) "
+            "CREATE OR REPLACE FUNCTION google_ml.text_embedding(text, text) "
             "RETURNS vector LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'embedding down'; END $$"
         )
         db.commit()

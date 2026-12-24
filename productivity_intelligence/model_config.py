@@ -53,12 +53,18 @@ def gemini_generate_content_config(agent_kind: str = "specialist") -> types.Gene
         raise ValueError(f"Unknown agent kind: {agent_kind}")
     max_output_tokens, thinking_budget = budgets[agent_kind]
 
+    # Gemini 3 Flash-Lite uses levels. Never send both thinking parameters.
+    if settings.model in {"gemini-3.1-flash-lite", "gemini-3.5-flash-lite"}:
+        level = types.ThinkingLevel.LOW if thinking_budget else types.ThinkingLevel.MINIMAL
+        thinking = types.ThinkingConfig(include_thoughts=False, thinking_level=level)
+    else:
+        thinking = types.ThinkingConfig(include_thoughts=False, thinking_budget=thinking_budget)
+
     return types.GenerateContentConfig(
-        temperature=settings.model_temperature,
-        max_output_tokens=max_output_tokens,
-        thinking_config=types.ThinkingConfig(
-            include_thoughts=False,
-            thinking_budget=thinking_budget,
+        temperature=(
+            None if settings.model == "gemini-3.5-flash-lite" else settings.model_temperature
         ),
+        max_output_tokens=max_output_tokens,
+        thinking_config=thinking,
         http_options=types.HttpOptions(retry_options=types.HttpRetryOptions(attempts=1)),
     )

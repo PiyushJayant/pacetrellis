@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from decimal import Decimal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -11,6 +12,37 @@ def boolean(name: str, value: str) -> bool:
     if value not in {"true", "false"}:
         raise ValueError(f"{name} must be true or false")
     return value == "true"
+
+
+MODEL_RATES = ("MODEL_INPUT_USD_PER_MILLION", "MODEL_OUTPUT_USD_PER_MILLION")
+
+
+def model_pricing(
+    env: Mapping[str, str],
+) -> tuple[Decimal | None, Decimal | None, Decimal | None]:
+    """Read per-million input and output rates and an optional per-turn limit."""
+    def amount(name: str) -> Decimal | None:
+        value = env.get(name, "").strip()
+        if not value:
+            return None
+        if not re.fullmatch(r"[0-9]{1,9}(?:\.[0-9]{1,9})?", value) or Decimal(value) <= 0:
+            raise ValueError(f"{name} must be a positive decimal with up to nine places")
+        return Decimal(value)
+
+    input_rate, output_rate = map(amount, MODEL_RATES)
+    cost = amount("AGENT_MAX_COST_USD")
+    if any((cost, input_rate, output_rate)) and not (input_rate and output_rate):
+        raise ValueError("Set MODEL_INPUT_USD_PER_MILLION and MODEL_OUTPUT_USD_PER_MILLION")
+    return input_rate, output_rate, cost
+
+
+def note_embedding_spec(model: str, dimensions: str) -> int:
+    """AlloyDB text_embedding uses the multimodal endpoint's native vector width."""
+    if model != "gemini-embedding-2":
+        raise ValueError("EMBEDDING_MODEL must be gemini-embedding-2 for note search")
+    if dimensions != "3072":
+        raise ValueError("EMBEDDING_DIMENSIONS must be 3072 for gemini-embedding-2")
+    return int(dimensions)
 
 
 def model_temperature(value: str) -> float:
