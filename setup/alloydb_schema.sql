@@ -128,7 +128,7 @@ CREATE TABLE IF NOT EXISTS activity_events (
 ALTER TABLE activity_events ADD COLUMN IF NOT EXISTS
   is_synthetic BOOLEAN NOT NULL DEFAULT FALSE;
 
--- Upgrade databases created by the original prototype.
+-- Add missing task timestamps and deadlines to existing tables.
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS due_at TIMESTAMPTZ;

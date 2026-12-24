@@ -33,8 +33,8 @@ PAYLOADS = {
 def staging_env(approved_operation, monkeypatch):
     for name, value in {
         **staging_probe.GATES,
-        "PHASE5_APPROVED_ACTION": "staging-probe",
-        "PHASE5_APPROVED_PROJECT": "staging-project",
+        "CLOUD_APPROVED_ACTION": "staging-probe",
+        "CLOUD_APPROVED_PROJECT": "staging-project",
         "GOOGLE_CLOUD_PROJECT": "staging-project",
         "STAGING_PROJECT": "staging-project",
         "PRODUCTION_PROJECT": "prod-project",
@@ -148,7 +148,7 @@ def test_staging_execute_checks_all_five_paths_without_leaking_secrets(staging_e
     ("STAGING_ASSISTANT_HOST", "https://" + STAGING_HOST),
     ("STAGING_SMOKE_ID_TOKEN", "bad token"),
     ("STAGING_ASSISTANT_INVOKER_TOKEN", "bad invoker"),
-    ("PHASE5_APPROVED_ACTION", "runtime-probe"),
+    ("CLOUD_APPROVED_ACTION", "runtime-probe"),
     ("MONITORING_P95_LATENCY_MS", "5001"),
 ])
 def test_staging_rejects_production_or_colliding_settings_before_network(
@@ -177,7 +177,7 @@ def test_staging_response_latency_and_transport_failures_are_redacted(staging_en
         assert result["failure"] == expected and STAGING_TOKEN not in json.dumps(result)
         assert "secret" not in json.dumps(result)
     read.side_effect = [json.dumps(PAYLOADS["/api/console/overview"]).encode()]
-    monkeypatch.setattr(staging_probe.time, "monotonic", iter([0, 3]).__next__)
+    monkeypatch.setattr(runtime_probe.time, "monotonic", iter([0, 3]).__next__)
     slow = staging_probe.staging_probe(True)
     assert slow["failure"] == "latency" and slow["checks"][0]["latency_ms"] == 3000
 

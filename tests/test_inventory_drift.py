@@ -85,8 +85,8 @@ def test_distribution_and_notification_metadata(expected):
 
 def test_check_cli_reports_drift_without_leaking_destinations(expected, monkeypatch, capsys):
     for name, value in {
-        "ENABLE_BILLABLE_PHASE": "true", "PHASE5_ACTIVE": "true",
-        "PHASE5_APPROVED_PROJECT": "test-project", "PHASE5_APPROVED_ACTION": "monitoring-validate",
+        "ENABLE_BILLABLE_OPERATIONS": "true", "CLOUD_OPERATION_ACTIVE": "true",
+        "CLOUD_APPROVED_PROJECT": "test-project", "CLOUD_APPROVED_ACTION": "monitoring-validate",
         "BILLING_ACK": "I_ACKNOWLEDGE_GCP_CHARGES",
     }.items():
         monkeypatch.setenv(name, value)

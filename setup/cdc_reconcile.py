@@ -15,7 +15,7 @@ from uuid import UUID
 
 from google.cloud import bigquery
 
-# Both phase5.sh and common.sh invoke this file directly by absolute path.
+# Both cloud_operations.sh and common.sh invoke this file directly by absolute path.
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -27,7 +27,7 @@ from productivity_intelligence.analytics_contract import (  # noqa: E402
     validate_rows,
 )
 from productivity_intelligence.tokenization import subject_token, tenant_token  # noqa: E402
-from setup.cloud_guard import require_phase5  # noqa: E402
+from setup.cloud_guard import require_cloud_approval  # noqa: E402
 
 SCHEMA_VERSION = 2
 MAX_AGE_HOURS = 24
@@ -95,11 +95,11 @@ def reconcile(start: date, end: date) -> dict[str, object]:
     for name in ("BIGQUERY_DATASET", "BIGQUERY_ANALYTICS_PROCEDURE", "BIGQUERY_NATIVE_TVF"):
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", os.environ[name]):
             raise ValueError(f"Invalid identifier for {name}")
-    require_phase5(project, "cdc-reconcile")
-    if os.getenv("PHASE5_TARGET") != f"{start}/{end}":
-        raise RuntimeError("Phase 5 reconciliation dates differ from approval")
+    require_cloud_approval(project, "cdc-reconcile")
+    if os.getenv("CLOUD_OPERATION_TARGET") != f"{start}/{end}":
+        raise RuntimeError("CDC reconciliation dates differ from the approved dates")
     if os.getenv("ENABLE_DATASTREAM") != "true":
-        raise RuntimeError("CDC reconciliation requires Phase 5 and an enabled stream")
+        raise RuntimeError("CDC reconciliation requires cloud approval and an enabled stream")
     client = bigquery.Client(project=project)
     shared = [
         bigquery.ScalarQueryParameter("start", "DATE", start),
@@ -225,9 +225,9 @@ def main() -> None:
     check.add_argument("--expected-sha256", required=True)
     args = parser.parse_args()
     if args.action == "run":
-        require_phase5(os.getenv("GOOGLE_CLOUD_PROJECT", ""), "cdc-reconcile")
+        require_cloud_approval(os.getenv("GOOGLE_CLOUD_PROJECT", ""), "cdc-reconcile")
         if os.getenv("ENABLE_DATASTREAM") != "true":
-            raise RuntimeError("CDC reconciliation requires Phase 5 and an enabled stream")
+            raise RuntimeError("CDC reconciliation requires cloud approval and an enabled stream")
         evidence = reconcile(args.start, args.end)
         args.output.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")
         print(f"sha256={evidence_sha256(evidence)}")

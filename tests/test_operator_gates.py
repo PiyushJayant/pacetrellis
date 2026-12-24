@@ -21,11 +21,11 @@ from setup import (
 
 APPROVED = {
     "GOOGLE_CLOUD_PROJECT": "test-project",
-    "PHASE5_ACTIVE": "true",
-    "ENABLE_BILLABLE_PHASE": "true",
+    "CLOUD_OPERATION_ACTIVE": "true",
+    "ENABLE_BILLABLE_OPERATIONS": "true",
     "BILLING_ACK": "I_ACKNOWLEDGE_GCP_CHARGES",
-    "PHASE5_APPROVED_PROJECT": "test-project",
-    "PHASE5_APPROVED_ACTION": "analytics",
+    "CLOUD_APPROVED_PROJECT": "test-project",
+    "CLOUD_APPROVED_ACTION": "analytics",
 }
 
 
@@ -67,11 +67,11 @@ def test_stale_or_incomplete_authority_prevents_contact(monkeypatch, gate, modul
     monkeypatch.setattr(smoke_test, "identity_token", forbidden)
     monkeypatch.setattr("toolbox_core.ToolboxSyncClient", forbidden)
     monkeypatch.setattr(sys, "argv", ["command", *args.split()])
-    for key, value in {**APPROVED, "PHASE5_APPROVED_ACTION": action,
+    for key, value in {**APPROVED, "CLOUD_APPROVED_ACTION": action,
                        "ENABLE_DATASTREAM": "true"}.items():
         monkeypatch.setenv(key, value)
     monkeypatch.setenv(gate, "another-project" if "PROJECT" in gate else "stale")
-    with pytest.raises(RuntimeError, match="Phase 5"):
+    with pytest.raises(RuntimeError, match="Cloud operation"):
         module.main()
     forbidden.assert_not_called()
 
@@ -82,7 +82,7 @@ def test_identity_setup_refuses_stale_or_incomplete_authority(monkeypatch, gate)
     monkeypatch.setattr(identity_setup.google.auth, "default", forbidden)
     for key, value in {
         **APPROVED,
-        "PHASE5_APPROVED_ACTION": "identity",
+        "CLOUD_APPROVED_ACTION": "identity",
         "IDENTITY_PLATFORM_PROJECT_ID": "test-project",
         "IDENTITY_PLATFORM_TENANT_ID": "",
         "BOOTSTRAP_IDP_SUBJECT": "synthetic-uid",
@@ -95,7 +95,7 @@ def test_identity_setup_refuses_stale_or_incomplete_authority(monkeypatch, gate)
     }.items():
         monkeypatch.setenv(key, value)
     monkeypatch.setenv(gate, "another-project" if "PROJECT" in gate else "stale")
-    with pytest.raises(RuntimeError, match="Phase 5"):
+    with pytest.raises(RuntimeError, match="Cloud operation"):
         identity_setup.configure(apply=True)
     forbidden.assert_not_called()
 
@@ -104,7 +104,7 @@ def test_runtime_probe_execute_fails_gate_before_contact(monkeypatch):
     forbidden = Mock(side_effect=AssertionError("provider called"))
     monkeypatch.setattr(runtime_probe, "_command", forbidden)
     monkeypatch.setattr(runtime_probe, "_read", forbidden)
-    for key, value in {**APPROVED, "PHASE5_APPROVED_ACTION": "stale"}.items():
+    for key, value in {**APPROVED, "CLOUD_APPROVED_ACTION": "stale"}.items():
         monkeypatch.setenv(key, value)
     result = runtime_probe.probe(execute=True)
     assert result["passed"] is False
@@ -113,21 +113,21 @@ def test_runtime_probe_execute_fails_gate_before_contact(monkeypatch):
     forbidden.assert_not_called()
 
 
-def test_require_phase5_rejects_empty_action(monkeypatch):
-    for key, value in {**APPROVED, "PHASE5_APPROVED_ACTION": ""}.items():
+def test_cloud_approval_rejects_empty_action(monkeypatch):
+    for key, value in {**APPROVED, "CLOUD_APPROVED_ACTION": ""}.items():
         monkeypatch.setenv(key, value)
-    with pytest.raises(RuntimeError, match="Phase 5"):
-        cloud_guard.require_phase5("test-project", "")
-    with pytest.raises(RuntimeError, match="Phase 5"):
-        cloud_guard.require_phase5("test-project")
+    with pytest.raises(RuntimeError, match="Cloud operation"):
+        cloud_guard.require_cloud_approval("test-project", "")
+    with pytest.raises(RuntimeError, match="Cloud operation"):
+        cloud_guard.require_cloud_approval("test-project")
 
 
 def test_load_override_cannot_redirect_approved_project(monkeypatch):
-    for key, value in {**APPROVED, "PHASE5_APPROVED_ACTION": "load"}.items():
+    for key, value in {**APPROVED, "CLOUD_APPROVED_ACTION": "load"}.items():
         monkeypatch.setenv(key, value)
     monkeypatch.setattr(sys, "argv", ["load", "--execute", "--project", "other-project"])
     monkeypatch.setattr("google.cloud.bigquery.Client", Mock(side_effect=AssertionError))
-    with pytest.raises(RuntimeError, match="Phase 5"):
+    with pytest.raises(RuntimeError, match="Cloud operation"):
         load_test.main()
 
 
@@ -142,13 +142,13 @@ def test_approved_analytics_action_invokes_intended_target_only(monkeypatch, app
 
 
 @pytest.mark.parametrize("name,source", [
-    ("run.py", "def main():\n    # require_phase5()\n    print('PHASE5_ACTIVE')"),
-    ("run.py", "def other(): require_phase5()\ndef main(): pass"),
-    ("run.py", "def main():\n    def unused(): require_phase5()\n    return 1"),
-    ("run.sh", "# require_phase5\necho PHASE5_ACTIVE"),
+    ("run.py", "def main():\n    # require_cloud_approval()\n    print('CLOUD_OPERATION_ACTIVE')"),
+    ("run.py", "def other(): require_cloud_approval()\ndef main(): pass"),
+    ("run.py", "def main():\n    def unused(): require_cloud_approval()\n    return 1"),
+    ("run.sh", "# require_cloud_approval\necho CLOUD_OPERATION_ACTIVE"),
 ])
 def test_evidence_refuses_comment_only_or_unrelated_guards(tmp_path, name, source):
-    from setup.phase3_validate import verify_operator_guard
+    from setup.offline_release_checks import verify_operator_guard
 
     target = tmp_path / name
     target.write_text(source, encoding="utf-8")

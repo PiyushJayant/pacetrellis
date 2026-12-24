@@ -9,10 +9,22 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
 
-# Merged at e50cfcd. Check the packaged templates even on an empty database,
-# before parameter substitution or any comparison with database history.
+# Verify the packaged templates before substitution, including on an empty database.
 REVIEWED_COUNT = 38
-REVIEWED_MANIFEST_SHA256 = "8dab73cb2d8d1f7b1718bc0a86fc2f3f3feafbca68ce60dfbbff69f9e791b428"
+REVIEWED_MANIFEST_SHA256 = "7a0e8c567f8988c412f0a47489002a49c1bd248b4ae6b0a2b7899674383011d7"
+
+# Accept installed checksums only for these exact pairs of templates with
+# identical SQL and edited comments. Discovery still checks every source byte.
+_COMMENT_ONLY_UPDATES = {
+    "0001_baseline": (
+        "2689293b8b92bca0c0d15b095c0b966fb8fbee9fec6b3059dd4cb9745436deef",
+        "597695114fae379bc6b7f77054cd36e3cf9d1bf93fad0da1d7289a3a8f6ff132",
+    ),
+    "0004_federation_guardrails": (
+        "58ea2d8f9f85dd3b530c93669a9e49f0eb669753bfc625b995c3063f68e2c05b",
+        "49f89aafd48188bc7503e9db2d2f9bd769d99d4c344c76ba49c8884ce18c2e47",
+    ),
+}
 
 LEGACY_SCHEMA_MARKERS = frozenset(
     {
@@ -124,7 +136,8 @@ def plan_migrations(cursor: Cursor, migrations: list[Migration]) -> MigrationPla
     for version, checksum in applied.items():
         if version in LEGACY_SCHEMA_MARKERS:
             continue
-        if checksum != known[version]:
+        expected = known[version]
+        if checksum != expected and _COMMENT_ONLY_UPDATES.get(version) != (checksum, expected):
             raise RuntimeError(f"migration {version} changed after application")
     applied_versions = tuple(version for version in known if version in applied)
     if applied_versions != tuple(known)[:len(applied_versions)]:

@@ -53,8 +53,8 @@ def test_configured_full_mode(monkeypatch):
 
 
 def test_explicit_mode_and_model(monkeypatch):
-    module = reload_config(monkeypatch, APP_MODE="prototype", MODEL="custom-model")
-    assert module.settings.app_mode == "prototype"
+    module = reload_config(monkeypatch, APP_MODE="analytics_only", MODEL="custom-model")
+    assert module.settings.app_mode == "analytics_only"
     module = reload_config(monkeypatch, APP_MODE="full", MODEL="custom-model")
     assert module.settings.app_mode == "full"
     assert module.settings.model == "custom-model"

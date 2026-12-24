@@ -1,8 +1,8 @@
 # Productivity Intelligence Platform
 
-Use the assistant to organize personal tasks, notes and calendar events. The authenticated console turns owned tasks into a goal, checks progress and proposes study slots for approval. Reports summarize personal activity within the retained history.
+Use the assistant to organize personal tasks, notes and calendar events. The authenticated console turns your tasks into a goal, checks progress and proposes study slots for approval. Reports summarize your activity within the configured retention period.
 
-**Live release on hold.** Keep GCP services suspended and billing disabled. Phase 11 is locked. See [release readiness](docs/RELEASE_READINESS.md) for the current candidate and [the implementation plan](docs/IMPLEMENTATION_PHASES.md) for acceptance criteria.
+**[Live release on hold](docs/RELEASE_READINESS.md).** Keep GCP services suspended and billing disabled. Development and [release acceptance](docs/RELEASE_ACCEPTANCE.md) use local fixtures.
 
 ## Application
 
@@ -13,7 +13,7 @@ Start with the [console journey](docs/CONSOLE.md) and [architecture](docs/ARCHIT
 | Access and data protection | [Identity and roles](docs/IDENTITY.md), [security](SECURITY.md), [privacy maintenance](docs/PRIVACY_MAINTENANCE.md) |
 | Goals, approvals and recovery | [Workflow templates](docs/PERSISTENT_TASKS.md), [sessions and calendar](docs/PERSISTENT_RUNTIME.md) |
 | Model behavior and cost | [Evaluations](docs/EVALUATION.md), [quotas](docs/QUOTAS.md), [reporting](docs/REPORTING.md) |
-| Operational evidence | [Telemetry](docs/TELEMETRY.md), [monitoring and performance](docs/PHASE_9_MONITORING_EVIDENCE.md) |
+| Operational evidence | [Telemetry](docs/TELEMETRY.md), [monitoring and performance](docs/MONITORING_AND_LOAD_VALIDATION.md) |
 
 ## Local validation
 
@@ -23,16 +23,16 @@ For a dependency-free first check from the repository root, run the following wi
 
 ```bash
 python -I -B -S setup/check_python.py
-python -B -S -m setup.phase3_validate
+python -B -S -m setup.offline_release_checks
 ```
 
-Follow the [local acceptance sequence](docs/IMPLEMENTATION_PHASES.md#local-acceptance-sequence) for fresh offline installs, direct pin checks, test ownership, the complete regression suite, audit, image builds and cleanup. [CI](.github/workflows/ci.yml) runs the full set of checks in one required `test` job. The [suite guard](setup/ci_pytest.py) rejects missing test modules, skipped cases, deselection and incomplete reports. Never point these tests at a shared PostgreSQL instance.
+Follow the [local acceptance sequence](docs/RELEASE_ACCEPTANCE.md#local-acceptance-sequence) for fresh offline installs, direct pin checks, test ownership, the complete regression suite, audit, image builds and cleanup. [CI](.github/workflows/ci.yml) runs the full set of checks in one required `test` job. The [suite guard](setup/ci_pytest.py) rejects missing test modules, skipped cases, deselection and incomplete reports. Never point these tests at a shared PostgreSQL instance.
 
 ### Offline image checks
 
 Use a local Linux amd64 Docker Engine with BuildKit and the containerd image store. Preload the approved `python:3.15-slim` image and the Linux amd64 manifest from the pinned Toolbox index. Both must be addressable by their full SHA-256 digests. A configuration ID alone cannot establish that binding. The [image checker](setup/offline_images.py) requires the original index bytes, a directory of Linux wheels and a reviewed SHA256SUMS file with one lowercase SHA-256, two spaces and a wheel filename per line. Supply these outside the checkout.
 
-When the local image list is empty, verify the [offline archive digests](docs/RELEASE_READINESS.md) before loading the saved Python base and the Linux bundle's `pinned.tar` with `docker image load --input`. Check that their loopback aliases are unused first. Confirm the exact image IDs with local inspection. A missing or different digest blocks the check. Run the image builds and database suites separately on disk-constrained machines.
+Before loading an offline base with `docker image load --input`, verify the archive against an independently approved checksum. Confirm the loopback aliases are unused. Check the exact image IDs with local inspection. A missing or different digest blocks the check. Run the image builds and database suites separately on disk-constrained machines.
 
 ```bash
 python -m setup.offline_images \
@@ -44,6 +44,6 @@ The checker stages reviewed files in a temporary directory. It maps the Dockerfi
 
 ## Release operations
 
-[Phase 10](docs/PHASE_10_RELEASE_SHUTDOWN.md) covers offline release and rollback rehearsals. The [single-maintainer review](docs/IMPLEMENTATION_PHASES.md#single-maintainer-review-for-pr-15) covers offline acceptance and merge of PR #15. Live work still requires independent approval. [Phase 5 controls](docs/PHASE_5_AUTH_CONTROLS.md) guard separately authorized Phase 11 operations. Keep the protected environment file out of tests, builds and version control. The [configuration template](.env.example) documents available settings. The default demo profile is unsuitable for production.
+Use the [release and recovery guide](docs/RELEASE_AND_RECOVERY.md) for installation, upgrades and rollback rehearsals. The [configuration template](.env.example) defaults to demo. Keep deployment settings and [independent approvals](docs/CLOUD_AUTHORIZATION.md) out of tests, builds and version control.
 
-The [operator checklist](docs/OPERATOR_CHECKLIST.md), [release sequence](docs/RUNTIME_PHASES_6_12.md#operator-release-sequence), [rollout](docs/ROLLOUT.md), [suspension](docs/SHUTDOWN.md) and [teardown inventory](docs/TEARDOWN_INVENTORY.md) describe the controls for an approved window. No live action is authorized.
+The [operator checklist](docs/OPERATOR_CHECKLIST.md) covers separately authorized work. See [rollout](docs/ROLLOUT.md), [suspension](docs/SHUTDOWN.md) and [full teardown](docs/TEARDOWN_INVENTORY.md) for each operation's scope.

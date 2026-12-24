@@ -6,19 +6,13 @@ from datetime import timedelta
 
 import pg8000.dbapi
 import pytest
-from test_release_postgres import OWNER, TENANT, operational_database
+from test_release_postgres import OWNER, TENANT
 from test_task_goal_postgres import key, scalar, task
 
 pytestmark = pytest.mark.skipif(
     not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL"
 )
 RULE = {"source": "task", "confirmation": "SUBSCRIBE", "timezone": "UTC", "muted": False}
-
-
-@pytest.fixture
-def db():
-    with operational_database() as conn:
-        yield conn
 
 
 def invoke(db, op, args=None, owner=OWNER, tenant=TENANT):

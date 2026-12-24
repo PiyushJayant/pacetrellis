@@ -17,7 +17,7 @@ from productivity_intelligence.analytics_contract import (
     require_query_budget,
 )
 
-VALID_APP_MODES = {"full", "prototype"}
+VALID_APP_MODES = {"full", "analytics_only"}
 VALID_AUTH_MODES = {"disabled", "identity_platform"}
 VALID_ANALYTICS_BACKENDS = {"federated", "native"}
 
@@ -182,7 +182,6 @@ class Settings:
     analytics_retry_max_seconds: float
     pseudonymization_key: str
     privacy_retention_days: int
-    taxonomy_version: str
     agent_max_model_calls: int
     agent_max_elapsed_seconds: int
     agent_max_total_tokens: int
@@ -299,7 +298,6 @@ class Settings:
             ),
             pseudonymization_key=_secret("PSEUDONYMIZATION_KEY"),
             privacy_retention_days=_positive_integer("PRIVACY_RETENTION_DAYS"),
-            taxonomy_version=_sql_identifier("TAXONOMY_VERSION"),
         )
 
 

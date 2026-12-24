@@ -13,7 +13,11 @@ if [[ "${1:-plan}" == "plan" ]]; then
 fi
 
 [[ "$1" == "apply" ]] || { echo "Expected monitoring plan or apply." >&2; exit 2; }
-require_phase5 monitoring-apply full resume
+require_cloud_approval monitoring-apply full resume
+if [[ "${ENABLE_MONITORING:-true}" == false ]]; then
+  echo "[SKIP] Monitoring is disabled."
+  exit 0
+fi
 preflight
 cd "${REPO_ROOT}"
 "${PYTHON_BIN}" -m setup.monitoring_apply

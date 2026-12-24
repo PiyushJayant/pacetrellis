@@ -29,7 +29,8 @@ DOCKER = (
 SENSITIVE = re.compile(
     r"\.env(?:\..*)?|gha-creds-.*\.json|(?:application_default_)?credentials\.json|"
     r"service[-_]account.*\.json|id_(?:rsa|ed25519)|.*\.(?:p12|pfx|key)|"
-    r"release-manifest\.txt|(?:runtime-probe|runtime-restore|staging-probe|phase3-evidence)\.json",
+    r"release-manifest\.txt|(?:runtime-probe|runtime-restore|staging-probe|"
+    r"offline-release-evidence)\.json",
     re.IGNORECASE,
 )
 
@@ -52,11 +53,11 @@ def payload(image: str, root: Path) -> dict[str, bytes]:
         sources = [
             "requirements-migrate.txt",
             "productivity_intelligence/__init__.py", "productivity_intelligence/tokenization.py",
-            "setup/__init__.py", "setup/migrate.py", "setup/job_guard.py",
+            "setup/__init__.py", "setup/migrate.py", "setup/job_guard.py", "setup/env_values.py",
             "setup/migration_runner.py", "setup/privacy_job.py", "setup/cdc_database.py",
             "setup/cdc_contract.py", "setup/lifecycle.py", "setup/seed_demo.sql",
         ]
-        # Verify the historical manifest and any ordered append-only suffix.
+        # Check the migration manifest and consecutive additions.
         sources.extend(
             item.path.relative_to(root).as_posix() for item in discover_migrations(root / "setup")
         )

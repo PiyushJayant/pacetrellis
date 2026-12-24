@@ -146,7 +146,7 @@ def test_caller_correlation_value_cannot_inject_log_content(monkeypatch):
     assert record["request_id"] and caller not in output.getvalue()
 
 
-def test_phase9_path_redaction_across_runtime_paths():
+def test_runtime_path_redaction():
     formatter = JsonLogFormatter()
     cases = [
         ("productivity.request", logging.INFO, "request completed",

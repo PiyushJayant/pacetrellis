@@ -13,21 +13,21 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from google.api_core.exceptions import NotFound
-from test_release_postgres import OWNER, TENANT, operational_database
+from test_release_postgres import OWNER, TENANT, add_member_and_tenant, operational_database
 
 from setup import bigquery_setup, load_test
 
 
 @pytest.fixture(autouse=True)
-def simulated_phase5(monkeypatch, approved_operation, tmp_path):
+def simulated_cloud_approval(monkeypatch, approved_operation, tmp_path):
     FakeClient.queries.clear()
     FakeClient.routines.clear()
     for name, value in {
         "ANALYTICS_SNAPSHOT_DIR": str(tmp_path / "release"),
         "ANALYTICS_OPERATION": "shadow", "BIGQUERY_CONNECTION_ID": "productivity_alloydb",
-        "PHASE5_ACTIVE": "true", "ENABLE_BILLABLE_PHASE": "true",
+        "CLOUD_OPERATION_ACTIVE": "true", "ENABLE_BILLABLE_OPERATIONS": "true",
         "BILLING_ACK": "I_ACKNOWLEDGE_GCP_CHARGES",
-        "PHASE5_APPROVED_PROJECT": "test-project", "PHASE5_APPROVED_ACTION": "analytics",
+        "CLOUD_APPROVED_PROJECT": "test-project", "CLOUD_APPROVED_ACTION": "analytics",
     }.items():
         monkeypatch.setenv(name, value)
 
@@ -153,14 +153,9 @@ def test_federated_payload_is_private_and_distinguishes_cohorts_from_activity(mo
     peer, other = str(uuid4()), str(uuid4())
     with operational_database() as connection:
         cursor = connection.cursor()
-        cursor.execute(
-            "SELECT * FROM provision_tenant_member(%s,%s,%s,'test','peer','member')",
-            (TENANT, OWNER, peer),
-        )
-        cursor.execute("INSERT INTO tenants(id,name) VALUES(%s,'other')", (other,))
-        cursor.execute(
-            "INSERT INTO tenant_memberships(tenant_id,subject_id,role) VALUES(%s,%s,'owner')",
-            (other, OWNER),
+        add_member_and_tenant(
+            cursor, member=peer, external_subject="peer", other_tenant=other,
+            other_owner=OWNER,
         )
         for task, kind, instant, tenant, actor, synthetic in (
             (1, "task_created", "2026-06-30 18:30Z", TENANT, OWNER, False),
@@ -218,7 +213,7 @@ def test_load_query_uses_an_inclusive_local_range_and_requires_activity(monkeypa
     monkeypatch.setattr("google.cloud.bigquery.Client", lambda project: client)
     monkeypatch.setattr(sys, "argv", ["load_test", "--execute"])
     for key, value in {
-        "PHASE5_APPROVED_ACTION": "load", "LOAD_TEST_RANGE_DAYS": "1", "LOAD_TEST_SAMPLES": "1",
+        "CLOUD_APPROVED_ACTION": "load", "LOAD_TEST_RANGE_DAYS": "1", "LOAD_TEST_SAMPLES": "1",
         "LOAD_TEST_SUBJECT_ID": str(uuid4()), "LOAD_TEST_TENANT_ID": str(uuid4()),
     }.items():
         monkeypatch.setenv(key, value)

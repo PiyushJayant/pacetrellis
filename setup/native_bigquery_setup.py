@@ -13,7 +13,8 @@ from google.cloud import bigquery
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from setup.cloud_guard import require_phase5  # noqa: E402
+from setup.cloud_guard import require_cloud_approval  # noqa: E402
+from setup.env_values import required  # noqa: E402
 
 EXPECTED_FIELDS = {
     "event_id",
@@ -36,13 +37,6 @@ FORBIDDEN_FIELDS = {
     "content",
     "embedding",
 }
-
-
-def required(name: str) -> str:
-    value = os.getenv(name, "").strip()
-    if not value:
-        raise ValueError(f"{name} is required")
-    return value
 
 
 def identifier(name: str) -> str:
@@ -146,7 +140,7 @@ def create_native_contracts(
     tvf: str,
     max_range_days: int,
 ) -> None:
-    require_phase5(project, "native")
+    require_cloud_approval(project, "native")
     if os.getenv("ENABLE_DATASTREAM") != "true":
         raise RuntimeError("Native contracts require an explicitly activated CDC stream")
     sql = native_tvf_sql(project, dataset, table, tvf, max_range_days)
@@ -161,7 +155,7 @@ def create_native_contracts(
 
 
 def main() -> None:
-    require_phase5(os.getenv("GOOGLE_CLOUD_PROJECT", ""), "native")
+    require_cloud_approval(os.getenv("GOOGLE_CLOUD_PROJECT", ""), "native")
     if required("ENABLE_DATASTREAM").lower() != "true":
         raise RuntimeError("native contracts require an explicitly activated CDC stream")
     create_native_contracts(

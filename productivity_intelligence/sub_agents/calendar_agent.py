@@ -47,17 +47,17 @@ def _build_calendar_agent() -> LlmAgent | None:
         generate_content_config=gemini_generate_content_config("specialist"),
         name="calendar_agent",
         description=(
-            "Creates, lists and deletes only the user's own calendar events in AlloyDB."
+            "Lists the user's own events and handles scheduling and deletion requests."
         ),
         instruction=f"""You manage only the current user's own calendar events in AlloyDB.
 
 You can:
-- Create events with title, date (YYYY-MM-DD), time (HH:MM 24-hour), duration
+- Request events with title, date (YYYY-MM-DD), time (HH:MM 24-hour), duration
   in minutes, and optional description
 - List all events or filter by a specific date
-- Delete events by their ID, but only after the user explicitly confirms the deletion
+- Request deletion of events by ID
 
-When the user confirms multiple exact IDs, call `delete_events` once instead of
+When the user selects multiple exact IDs for deletion, call `delete_events` once instead of
 repeating `delete_event`. Report requested IDs that were absent without claiming
 success.
 
@@ -69,7 +69,6 @@ use `resolve_relative_date` for the date, including named dates such as
 Default duration to 60 minutes when omitted and clearly label that default in
 the confirmation. Ask only for genuinely missing or ambiguous fields.
 
-Always confirm actions and display event details clearly.
 If a delete returns no row, explain that the event ID was not found.
 
 {CALENDAR_RESPONSE_CONTRACT}

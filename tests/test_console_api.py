@@ -44,8 +44,7 @@ def test_untrusted_requests_can_only_read_the_static_shell(client):
         assert client.get(path).status_code == 401
 
 
-def test_console_conversation_uses_authenticated_adk_session_and_stream(monkeypatch):
-    """Run the installed ADK HTTP routes, replacing only provider, database and runner."""
+def _authenticated_chat_actor(monkeypatch):
     actor = identity.RequestIdentity(uuid4(), uuid4(), "member", "fixture", "member")
     settings = replace(identity.settings, app_mode="full", auth_mode="identity_platform")
     for module in (identity, config, console_api):
@@ -53,6 +52,12 @@ def test_console_conversation_uses_authenticated_adk_session_and_stream(monkeypa
     monkeypatch.setattr(identity._verifier, "verify", lambda _token: actor)
     monkeypatch.setattr(identity.membership_store, "authorize", lambda **_kwargs: "member")
     monkeypatch.setattr(observability, "configure_logging", lambda: None)
+    return actor
+
+
+def test_console_conversation_uses_authenticated_adk_session_and_stream(monkeypatch):
+    """Run the installed ADK HTTP routes, replacing only provider, database and runner."""
+    actor = _authenticated_chat_actor(monkeypatch)
     user = str(actor.subject_id)
     key = uuid4()
     row = {"version": 1, "updated_at": 1, "events": [], "state": {}}
@@ -110,13 +115,7 @@ def test_console_conversation_uses_authenticated_adk_session_and_stream(monkeypa
 
 def unsafe_chat_responses(monkeypatch):
     """Run synthetic unsafe model replies through both authenticated ADK transports."""
-    actor = identity.RequestIdentity(uuid4(), uuid4(), "member", "fixture", "member")
-    settings = replace(identity.settings, app_mode="full", auth_mode="identity_platform")
-    for module in (identity, config, console_api):
-        monkeypatch.setattr(module, "settings", settings)
-    monkeypatch.setattr(identity._verifier, "verify", lambda _token: actor)
-    monkeypatch.setattr(identity.membership_store, "authorize", lambda **_kwargs: "member")
-    monkeypatch.setattr(observability, "configure_logging", lambda: None)
+    actor = _authenticated_chat_actor(monkeypatch)
 
     class Runner:
         auto_create_session = True

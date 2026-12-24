@@ -35,7 +35,7 @@ def plan(
         "schema_version": 2,
         "mode": "offline_plan",
         "cloud_change_performed": False,
-        "requires_phase5_approval": True,
+        "requires_cloud_approval": True,
         "dispatch_toolbox": {
             "url": dispatch_toolbox_url,
             "dockerfile": "Dockerfile.dispatch-toolbox",

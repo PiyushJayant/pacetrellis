@@ -50,29 +50,40 @@ def contend(database, owner):
         return os.getpid(), command(db, model(), owner=owner)
 
 
-def test_two_processes_and_subjects_compete_for_the_last_call():
-    with operational_database() as db:
-        database = query(db, "SELECT current_database()")
-        member = str(uuid4())
-        db.cursor().execute(
-            "SELECT * FROM provision_tenant_member(%s,%s,%s,'test','learner','member')",
-            (TENANT, OWNER, member),
-        )
-        db.cursor().execute(
-            "INSERT INTO tenant_quotas(tenant_id,max_calls) VALUES (%s,1)", (TENANT,)
-        )
-        db.commit()
-        ctx = multiprocessing.get_context("spawn")
-        barrier = ctx.Barrier(2, timeout=60)
-        with ProcessPoolExecutor(
-            max_workers=2, mp_context=ctx, initializer=synchronize, initargs=(barrier,)
-        ) as pool:
-            results = list(pool.map(contend, [database, database], [OWNER, member]))
-        assert len({pid for pid, _ in results}) == 2
-        assert sorted(result["admitted"] for _, result in results) == [False, True]
-        assert query(db, "SELECT calls FROM quota_days") == 1
-        assert query(db, "SELECT tokens FROM quota_days") == 100
-        assert query(db, "SELECT count(*) FROM quota_receipts") == 1
+def assert_one_admission(db, *, external_subject):
+    database = query(db, "SELECT current_database()")
+    member = str(uuid4())
+    db.cursor().execute(
+        "SELECT * FROM provision_tenant_member(%s,%s,%s,'test',%s,'member')",
+        (TENANT, OWNER, member, external_subject),
+    )
+    db.commit()
+    ctx = multiprocessing.get_context("spawn")
+    barrier = ctx.Barrier(2, timeout=60)
+    with ProcessPoolExecutor(
+        max_workers=2, mp_context=ctx, initializer=synchronize, initargs=(barrier,)
+    ) as pool:
+        results = list(pool.map(contend, [database, database], [OWNER, member]))
+    assert len({pid for pid, _ in results}) == 2
+    assert sorted(result["admitted"] for _, result in results) == [False, True]
+    assert query(db, "SELECT calls FROM quota_days") == 1
+    assert query(db, "SELECT tokens FROM quota_days") == 100
+    assert query(db, "SELECT count(*) FROM quota_receipts") == 1
+
+
+def test_two_processes_and_subjects_compete_for_the_last_call(db):
+    db.cursor().execute(
+        "INSERT INTO tenant_quotas(tenant_id,max_calls) VALUES (%s,1)", (TENANT,)
+    )
+    assert_one_admission(db, external_subject="learner")
+
+
+def test_two_processes_compete_for_the_last_token_unit(db):
+    db.cursor().execute(
+        "INSERT INTO tenant_quotas(tenant_id,max_calls,max_tokens) VALUES (%s,10,100)",
+        (TENANT,),
+    )
+    assert_one_admission(db, external_subject="peer")
 
 
 def test_uncertain_response_partial_usage_late_usage_and_replay():
@@ -191,32 +202,6 @@ def test_intercepted_hold_releases_tokens_but_not_admission_or_late_corrections(
         assert settle(db, hold, 3) == {"settled": True, "tokens": 3}
         assert settle(db, hold, 0) == {"settled": True, "tokens": 3}
         assert query(db, "SELECT tokens FROM quota_days") == 3
-
-
-def test_two_processes_compete_for_the_last_token_unit():
-    with operational_database() as db:
-        database = query(db, "SELECT current_database()")
-        member = str(uuid4())
-        db.cursor().execute(
-            "SELECT * FROM provision_tenant_member(%s,%s,%s,'test','peer','member')",
-            (TENANT, OWNER, member),
-        )
-        db.cursor().execute(
-            "INSERT INTO tenant_quotas(tenant_id,max_calls,max_tokens) VALUES (%s,10,100)",
-            (TENANT,),
-        )
-        db.commit()
-        ctx = multiprocessing.get_context("spawn")
-        barrier = ctx.Barrier(2, timeout=60)
-        with ProcessPoolExecutor(
-            max_workers=2, mp_context=ctx, initializer=synchronize, initargs=(barrier,)
-        ) as pool:
-            results = list(pool.map(contend, [database, database], [OWNER, member]))
-        assert len({pid for pid, _ in results}) == 2
-        assert sorted(result["admitted"] for _, result in results) == [False, True]
-        assert query(db, "SELECT calls FROM quota_days") == 1
-        assert query(db, "SELECT tokens FROM quota_days") == 100
-        assert query(db, "SELECT count(*) FROM quota_receipts") == 1
 
 
 def test_utc_day_rollover_opens_a_fresh_bucket_without_erasing_prior_day():

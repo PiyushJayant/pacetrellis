@@ -1,8 +1,8 @@
 # Personal reporting and change data capture
 
 Use `ANALYTICS_BACKEND=federated` and `ENABLE_DATASTREAM=false`.
-GCP is suspended and Phase 11 is locked. The procedures below describe
-controls for a separately approved window. They confer no authorization.
+Keep GCP services suspended under the [release hold](RELEASE_READINESS.md).
+Live changes require a separately approved window.
 
 ## Reporting contract
 
@@ -61,6 +61,6 @@ The script records stream ownership only after successful creation and matching 
 
 Logical slots can survive transaction rollback. After any interrupted or uncertain preparation, preserve the job record, inspect the stream, verify ownership against the publication marker and slot inventory, and monitor retained WAL. Obtain independent authorization for manual recovery. Never infer ownership from a name or retry by deleting a pre-existing pair. A process kill may prevent the exit trap from running. Reconcile every incomplete execution before retrying.
 
-See [operation records](PHASE_5_AUTH_CONTROLS.md#operation-records) for approval
+See [operation records](CLOUD_AUTHORIZATION.md#operation-records) for approval
 scope and [privacy maintenance](PRIVACY_MAINTENANCE.md) for erasure and
 restoration controls.

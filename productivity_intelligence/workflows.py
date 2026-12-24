@@ -3,33 +3,27 @@
 from __future__ import annotations
 
 from graphlib import CycleError, TopologicalSorter
-from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Header, HTTPException
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from fastapi import APIRouter, HTTPException
+from pydantic import Field, field_validator
 
+from productivity_intelligence.api_types import ApiModel, OperationKey, PositiveId
 from productivity_intelligence.config import settings
 from productivity_intelligence.identity import require_identity
 from productivity_intelligence.runtime_store import StorageUnavailable, execute
 
 router = APIRouter(prefix="/api/workflows", tags=["workflows"])
-PositiveId = Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]
-OperationKey = Annotated[UUID, Header(alias="Idempotency-Key")]
 _ERRORS = {"forbidden": 403, "not_found": 404, "conflict": 409, "invalid": 422}
 _PRIVATE = {"lease_id", "lease_until", "owner_id", "tenant_id", "subject_id"}
 
 
-class _Payload(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-
-class Step(_Payload):
+class Step(ApiModel):
     task_id: PositiveId
     depends_on: list[PositiveId] = Field(default_factory=list, max_length=31)
 
 
-class StartWorkflow(_Payload):
+class StartWorkflow(ApiModel):
     goal_id: UUID
     steps: list[Step] = Field(min_length=1, max_length=32)
     max_parallel: int = Field(strict=True, ge=1, le=4, default=2)
@@ -51,11 +45,11 @@ class StartWorkflow(_Payload):
         return steps
 
 
-class RetryWorkflow(_Payload):
+class RetryWorkflow(ApiModel):
     version: PositiveId
 
 
-class _Claim(_Payload):
+class _Claim(ApiModel):
     run_id: UUID
     lease_id: UUID
     task_ids: list[PositiveId] = Field(min_length=1, max_length=4)
@@ -127,7 +121,7 @@ async def get_workflow(run_id: UUID):
 
 
 @router.post("/{run_id}/advance")
-async def advance_workflow(run_id: UUID, payload: _Payload | None = None):
+async def advance_workflow(run_id: UUID, payload: ApiModel | None = None):
     """Advance at most one batch. Each call independently rechecks authorization."""
     claim = await _invoke("workflow_claim", {"run_id": str(run_id)})
     if claim.get("idle"):

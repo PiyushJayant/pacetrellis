@@ -49,7 +49,7 @@ PAYLOADS = {
 def fake(approved_operation, monkeypatch, tmp_path):
     for name, value in {
         **probe.GATES,
-        "PHASE5_APPROVED_ACTION": "runtime-probe", "PHASE5_APPROVED_PROJECT": "test-project",
+        "CLOUD_APPROVED_ACTION": "runtime-probe", "CLOUD_APPROVED_PROJECT": "test-project",
         "SMOKE_ID_TOKEN": TOKEN, "ASSISTANT_INVOKER_TOKEN": "synthetic.invoker",
         "STAGING_SMOKE_ID_TOKEN": "synthetic.staging",
         "STAGING_ASSISTANT_INVOKER_TOKEN": "synthetic.staging.invoker",
@@ -265,7 +265,7 @@ def test_ambiguous_json_never_qualifies(fake):
 
 @pytest.mark.parametrize("gate", [
     *probe.GATES, "SMOKE_ID_TOKEN", "ASSISTANT_INVOKER_TOKEN", "MONITORING_P95_LATENCY_MS",
-    "PHASE5_APPROVED_PROJECT", "PHASE5_APPROVED_ACTION",
+    "CLOUD_APPROVED_PROJECT", "CLOUD_APPROVED_ACTION",
 ])
 def test_missing_gate_rejects_before_network(fake, monkeypatch, gate):
     monkeypatch.delenv(gate)
@@ -407,10 +407,10 @@ def test_rejects_body_and_sanitizes_transport_exception(fake):
         assert result["failure"] == reason and "sensitive" not in str(result)
 
 
-def test_phase5_probe_follows_explicit_billing_check():
-    source = Path("setup/phase5.sh").read_text()
+def test_runtime_probe_requires_billing_check():
+    source = Path("setup/cloud_operations.sh").read_text()
     command = source.split("\n  runtime-probe)\n")[1].split(";;")[0]
-    assert command.index("require_phase5_acknowledgement") < command.index("--execute")
+    assert command.index("verify_billing_and_approval") < command.index("--execute")
     assert "export -n SMOKE_ID_TOKEN" in command
     assert "$SMOKE_ID_TOKEN" not in source
 

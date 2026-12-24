@@ -5,9 +5,8 @@ tasks and notes, choose a goal, review progress, preview a schedule and decide
 whether to add an event. The system measures task completion from stored
 status. It cannot assess mastery of the material.
 
-GCP remains suspended and Phase 11 is locked. This diagram describes the
-configured integration paths. Dashed edges show optional services. For the
-release decision and supporting checks, see [release readiness](RELEASE_READINESS.md).
+The diagram shows configured integration paths. Dashed edges indicate optional
+services. See [release readiness](RELEASE_READINESS.md) for operational restrictions.
 
 ## Components and trust boundaries
 
@@ -43,10 +42,10 @@ provider connectivity, credentials or data availability.
 
 | Setting | Result |
 |---|---|
-| `APP_MODE=prototype` | The only expected specialist is analytics. |
+| `APP_MODE=analytics_only` | The only expected specialist is analytics. |
 | `APP_MODE=full` | The expected specialists are tasks, notes, calendar and analytics. The orchestrator advertises available agents. |
 | `AUTH_MODE=identity_platform` | ADK registers private session, artifact and memory storage. Development, builder, debug, evaluation and live-development routes are removed. Full mode adds the [console](CONSOLE.md), account exchanges, goals, context, reviews and decision APIs. |
-| `AUTH_MODE=disabled` | Local demo identity, ADK development interface and local storage. Production environment or cost-profile settings reject this mode. |
+| `AUTH_MODE=disabled` | Local demo identity, ADK development interface and local storage. Staging and production reject this mode in either the environment or the cost profile. |
 
 ## Authorization follows the caller
 
@@ -161,7 +160,8 @@ The [Notes tools](../mcp_toolbox/tools.yaml) separately invoke embeddings
 for note creation and semantic search.
 
 The model supplies dates and grain to [one reporting tool](../productivity_intelligence/analytics_tools.py).
-The service binds scope, timezone, connection and backend. Both backends count
+The assistant binds the tenant, subject, reporting timezone and backend. The
+federated procedure fixes the connection at deployment. Both backends count
 task creations, task completions, notes created and events scheduled. They
 exclude synthetic activity. The [result contract](../productivity_intelligence/analytics_contract.py)
 rejects wrong timezone markers, duplicate or invalid periods, unsupported
@@ -223,8 +223,8 @@ Toolbox contracts must remain compatible with serving callers. Switching
 assistant traffic alone cannot reverse them.
 
 [Telemetry](TELEMETRY.md) describes safe correlation and export limits.
-[Release controls](PHASE_10_RELEASE_SHUTDOWN.md) distinguish bootstrap from
+[Release controls](RELEASE_AND_RECOVERY.md) distinguish bootstrap from
 upgrades. [Rollout](ROLLOUT.md) covers traffic stages and component rollback.
 [Shutdown](SHUTDOWN.md) covers trigger and worker drain requirements.
-[The implementation plan](IMPLEMENTATION_PHASES.md) separates offline
+[Release acceptance](RELEASE_ACCEPTANCE.md) separates offline
 qualification from any independently authorized live operation.

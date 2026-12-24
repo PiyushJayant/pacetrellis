@@ -7,18 +7,12 @@ from contextlib import closing
 from threading import Barrier
 
 import pytest
-from test_release_postgres import OWNER, TENANT, connect, operational_database
+from test_release_postgres import OWNER, TENANT, add_member_and_tenant, connect
 from test_task_goal_postgres import key, scalar, task
 
 pytestmark = pytest.mark.skipif(
     not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL"
 )
-
-
-@pytest.fixture
-def db():
-    with operational_database() as connection:
-        yield connection
 
 
 def invoke(db, action, params, *, tenant=TENANT, owner=OWNER):
@@ -103,14 +97,9 @@ def test_decline_expiration_stale_or_missing_row_never_partially_applies(db):
 def test_membership_revocation_and_reactivation_do_not_restore_authority(db):
     learner, other = key(), key()
     cursor = db.cursor()
-    cursor.execute(
-        "SELECT * FROM provision_tenant_member(%s,%s,%s,'test','student','member')",
-        (TENANT, OWNER, learner),
-    )
-    cursor.execute("INSERT INTO tenants(id,name) VALUES(%s,'other')", (other,))
-    cursor.execute(
-        "INSERT INTO tenant_memberships(tenant_id,subject_id,role) VALUES(%s,%s,'owner')",
-        (other, learner),
+    add_member_and_tenant(
+        cursor, member=learner, external_subject="student", other_tenant=other,
+        other_owner=learner,
     )
     owned = task(db, learner)
     request = {"operation": "delete_task", "ids": [owned]}

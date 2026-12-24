@@ -1,4 +1,4 @@
-"""Build an offline Phase 3 release-evidence manifest without cloud access."""
+"""Build an offline release-evidence manifest without cloud access."""
 
 from __future__ import annotations
 
@@ -39,13 +39,14 @@ def verify_operator_guard(path: Path, entry: str) -> None:
     if path.suffix == ".py":
         guarded = any(
             isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
-            and isinstance(node.value.func, ast.Name) and node.value.func.id == "require_phase5"
+            and isinstance(node.value.func, ast.Name)
+            and node.value.func.id == "require_cloud_approval"
             for function in ast.parse(source).body
             if isinstance(function, ast.FunctionDef) and function.name == entry
             for node in _executable_nodes(function)
         )
     else:
-        guarded = bool(re.search(r"(?m)^\s*require_phase5(?:\s|$)", source))
+        guarded = bool(re.search(r"(?m)^\s*require_cloud_approval(?:\s|$)", source))
     if not guarded:
         raise RuntimeError(f"billable execution gate missing from {path.name}")
 
@@ -81,11 +82,11 @@ def build_evidence(root: Path) -> dict[str, object]:
         }.get(script.stem, "main")
         verify_operator_guard(script, entry)
     guarded_scripts.extend(root / "setup" / name for name in (
-        "cloud_guard.py", "job_guard.py", "phase5.sh", "common.sh", "monitoring_spec.py",
+        "cloud_guard.py", "job_guard.py", "cloud_operations.sh", "common.sh", "monitoring_spec.py",
     ))
     return {
         "schema_version": 1,
-        "evidence_type": "phase3_offline_release_contract",
+        "evidence_type": "offline_release_contract",
         "generated_at": datetime.now(UTC).isoformat(),
         "python_version": platform.python_version(),
         "python_role": check_runtime(),

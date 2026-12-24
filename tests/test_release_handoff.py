@@ -41,20 +41,22 @@ def test_migration_and_assistant_deployment_environment_matches_consumers():
     app = deploy.split("deploy_assistant() {")[1].split("setup_analytics() {")[0]
     assert "ENVIRONMENT=${ENVIRONMENT}" in app
     assert "BIGQUERY_MCP_URL" not in app
+    assert "TAXONOMY_VERSION=" not in app
+    assert "BIGQUERY_CONNECTION_ID=" not in app
     full = deploy.split("  full)")[1].split("    ;;")[0]
     assert full.index("provision.sh") < full.index("identity_setup.py") < full.index("build_images")
     assert full.index("verify_candidate") < full.index("monitoring.sh") < full.index("promote")
-    assert "if production_release; then" in full
+    assert "if is_private_release_profile; then" in full
     assert "else\n      promote\n    fi" in full
     assert "verify) verify_candidate ;;" in deploy
 
 
 def test_approved_cloud_workflow_installs_dependencies_and_transfers_manifest():
-    workflow = yaml.safe_load(Path(".github/workflows/phase5-cloud-validation.yml").read_text())
+    workflow = yaml.safe_load(Path(".github/workflows/cloud-validation.yml").read_text())
     steps = workflow["jobs"]["approved-cloud-change"]["steps"]
     commands = [step.get("run", "") for step in steps]
     install = next(i for i, cmd in enumerate(commands) if "requirements-setup.txt" in cmd)
-    execute = next(i for i, cmd in enumerate(commands) if "bash setup/phase5.sh" in cmd)
+    execute = next(i for i, cmd in enumerate(commands) if "bash setup/cloud_operations.sh" in cmd)
     download = next(i for i, s in enumerate(steps) if "download-artifact" in s.get("uses", ""))
     upload = next(i for i, s in enumerate(steps) if "upload-artifact" in s.get("uses", ""))
     assert install < download < execute < upload
@@ -72,11 +74,11 @@ def test_approved_cloud_workflow_installs_dependencies_and_transfers_manifest():
     for check in (
         ".head_sha == $sha", ".head_repository.full_name == $repo", ".id | tostring",
         '.conclusion == "success"', '.event == "workflow_dispatch"', '.status == "completed"',
-        '.path == ".github/workflows/phase5-cloud-validation.yml"',
-        "Phase 5 build at ", "Phase 5 full at ",
+        '.path == ".github/workflows/cloud-validation.yml"',
+        "Cloud validation build at ", "Cloud validation full at ",
     ):
         assert check in provenance
-    assert workflow["run-name"] == "Phase 5 ${{ inputs.action }} at ${{ github.sha }}"
+    assert workflow["run-name"] == "Cloud validation ${{ inputs.action }} at ${{ github.sha }}"
     assert "inputs.action == 'build' || inputs.action == 'full'" == steps[upload]["if"]
 
 
@@ -88,7 +90,8 @@ def run_functions(tmp_path, script):
         pytest.skip("Bash is required for deployment function tests")
     deploy = Path("setup/deploy.sh").read_text(encoding="utf-8")
     functions = deploy[
-        deploy.index("production_release() {"):deploy.index('if [[ "${ACTION}" == "promote"')
+        deploy.index("is_private_release_profile() {"):
+        deploy.index('if [[ "${ACTION}" == "promote"')
     ]
     functions += deploy[
         deploy.index("release_commit() {"):deploy.index('if [[ "${ACTION}" =~ ^(build')
@@ -193,11 +196,11 @@ build_images
 
 @pytest.mark.parametrize("action", ["build", "verify", "full", "promote"])
 def test_billing_lookups_never_receive_the_user_token(tmp_path, action):
-    wrapper = Path("setup/phase5.sh").read_text(encoding="utf-8")
+    wrapper = Path("setup/cloud_operations.sh").read_text(encoding="utf-8")
     # Omit the common.sh import. Billing checks and the deploy entry point are stubs.
     script = f"set -- {action}\n" + """
 SCRIPT_DIR=fixture
-PROJECT_ID=test ENABLE_BILLABLE_PHASE=true BILLING_ACK=I_ACKNOWLEDGE_GCP_CHARGES
+PROJECT_ID=test ENABLE_BILLABLE_OPERATIONS=true BILLING_ACK=I_ACKNOWLEDGE_GCP_CHARGES
 export SMOKE_ID_TOKEN=synthetic ASSISTANT_INVOKER_TOKEN=private
 verify_operation() { :; }
 require_command() { :; }
@@ -224,9 +227,10 @@ bash() {
 
 @pytest.mark.parametrize(
     "environment,profile",
-    [("production", "production"), ("production", "lean"), ("demo", "production")],
+    [("production", "production"), ("production", "lean"), ("demo", "production"),
+     ("staging", "staging")],
 )
-def test_production_refuses_direct_smoke_only_promotion(tmp_path, environment, profile):
+def test_private_profile_refuses_direct_smoke_only_promotion(tmp_path, environment, profile):
     script = f"ENVIRONMENT={environment} COST_PROFILE={profile}\n" + """
 VERIFIED_REVISION=assistant-001
 candidate_target() { echo "assistant-001 https://candidate---app.run.app"; }
@@ -703,7 +707,7 @@ def test_smoke_dual_headers_and_invoker_token_validation(monkeypatch):
 def test_production_deploy_and_provision_require_and_bind_web_key_secret():
     deploy = Path("setup/deploy.sh").read_text(encoding="utf-8")
     app = deploy.split("deploy_assistant() {")[1].split("setup_analytics() {")[0]
-    assert 'production_release && [[ "${AUTH_MODE}" == "identity_platform"' in app
+    assert 'is_private_release_profile && [[ "${AUTH_MODE}" == "identity_platform"' in app
     assert '-z "${IDENTITY_PLATFORM_WEB_API_KEY_SECRET:-}"' in app
     provision = Path("setup/provision.sh").read_text(encoding="utf-8")
     assert 'gcloud secrets add-iam-policy-binding "${IDENTITY_PLATFORM_WEB_API_KEY_SECRET}"' in (
@@ -711,7 +715,7 @@ def test_production_deploy_and_provision_require_and_bind_web_key_secret():
     )
     common = Path("setup/common.sh").read_text(encoding="utf-8")
     assert (
-        "production full Identity Platform mode requires IDENTITY_PLATFORM_WEB_API_KEY_SECRET"
+        "staging and production full mode require IDENTITY_PLATFORM_WEB_API_KEY_SECRET"
         in common
     )
     assert (

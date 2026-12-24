@@ -6,8 +6,9 @@ import uuid
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
+from productivity_intelligence.api_types import ApiModel
 from productivity_intelligence.config import settings
 from productivity_intelligence.identity import RequestIdentity, derive_subject_id
 from productivity_intelligence.membership import (
@@ -20,8 +21,7 @@ TenantRole = Literal["owner", "admin", "member", "viewer"]
 router = APIRouter(prefix="/api/tenant", tags=["tenant-membership"])
 
 
-class ProvisionMemberRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class ProvisionMemberRequest(ApiModel):
     external_subject: str = Field(min_length=1, max_length=128)
     role: TenantRole = "member"
 

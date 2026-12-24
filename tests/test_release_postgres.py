@@ -39,6 +39,19 @@ def connect(database):
     )
 
 
+def add_member_and_tenant(cursor, *, member, external_subject, other_tenant, other_owner):
+    """Create a peer and an independent tenant with the requested owner."""
+    cursor.execute(
+        "SELECT * FROM provision_tenant_member(%s,%s,%s,'test',%s,'member')",
+        (TENANT, OWNER, member, external_subject),
+    )
+    cursor.execute("INSERT INTO tenants(id,name) VALUES(%s,'other')", (other_tenant,))
+    cursor.execute(
+        "INSERT INTO tenant_memberships(tenant_id,subject_id,role) VALUES(%s,%s,'owner')",
+        (other_tenant, other_owner),
+    )
+
+
 @contextmanager
 def operational_database(*, through=None):
     """Give real connections a common committed fixture in a disposable test cluster."""
@@ -146,14 +159,9 @@ def test_personal_specialist_tools_require_both_creator_and_tenant():
     peer, other = str(uuid.uuid4()), str(uuid.uuid4())
     with operational_database() as connection:
         cursor = connection.cursor()
-        cursor.execute(
-            "SELECT * FROM provision_tenant_member(%s,%s,%s,'test','peer','member')",
-            (TENANT, OWNER, peer),
-        )
-        cursor.execute("INSERT INTO tenants(id,name) VALUES(%s,'other')", (other,))
-        cursor.execute(
-            "INSERT INTO tenant_memberships(tenant_id,subject_id,role) VALUES(%s,%s,'owner')",
-            (other, OWNER),
+        add_member_and_tenant(
+            cursor, member=peer, external_subject="peer", other_tenant=other,
+            other_owner=OWNER,
         )
         # Give every synthetic vector a perfect match, so only the ownership
         # predicates can exclude someone else's notes from semantic search.

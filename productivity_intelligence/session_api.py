@@ -6,9 +6,10 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request
 from google.auth.exceptions import GoogleAuthError
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
+from pydantic import Field, SecretStr, ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from productivity_intelligence.api_types import ApiModel
 from productivity_intelligence.config import settings
 from productivity_intelligence.identity import Principal, _verifier, authorize
 from productivity_intelligence.identity_provider import BINDING, Tokens, provider
@@ -23,15 +24,13 @@ from productivity_intelligence.membership import (
 router = APIRouter(prefix="/auth", tags=["identity"])
 
 
-class SignIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class SignIn(ApiModel):
     email: str = Field(min_length=1, max_length=254)
     password: SecretStr = Field(min_length=1, max_length=4096)
     invitation_id: UUID | None = None
 
 
-class Refresh(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class Refresh(ApiModel):
     refresh_token: SecretStr = Field(min_length=1, max_length=8192)
 
 

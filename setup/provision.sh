@@ -6,7 +6,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/common.sh"
 
 [[ $# == 0 ]] || { echo "Unexpected provisioning arguments." >&2; exit 2; }
-require_phase5 provision full
+require_cloud_approval provision full
 preflight
 
 APIS=(

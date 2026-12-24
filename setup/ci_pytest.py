@@ -34,9 +34,9 @@ class RequiredSuite:
         required.update(tests.rglob("test_*.py"))
         files = {item.path for item in session.items}
         expected = Counter(
-            (item.nodeid, phase)
+            (item.nodeid, stage)
             for item in session.items
-            for phase in ("setup", "call", "teardown")
+            for stage in ("setup", "call", "teardown")
         )
         missing = sorted(path.name for path in required - files)
         if self.incomplete or missing or self.passed != expected:

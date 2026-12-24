@@ -1,4 +1,4 @@
-"""Exercise cleanup/cleanup_all.sh failure handling and absence readback with fake CLIs."""
+"""Exercise cleanup/teardown_platform.sh failure handling and absence readback with fake CLIs."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ UPTIME_ID = "projects/test-project/uptimeCheckConfigs/abc"
 
 STUB_COMMON = r"""
 export PATH=/usr/bin:/bin
-require_phase5() { :; }
+require_cloud_approval() { :; }
 preflight() { :; }
 gcloud() {
 echo "cli $*" >>"${CALL_LOG}"
@@ -107,7 +107,8 @@ def _run_cleanup(tmp_path: Path, *, confirmation: str = "test-project", extra_en
     sandbox = tmp_path / "repo"
     (sandbox / "cleanup").mkdir(parents=True)
     (sandbox / "setup").mkdir(parents=True)
-    shutil.copy2(ROOT / "cleanup" / "cleanup_all.sh", sandbox / "cleanup" / "cleanup_all.sh")
+    script = Path("cleanup/teardown_platform.sh")
+    shutil.copy2(ROOT / script, sandbox / script)
     for module in (
         "teardown_inventory.py", "observability_contract.py", "monitoring_spec.py",
         "runtime_monitoring.py",
@@ -198,7 +199,7 @@ def _run_cleanup(tmp_path: Path, *, confirmation: str = "test-project", extra_en
     env["CLEANUP_INVENTORY_PATH"] = approval.as_posix()
     env.setdefault("CLEANUP_INVENTORY_SHA256", hashlib.sha256(approval.read_bytes()).hexdigest())
     result = subprocess.run(
-        [bash, "--noprofile", "--norc", (sandbox / "cleanup" / "cleanup_all.sh").as_posix()],
+        [bash, "--noprofile", "--norc", (sandbox / "cleanup" / "teardown_platform.sh").as_posix()],
         input=(confirmation + "\n").encode(),
         env=env,
         capture_output=True,
@@ -218,7 +219,7 @@ def test_cleanup_verifies_absence_and_handles_optional_dispatch(tmp_path):
     })
     assert result.returncode == 0, result.stderr
     assert "[OK]" in result.stdout and "absence verified" in result.stdout
-    assert "Never use cleanup_all.sh for temporary-resource cleanup" in result.stdout
+    assert "Never use teardown_platform.sh for temporary-resource cleanup" in result.stdout
     for needle in (
         "scheduler jobs delete scan",
         "tasks queues delete work",
@@ -325,6 +326,10 @@ def test_provisioning_preserves_other_projects_and_refuses_ambiguous_budgets():
     {"BUDGETS": json.dumps([_budget(projects=("projects/different",))])},
     {"UPTIME_LIST": json.dumps([{"name": UPTIME_ID + "2", "displayName": UPTIME}])},
     {"CURRENT_POLICIES": json.dumps([{"name": POLICY_ID + "2", "displayName": POLICY}])},
+    {"CURRENT_POLICIES": json.dumps([{
+        "name": POLICY_ID + "2",
+        "displayName": "Productivity Intelligence analytics replica CPU",
+    }])},
     {"ENABLE_CMEK": "true", "KMS": '[{"state":"ENABLED","name":"unexpected"}]'},
 ])
 def test_unapproved_inventory_stops_before_any_mutation(tmp_path, env):

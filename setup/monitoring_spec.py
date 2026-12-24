@@ -22,7 +22,15 @@ _LOG_POLICIES = {
 }
 LOG_POLICY_NAMES = frozenset(_LOG_POLICIES.values())
 LOG_METRICS = frozenset("productivity_" + suffix for suffix in _LOG_POLICIES)
+HTTP_FAILURES = _PREFIX + "5xx rate"
+P95_LATENCY = _PREFIX + "p95 latency"
+DATABASE_CONNECTIONS = _PREFIX + "AlloyDB connections"
+ANALYTICS_CPU = _PREFIX + "analytics instance CPU"
 PRIVACY_FAILURES = _PREFIX + "privacy job failures"
+POLICIES = frozenset({
+    HTTP_FAILURES, P95_LATENCY, DATABASE_CONNECTIONS, ANALYTICS_CPU, PRIVACY_FAILURES,
+    *LOG_POLICY_NAMES,
+})
 _SERVICE = r"[a-z](?:[a-z0-9-]{0,47}[a-z0-9])?"
 _INSTANCE = r"[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?"
 _REGION = r"[a-z]+-[a-z]+[0-9]+"
@@ -36,8 +44,21 @@ def _identifier(key: str, pattern: str, default: str = "") -> str:
     return value
 
 
-def _flag(key: str, default: str) -> bool:
+def monitoring_flag(key: str, default: str) -> bool:
     return _identifier(key, r"true|false", default) == "true"
+
+
+def monitoring_enabled() -> bool:
+    return monitoring_flag("ENABLE_MONITORING", "true")
+
+
+def conflicts_with_analytics_cpu(display_name: str) -> bool:
+    """Stop for review on another analytics CPU alert without claiming ownership."""
+    return (
+        display_name != ANALYTICS_CPU
+        and display_name.startswith(_PREFIX + "analytics ")
+        and display_name.endswith(" CPU")
+    )
 
 
 def _channels(project: str, required: bool) -> list[str]:
@@ -106,7 +127,7 @@ def desired_resources(
         "policies": [], "metrics": [], "uptime": [], "exclusions": [], "dashboards": [],
         "channels": [],
     }
-    if not _flag("ENABLE_MONITORING", "true"):
+    if not monitoring_enabled():
         return resources
     project = _identifier("GOOGLE_CLOUD_PROJECT", r"[a-z][a-z0-9-]{4,28}[a-z0-9]")
     region = _identifier("REGION", _REGION)
@@ -119,7 +140,7 @@ def desired_resources(
     channels = _channels(project, contract.notification_channels_required)
     resources["channels"] = [{"name": name, "enabled": True} for name in channels]
     worker = ""
-    if _flag("ENABLE_WORKFLOW_DISPATCH", "false"):
+    if monitoring_flag("ENABLE_WORKFLOW_DISPATCH", "false"):
         worker = _identifier("WORKER_SERVICE_NAME", _SERVICE)
     if assistant == toolbox or worker in {assistant, toolbox}:
         raise ValueError("Distinct assistant, Toolbox and worker service names are required")
@@ -162,26 +183,26 @@ def desired_resources(
     db = (f'resource.type="alloydb.googleapis.com/Instance" '
           f'AND resource.labels.location="{db_region}"')
     policy(
-        _PREFIX + "5xx rate", "Cloud Run 5xx responses",
+        HTTP_FAILURES, "Cloud Run 5xx responses",
         f'{app} AND metric.type="run.googleapis.com/request_count" '
         'AND metric.labels.response_code_class="5xx"',
         contract.five_xx_rate_threshold, "RATE", "SUM",
     )
     policy(
-        _PREFIX + "p95 latency", f"Cloud Run p95 latency above {contract.p95_latency_ms} ms",
+        P95_LATENCY, f"Cloud Run p95 latency above {contract.p95_latency_ms} ms",
         f'{app} AND metric.type="run.googleapis.com/request_latencies"',
         contract.p95_latency_ms, "PERCENTILE_95", "MAX",
     )
     policy(
-        _PREFIX + "AlloyDB connections",
+        DATABASE_CONNECTIONS,
         f"AlloyDB connections above {contract.alloydb_connection_threshold}",
         f'{db} AND resource.labels.instance_id="{primary}" '
         'AND metric.type="alloydb.googleapis.com/instance/postgres/total_connections"',
         contract.alloydb_connection_threshold, "MAX", "MAX",
     )
     policy(
-        _PREFIX + "analytics read pool CPU",
-        f"Analytics read pool CPU above {contract.alloydb_cpu_threshold_percent}%",
+        ANALYTICS_CPU,
+        f"Analytics instance CPU above {contract.alloydb_cpu_threshold_percent}%",
         f'{db} AND resource.labels.instance_id="{analytics}" '
         'AND metric.type="alloydb.googleapis.com/instance/cpu/maximum_utilization"',
         contract.alloydb_cpu_threshold_percent, "MAX", "MAX",
@@ -233,7 +254,7 @@ def desired_resources(
             "period": f"{minutes * 60}s", "timeout": "10s",
         })
 
-    if _flag("EXCLUDE_HEALTH_CHECK_LOGS", "true"):
+    if monitoring_flag("EXCLUDE_HEALTH_CHECK_LOGS", "true"):
         resources["exclusions"].append({
             "name": EXCLUSION_NAME, "disabled": False,
             "description": "Exclude successful productivity health requests",

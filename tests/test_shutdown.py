@@ -26,7 +26,7 @@ ENV = {
     "LIFECYCLE_JOB_NAME": "cycle", "PRIVACY_JOB_NAME": "privacy", "MIGRATION_JOB_NAME": "migrate",
     "WORKER_SERVICE_NAME": "worker", "DISPATCH_QUEUE": "work", "DISPATCH_SCHEDULER_NAME": "scan",
     "ENABLE_WORKFLOW_DISPATCH": "false", "ENVIRONMENT": "demo", "COST_PROFILE": "demo",
-    "ENABLE_BILLABLE_PHASE": "false", "BILLING_ACK": "NOT_ACKNOWLEDGED",
+    "ENABLE_BILLABLE_OPERATIONS": "false", "BILLING_ACK": "NOT_ACKNOWLEDGED",
     "ALLOYDB_ACTIVATION_POLICY": "NEVER", "FAIL": "none",
 }
 EVIDENCE = {
@@ -140,8 +140,8 @@ def run(tmp_path, action="suspend_application", **changes):
     source = (ROOT / "setup/deploy.sh").read_text(encoding="utf-8")
     common = (ROOT / "setup/common.sh").read_text(encoding="utf-8")
     guard = "verify_operation() { :; }\n"
-    guard += common[common.index("require_phase5() {"):common.index("require_boolean() {")]
-    start = source.index("production_release() {")
+    guard += common[common.index("require_cloud_approval() {"):common.index("require_boolean() {")]
+    start = source.index("is_private_release_profile() {")
     functions = source[start:source.index("\n}", start) + 2]
     functions += "\n" + source[source.index("wait_for_alloydb_state() {"):
                                source.index("resume_application() {")]
@@ -230,12 +230,13 @@ def test_production_confirmation_precedes_every_change(tmp_path, field):
 def test_unattended_production_requires_approved_full_deployment_and_explicit_option(tmp_path):
     scope = dict(
         ENVIRONMENT="production", ACTION="full", AUTO_SUSPEND_AFTER_DEPLOY="true",
-        PHASE5_ACTIVE="true", ENABLE_BILLABLE_PHASE="true", BILLING_ACK="I_ACKNOWLEDGE_GCP_CHARGES",
-        PHASE5_APPROVED_PROJECT="test-project", PHASE5_APPROVED_ACTION="full",
+        CLOUD_OPERATION_ACTIVE="true",
+        ENABLE_BILLABLE_OPERATIONS="true", BILLING_ACK="I_ACKNOWLEDGE_GCP_CHARGES",
+        CLOUD_APPROVED_PROJECT="test-project", CLOUD_APPROVED_ACTION="full",
         FAIL="run services list",
     )
     for change in (
-        {"PHASE5_APPROVED_PROJECT": "another-project"}, {"PHASE5_APPROVED_ACTION": "deploy"},
+        {"CLOUD_APPROVED_PROJECT": "another-project"}, {"CLOUD_APPROVED_ACTION": "deploy"},
         {"AUTO_SUSPEND_AFTER_DEPLOY": "false"}, {"ACTION": "suspend"},
     ):
         result, calls = run(tmp_path, **{**scope, **change})

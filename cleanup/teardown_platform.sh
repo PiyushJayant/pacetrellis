@@ -6,7 +6,7 @@ INVENTORY_TOOL="${SCRIPT_DIR}/../setup/teardown_inventory.py"
 # shellcheck source=setup/common.sh
 source "${SCRIPT_DIR}/../setup/common.sh"
 [[ $# == 0 ]] || { echo "Unexpected cleanup arguments." >&2; exit 2; }
-require_phase5 cleanup
+require_cloud_approval cleanup
 preflight
 
 umask 077
@@ -111,14 +111,14 @@ inventory() {
 }
 
 inspect_managed() {
-  local phase="$1" kind="$2" label="$3"
+  local snapshot="$1" kind="$2" label="$3"
   shift 3
   run_list "${label}" "$@" --format=json || return 1
-  if ! inventory "${kind}" <"${LIST_FILE}" >"${state}/${phase}-${label}"; then
+  if ! inventory "${kind}" <"${LIST_FILE}" >"${state}/${snapshot}-${label}"; then
     record_failure "${label}:invalid_inventory"
     return 1
   fi
-  if [[ "${phase}" == after && -s "${state}/${phase}-${label}" ]]; then
+  if [[ "${snapshot}" == after && -s "${state}/${snapshot}-${label}" ]]; then
     record_failure "${label}:still_present"
     return 1
   fi
@@ -126,24 +126,24 @@ inspect_managed() {
 }
 
 check_dynamic_inventory() {
-  local phase="$1" key failed=0
-  inspect_managed "${phase}" budget billing-budgets \
+  local snapshot="$1" key failed=0
+  inspect_managed "${snapshot}" budget billing-budgets \
     gcloud billing budgets list --billing-account="${billing_account}" || failed=1
-  inspect_managed "${phase}" policies monitoring-policies \
+  inspect_managed "${snapshot}" policies monitoring-policies \
     gcloud monitoring policies list --project="${PROJECT_ID}" || failed=1
-  inspect_managed "${phase}" uptime monitoring-uptime \
+  inspect_managed "${snapshot}" uptime monitoring-uptime \
     gcloud monitoring uptime list-configs --project="${PROJECT_ID}" || failed=1
-  inspect_managed "${phase}" iam iam \
+  inspect_managed "${snapshot}" iam iam \
     gcloud projects get-iam-policy "${PROJECT_ID}" || failed=1
-  inspect_managed "${phase}" sink sink \
+  inspect_managed "${snapshot}" sink sink \
     gcloud logging sinks describe _Default --project="${PROJECT_ID}" || failed=1
   if [[ -n "${WORKER_SERVICE}" ]]; then
-    inspect_managed "${phase}" dashboards monitoring-dashboards \
+    inspect_managed "${snapshot}" dashboards monitoring-dashboards \
       gcloud monitoring dashboards list --project="${PROJECT_ID}" || failed=1
   fi
   if [[ "${ENABLE_CMEK}" == true ]]; then
     for key in "${KMS_ALLOYDB_KEY}" "${KMS_BIGQUERY_KEY}" "${KMS_SECRET_KEY}"; do
-      inspect_managed "${phase}" "kms:${key}" "kms-${key}" \
+      inspect_managed "${snapshot}" "kms:${key}" "kms-${key}" \
         gcloud kms keys versions list --key="${key}" --keyring="${KMS_KEYRING}" \
         --location="${REGION}" --project="${PROJECT_ID}" || failed=1
     done
@@ -170,7 +170,7 @@ if [[ -n "${WORKER_SERVICE}" ]]; then
 fi
 
 cat <<EOF
-WARNING: Full project teardown only. Never use cleanup_all.sh for temporary-resource cleanup.
+WARNING: Full project teardown only. Never use teardown_platform.sh for temporary-resource cleanup.
 This will delete the Productivity Intelligence Platform resources from:
   Project: ${PROJECT_ID}
   Region:  ${REGION}

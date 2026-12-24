@@ -1,6 +1,6 @@
 # Telemetry privacy
 
-**Phase 11 is locked.** Keep GCP services suspended and external exporters disabled. Live actions require separate independent approval. Use only synthetic signals for the [offline monitoring review](PHASE_9_MONITORING_EVIDENCE.md).
+Keep external exporters disabled under the [release hold](RELEASE_READINESS.md). Use only synthetic signals for the [offline monitoring review](MONITORING_AND_LOAD_VALIDATION.md).
 
 The assistant and dispatch worker install a common
 [logging policy](../productivity_intelligence/observability.py) at startup.
@@ -45,4 +45,6 @@ review access and retention before resuming.
 
 To validate synthetic inventory offline, run `python -m setup.observability_contract --inventory FILE` in a synthetic environment. Use an enabled synthetic monitoring contract. An empty policy set fails validation. Supply `MONITORING_ASSISTANT_HOST` for synthetic uptime checks. Keep real uptime checks off. The input is an object with six arrays of provider-shaped records named `policies`, `metrics`, `uptime`, `exclusions`, `channels` and `dashboards`. Use [the drift fixtures](../tests/test_inventory_drift.py) as examples. Name-only exports are insufficient. Failure codes use a control group, its zero-based position in the desired list and the failure reason. They omit provider payloads and channel destinations.
 
-A live `monitoring-validate` action requires separate [operator authorization](PHASE_5_AUTH_CONTROLS.md#operation-records) in Phase 11. A change requires its own `monitoring-apply` approval. Check filter scope, metric descriptors, enabled alert policies, trigger, alignment, threshold, duration, uptime endpoint and active channel references. Resolve ambiguous matches and drift before repeating an apply. After configuration passes, independently test delivery, acknowledgements and recovery on each required channel with authorization. Inventory validation cannot prove delivery.
+A live `monitoring-validate` action requires separate [operator authorization](CLOUD_AUTHORIZATION.md#operation-records). With `ENABLE_MONITORING=false`, validation fails without fetching the deployed inventory. A change requires its own `monitoring-apply` approval. Check filter scope, metric descriptors, enabled alert policies, trigger, alignment, threshold, duration, uptime endpoint and active channel references.
+
+If an alert conflicts with `Productivity Intelligence analytics instance CPU`, stop before applying changes or [tearing down resources](TEARDOWN_INVENTORY.md#failure-and-readback). Review policy IDs, ownership and the monitored instance with the operator. Resolve conflicts under separate approval. After validation passes, independently test delivery, acknowledgements and recovery on each required channel with authorization.

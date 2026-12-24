@@ -1,21 +1,21 @@
-# Phase 9 monitoring and evidence
+# Monitoring and load validation
 
-**Hold all live measurements.** Keep services suspended and Phase 11 locked pending independent approval of live measurements. Use synthetic data, fake transports and local files for [offline validation](IMPLEMENTATION_PHASES.md#local-acceptance-sequence). See [release readiness](RELEASE_READINESS.md) for results.
+**[Live measurements are on hold](RELEASE_READINESS.md).** Use synthetic data, fake transports and local files for [offline validation](RELEASE_ACCEPTANCE.md#local-acceptance-sequence).
 
 ## Signals and alerts
 
 Follow the [telemetry policy](TELEMETRY.md) before enabling an exporter or changing monitoring. Protect both bearer credentials from child processes and logs. Never include response bodies, raw queries, user identifiers or secrets in a measurement worksheet.
 
-| Signal area | Signals to inspect | Independent check in Phase 11 |
+| Signal area | Signals to inspect | Independent check during authorized live validation |
 |---|---|---|
 | Readiness & startup | `productivity_startup_failures` (`STARTUP TCP probe failed`) across assistant, Toolbox, and optional worker ([monitoring_spec.py](../setup/monitoring_spec.py)). | Verify alert delivery, acknowledgement and recovery. |
 | Latency & 5xx | `p95 latency` (`run.googleapis.com/request_latencies`) and `5xx rate` (`run.googleapis.com/request_count`, `5xx`). | Verify scope and distribution alignment. |
 | Authorization | `productivity_toolbox_authorization_failures` (Toolbox `401`/`403`). | Trigger controlled denials in both directions. |
 | Query & MCP failures | `productivity_bigquery_errors` and `productivity_mcp_failures` checked against emitted log formats ([test_runtime_monitoring.py](../tests/test_runtime_monitoring.py)). | Verify log ingestion and alert routing. |
-| Database saturation | `AlloyDB connections` (`total_connections`) and `analytics read pool CPU` (`maximum_utilization`). | Check both instance identities and measurement units. |
+| Database saturation | `AlloyDB connections` (`total_connections`) and `analytics instance CPU` (`maximum_utilization`). | Check both instance identities and measurement units. The analytics target is the read pool when enabled and the primary instance otherwise. |
 | Worker & dispatch | Alert on sustained positive queue depth and excessive delivery delay. A read-only [SQL snapshot](../setup/runtime_metrics.sql) measures queue age and expired goal/workflow leases. | Use `python -m setup.runtime_monitoring --service NAME --queue QUEUE --region REGION --backlog-snapshot FILE` on the numeric dispatch backlog column. A separately approved global-resource log ingestion path is required for snapshot alerts. The formatter does not upload. |
 | Quota stops & privacy jobs | Policies select structured tenant quota, unavailable quota and model budget denials, plus failed Cloud Run privacy job executions. | Verify delivery and recovery separately. |
-| Redaction & exporters | Allowlisted JSON/text log fields, hashed `request_id`, constant span names, ADK/GenAI content capture disabled ([test_runtime_tracing.py](../tests/test_runtime_tracing.py), [test_observability.py](../tests/test_observability.py)). | External OTLP and provider exporters remain off pending collector-side verification in Phase 11. |
+| Redaction & exporters | Allowlisted JSON/text log fields, hashed `request_id`, constant span names, ADK/GenAI content capture disabled ([test_runtime_tracing.py](../tests/test_runtime_tracing.py), [test_observability.py](../tests/test_observability.py)). | External OTLP and provider exporters remain off pending collector-side verification during authorized live validation. |
 
 ## Evidence boundaries
 
@@ -29,7 +29,7 @@ Follow the [telemetry policy](TELEMETRY.md) before enabling an exporter or chang
 1. Obtain separate approval for the project, region, release, reporting timezone, inclusive date range, fixture size, owner, spend cap and cleanup. Bind `RELEASE_SHA` or the protected `GITHUB_SHA`. Use three distinct nonzero canonical UUIDs for run, tenant and subject. Exclude demo and bootstrap identities. Keep raw identifiers in restricted inputs and the cleanup ledger.
 2. Generate the [fixture plan](../setup/load_inventory.py) with `fixture_plan(run, tenant, subject, start, end, size)`. This function makes no inserts. An independent fixture operator verifies zero rows before seeding. Only isolated load rows eligible for personal reporting may use `is_synthetic=false`. Preserve `is_synthetic=true` on smoke rows.
 3. Independently read the four base counts. Each of `tasks_created`, `tasks_completed`, `notes_created` and `events_scheduled` must equal exactly one quarter of the fixture size. Status cohorts overlap and are excluded. Matching the total with a different mix fails.
-4. Provide an absolute, canonical, regular file outside the checkout at `LOAD_INVENTORY_PATH`. Pin the exact file bytes with `LOAD_INVENTORY_SHA256` through the [independent operation record](PHASE_5_AUTH_CONTROLS.md#operation-records) for both `load` and `runtime-promote`. Use at most 64 KiB of UTF-8 JSON, unique keys, finite numbers and timezone-aware timestamps.
+4. Provide an absolute, canonical, regular file outside the checkout at `LOAD_INVENTORY_PATH`. Pin the exact file bytes with `LOAD_INVENTORY_SHA256` through the [independent operation record](CLOUD_AUTHORIZATION.md#operation-records) for both `load` and `runtime-promote`. Use at most 64 KiB of UTF-8 JSON, unique keys, finite numbers and timezone-aware timestamps.
 
 | Inventory field | Required value |
 |---|---|

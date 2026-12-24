@@ -46,9 +46,9 @@ def configured(approved_operation, monkeypatch, tmp_path):
     monkeypatch.setattr(bigquery, "Client", Mock(return_value=client))
     monkeypatch.setattr(sys, "argv", ["load_test", "--execute", "--evidence", str(report)])
     for name, value in {
-        "PHASE5_ACTIVE": "true", "ENABLE_BILLABLE_PHASE": "true",
+        "CLOUD_OPERATION_ACTIVE": "true", "ENABLE_BILLABLE_OPERATIONS": "true",
         "BILLING_ACK": "I_ACKNOWLEDGE_GCP_CHARGES",
-        "PHASE5_APPROVED_PROJECT": "test-project", "PHASE5_APPROVED_ACTION": "load",
+        "CLOUD_APPROVED_PROJECT": "test-project", "CLOUD_APPROVED_ACTION": "load",
         "LOAD_TEST_CONCURRENCY": "2", "LOAD_TEST_SAMPLES": "2",
         "LOAD_TEST_RANGE_DAYS": "2", "LOAD_TEST_SUBJECT_ID": SUBJECT,
         "LOAD_TEST_TENANT_ID": TENANT,

@@ -211,16 +211,16 @@ start() {
 
 case "${ACTION}" in
   plan) "${PYTHON_BIN}" "${SCRIPT_DIR}/cdc_contract.py" ;;
-  provision) require_phase5 cdc-provision; provision ;;
-  start) require_phase5 cdc-start; start ;;
+  provision) require_cloud_approval cdc-provision; provision ;;
+  start) require_cloud_approval cdc-start; start ;;
   pause)
-    require_phase5 cdc-pause
+    require_cloud_approval cdc-pause
     gcloud datastream streams update "${DATASTREAM_STREAM}" --state=paused \
       --location="${DATASTREAM_LOCATION}" --project="${PROJECT_ID}"
     echo "[WARN] A paused stream can retain WAL; monitor and clean up deliberately."
     ;;
   status)
-    require_phase5 cdc-status
+    require_cloud_approval cdc-status
     gcloud datastream streams describe "${DATASTREAM_STREAM}" \
       --location="${DATASTREAM_LOCATION}" --project="${PROJECT_ID}"
     ;;

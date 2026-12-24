@@ -9,9 +9,10 @@ import asyncio
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Header, HTTPException
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError, model_validator
+from fastapi import APIRouter, HTTPException
+from pydantic import AwareDatetime, Field, ValidationError, model_validator
 
+from productivity_intelligence.api_types import ApiModel, OperationKey
 from productivity_intelligence.config import settings
 from productivity_intelligence.identity import require_identity
 from productivity_intelligence.runtime_store import StorageUnavailable, execute
@@ -22,32 +23,28 @@ _ERRORS = {"invalid": 422, "not_found": 404, "forbidden": 403, "conflict": 409, 
 Count = Annotated[int, Field(strict=True, ge=0, lt=2**63)]
 
 
-class _Payload(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-
-class StartReview(_Payload):
+class StartReview(ApiModel):
     goal_id: UUID
 
 
-class _Claim(_Payload):
+class _Claim(ApiModel):
     review_id: UUID
     lease_id: UUID
 
 
-class _Tasks(_Payload):
+class _Tasks(ApiModel):
     total: int = Field(strict=True, ge=1, le=32)
     done: Count
     missing: Count
     remaining: Count
 
 
-class _Calendar(_Payload):
+class _Calendar(ApiModel):
     events: Count
     deadline_conflicts: Count
 
 
-class Review(_Payload):
+class Review(ApiModel):
     review_id: UUID
     goal_id: UUID
     goal_version: int = Field(strict=True, ge=1)
@@ -115,7 +112,7 @@ async def _command(op: str, payload: dict) -> dict:
 
 
 @router.post("", status_code=201)
-async def start_review(body: StartReview, key: Annotated[UUID, Header(alias="Idempotency-Key")]):
+async def start_review(body: StartReview, key: OperationKey):
     return await _command("review_start", {"goal_id": str(body.goal_id), "key": str(key)})
 
 
@@ -125,7 +122,7 @@ async def get_review(review_id: UUID):
 
 
 @router.post("/{review_id}/advance")
-async def advance_review(review_id: UUID, body: _Payload | None = None):
+async def advance_review(review_id: UUID, body: ApiModel | None = None):
     try:
         async with asyncio.timeout(_ADVANCE_SECONDS):
             claim = await _command("review_claim", {"review_id": str(review_id)})
@@ -146,7 +143,7 @@ async def advance_review(review_id: UUID, body: _Payload | None = None):
 
 
 @router.post("/{review_id}/cancel")
-async def cancel_review(review_id: UUID, body: _Payload | None = None):
+async def cancel_review(review_id: UUID, body: ApiModel | None = None):
     return await _command("review_cancel", {"review_id": str(review_id)})
 
 

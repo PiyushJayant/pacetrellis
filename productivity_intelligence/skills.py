@@ -1,11 +1,11 @@
 """Versioned task templates. The supervisor may propose but never execute them."""
 
-from typing import Annotated, Literal
+from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Header, HTTPException
-from pydantic import BaseModel, ConfigDict
+from fastapi import APIRouter, HTTPException
 
+from productivity_intelligence.api_types import ApiModel, OperationKey
 from productivity_intelligence.identity import require_identity
 from productivity_intelligence.runtime_store import StorageUnavailable, execute
 
@@ -17,8 +17,7 @@ _TEMPLATES = {
 }
 
 
-class Launch(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+class Launch(ApiModel):
     skill: Skill
     goal_id: UUID
 
@@ -46,7 +45,7 @@ def templates():
 
 
 @router.post("/launch", status_code=201)
-async def launch(payload: Launch, key: Annotated[UUID, Header(alias="Idempotency-Key")]):
+async def launch(payload: Launch, key: OperationKey):
     _check_access()
     try:
         result = await execute("skill_launch", dict(payload.model_dump(mode="json"), key=str(key)))

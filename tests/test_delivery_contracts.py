@@ -8,11 +8,8 @@ from migration_fixtures import FakeCursor
 from setup.dr_contract import DrPlan, result_evidence
 from setup.load_test import LoadTestContract, evaluate
 from setup.migration_runner import Migration, apply_migrations, plan_migrations
-from setup.observability_contract import (
-    LOG_METRICS,
-    POLICIES,
-    ObservabilityContract,
-)
+from setup.monitoring_spec import LOG_METRICS, POLICIES
+from setup.observability_contract import ObservabilityContract
 
 
 def migration(version: str, sql: str = "SELECT 1") -> Migration:
@@ -84,17 +81,17 @@ def test_disabling_log_metrics_removes_dependent_alerts():
     assert contract.manifest()["required_log_metrics"] == []
 
 
-def test_phase3_scripts_keep_billable_execution_gated():
+def test_delivery_scripts_require_cloud_approval():
     load = Path("setup/load_test.py").read_text(encoding="utf-8")
     dr = Path("setup/dr_drill.sh").read_text(encoding="utf-8")
     monitoring = Path("setup/monitoring.sh").read_text(encoding="utf-8")
-    assert 'require_phase5(args.project, "load")' in load
-    assert dr.count("require_phase5") >= 3
-    assert "require_phase5" in monitoring
+    assert 'require_cloud_approval(args.project, "load")' in load
+    assert dr.count("require_cloud_approval") >= 3
+    assert "require_cloud_approval" in monitoring
     assert "setup.monitoring_apply" in monitoring
 
 
-def test_phase3_operator_values_are_declared_in_single_env_template():
+def test_delivery_settings_are_declared_in_template():
     template = Path(".env.example").read_text(encoding="utf-8")
     for name in (
         "LOAD_TEST_FIXTURE_EVENTS",

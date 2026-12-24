@@ -1,4 +1,4 @@
-"""Deterministic date resolution tools shared by task and calendar agents."""
+"""Deterministic date resolution tools for tasks, calendar events and reporting."""
 
 from __future__ import annotations
 
@@ -114,6 +114,13 @@ def _resolve_date(expression: str, *, today: date) -> tuple[date, str]:
     )
 
 
+def _result(status: str, **fields: str) -> str:
+    return json.dumps(
+        {"status": status, "timezone": settings.default_timezone, **fields},
+        separators=(",", ":"),
+    )
+
+
 def resolve_relative_date(expression: str) -> str:
     """Resolve a relative date before creating a task or calendar event.
 
@@ -131,19 +138,9 @@ def resolve_relative_date(expression: str) -> str:
     today = datetime.now(timezone).date()
     try:
         resolved, interpretation = _resolve_date(expression, today=today)
-        result = {
-            "status": "resolved",
-            "date": resolved.isoformat(),
-            "timezone": settings.default_timezone,
-            "interpretation": interpretation,
-        }
+        return _result("resolved", date=resolved.isoformat(), interpretation=interpretation)
     except ValueError as error:
-        result = {
-            "status": "clarification_required",
-            "timezone": settings.default_timezone,
-            "message": str(error),
-        }
-    return json.dumps(result, separators=(",", ":"))
+        return _result("clarification_required", message=str(error))
 
 
 def _parse_clock(hour: int, minute: int, meridiem: str | None) -> time:
@@ -238,24 +235,16 @@ def resolve_relative_datetime(expression: str) -> str:
         local_datetime = datetime.combine(
             resolved_date, resolved_time, tzinfo=timezone
         )
-        result = {
-            "status": "resolved",
-            "date": resolved_date.isoformat(),
-            "time": resolved_time.strftime("%H:%M"),
-            "timezone": settings.default_timezone,
-            "local_datetime": local_datetime.isoformat(),
-            "utc_datetime": local_datetime.astimezone(UTC).isoformat().replace(
-                "+00:00", "Z"
-            ),
-            "interpretation": interpretation,
-        }
+        return _result(
+            "resolved",
+            date=resolved_date.isoformat(),
+            time=resolved_time.strftime("%H:%M"),
+            local_datetime=local_datetime.isoformat(),
+            utc_datetime=local_datetime.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+            interpretation=interpretation,
+        )
     except ValueError as error:
-        result = {
-            "status": "clarification_required",
-            "timezone": settings.default_timezone,
-            "message": str(error),
-        }
-    return json.dumps(result, separators=(",", ":"))
+        return _result("clarification_required", message=str(error))
 
 
 def _subtract_months(value: date, months: int) -> date:
@@ -340,18 +329,12 @@ def resolve_reporting_period(expression: str) -> str:
                 "this week/month/quarter/year, rolling 12 months, "
                 "previous calendar year, or an ISO date range"
             )
-        result = {
-            "status": "resolved",
-            "start_date": start.isoformat(),
-            "end_date": end.isoformat(),
-            "grain": grain,
-            "timezone": settings.default_timezone,
-            "interpretation": normalized,
-        }
+        return _result(
+            "resolved",
+            start_date=start.isoformat(),
+            end_date=end.isoformat(),
+            grain=grain,
+            interpretation=normalized,
+        )
     except ValueError as error:
-        result = {
-            "status": "clarification_required",
-            "timezone": settings.default_timezone,
-            "message": str(error),
-        }
-    return json.dumps(result, separators=(",", ":"))
+        return _result("clarification_required", message=str(error))

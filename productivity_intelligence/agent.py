@@ -25,7 +25,7 @@ from productivity_intelligence.tenant_quota import reserve_model, reserve_tool, 
 
 EXPECTED_AGENTS = (
     {"analytics_agent"}
-    if settings.app_mode == "prototype"
+    if settings.app_mode == "analytics_only"
     else {"task_agent", "notes_agent", "calendar_agent", "analytics_agent"}
 )
 capabilities.configure(EXPECTED_AGENTS)

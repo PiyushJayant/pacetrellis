@@ -72,8 +72,7 @@ def validate_rows(
     by_period: dict[str, dict[str, Any]] = {}
     for source in rows:
         row = dict(source.items())
-        # Older v2 routines had identical metrics but aggregated the entire
-        # tenant. Reject those rows during a staggered application rollout.
+        # Accept only the caller's personal report in the requested timezone.
         if row.pop("reporting_contract", None) != f"personal_v1:{timezone}":
             raise ValueError("Unverified personal scope or reporting timezone")
         if set(row) != fields:

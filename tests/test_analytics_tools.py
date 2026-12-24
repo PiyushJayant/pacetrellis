@@ -56,6 +56,24 @@ class FakeClient:
         return FakeQuery(query.startswith("SELECT"))
 
 
+@pytest.fixture
+def report_actor():
+    actor = RequestIdentity(uuid.uuid4(), uuid.uuid4(), "report-user", "issuer", "member")
+    with identity_scope(actor):
+        yield actor
+
+
+@pytest.fixture
+def native_report(monkeypatch):
+    FakeClient.calls.clear()
+    monkeypatch.setattr(analytics_tools.bigquery, "Client", FakeClient)
+    monkeypatch.setattr(
+        analytics_tools, "settings", replace(analytics_tools.settings, analytics_backend="native")
+    )
+    monkeypatch.setattr(analytics_tools, "current_tenant_token", lambda: "a" * 64)
+    monkeypatch.setattr(analytics_tools, "current_subject_token", lambda: "b" * 64)
+
+
 class TimeoutQuery:
     def result(self, *, timeout, max_results):
         raise TimeoutError
@@ -82,7 +100,7 @@ def test_over_budget_month_is_refused_before_client_construction(backend, monkey
         analytics_tools.get_productivity_trends("2026-07-01", "2026-07-31", "month")
 
 
-def test_exact_local_budget_matches_the_provider_ceiling(monkeypatch):
+def test_exact_local_budget_matches_the_provider_ceiling(monkeypatch, report_actor):
     FakeClient.calls.clear()
     monkeypatch.setattr(analytics_tools.bigquery, "Client", FakeClient)
     monkeypatch.setattr(
@@ -90,14 +108,12 @@ def test_exact_local_budget_matches_the_provider_ceiling(monkeypatch):
         replace(analytics_tools.settings, analytics_max_bytes_billed=31_000,
                 analytics_scan_bytes_per_day=1000),
     )
-    monkeypatch.setattr(analytics_tools, "current_tenant_id", lambda: str(uuid.uuid4()))
-    monkeypatch.setattr(analytics_tools, "current_subject_id", lambda: str(uuid.uuid4()))
     analytics_tools.get_productivity_trends("2026-07-01", "2026-07-31", "month")
     assert len(FakeClient.calls) == 1
     assert FakeClient.calls[0][1].maximum_bytes_billed == 31_000
 
 
-def test_ambiguous_submission_does_not_start_a_second_paid_job(monkeypatch):
+def test_ambiguous_submission_does_not_start_a_second_paid_job(monkeypatch, report_actor):
     submitted = []
 
     def submit(*args, **kwargs):
@@ -106,8 +122,6 @@ def test_ambiguous_submission_does_not_start_a_second_paid_job(monkeypatch):
 
     monkeypatch.setattr(FakeClient, "query", submit)
     monkeypatch.setattr(analytics_tools.bigquery, "Client", FakeClient)
-    monkeypatch.setattr(analytics_tools, "current_tenant_id", lambda: str(uuid.uuid4()))
-    monkeypatch.setattr(analytics_tools, "current_subject_id", lambda: str(uuid.uuid4()))
     with pytest.raises(analytics_tools.AnalyticsUnavailableError) as error:
         analytics_tools.get_productivity_trends("2026-07-01", "2026-07-31", "month")
     assert len(submitted) == 1
@@ -115,31 +129,19 @@ def test_ambiguous_submission_does_not_start_a_second_paid_job(monkeypatch):
     assert "sensitive" not in str(error.value)
 
 
-def test_client_initialization_error_never_reaches_the_model(monkeypatch):
+def test_client_initialization_error_never_reaches_the_model(monkeypatch, report_actor):
     def unavailable(**kwargs):
         raise DefaultCredentialsError("sensitive dependency details")
 
     monkeypatch.setattr(analytics_tools.bigquery, "Client", unavailable)
-    monkeypatch.setattr(analytics_tools, "current_tenant_id", lambda: str(uuid.uuid4()))
-    monkeypatch.setattr(analytics_tools, "current_subject_id", lambda: str(uuid.uuid4()))
     with pytest.raises(analytics_tools.AnalyticsUnavailableError) as error:
         analytics_tools.get_productivity_trends("2026-07-01", "2026-07-31", "month")
     assert "sensitive" not in str(error.value) and error.value.__suppress_context__
 
 
-def test_productivity_trends_call_one_parameterized_bounded_procedure(monkeypatch):
+def test_productivity_trends_call_one_parameterized_bounded_procedure(monkeypatch, report_actor):
     FakeClient.calls.clear()
     monkeypatch.setattr(analytics_tools.bigquery, "Client", FakeClient)
-    monkeypatch.setattr(
-        analytics_tools,
-        "current_tenant_id",
-        lambda: "11111111-1111-4111-8111-111111111111",
-    )
-    monkeypatch.setattr(
-        analytics_tools,
-        "current_subject_id",
-        lambda: "22222222-2222-4222-8222-222222222222",
-    )
 
     result = json.loads(
         analytics_tools.get_productivity_trends(
@@ -157,12 +159,8 @@ def test_productivity_trends_call_one_parameterized_bounded_procedure(monkeypatc
     )
     assert "@start_date" in query and "@end_date" in query
     assert len(job_config.query_parameters) == 5
-    assert job_config.query_parameters[-2].value == (
-        "11111111-1111-4111-8111-111111111111"
-    )
-    assert job_config.query_parameters[-1].value == (
-        "22222222-2222-4222-8222-222222222222"
-    )
+    assert job_config.query_parameters[-2].value == str(report_actor.tenant_id)
+    assert job_config.query_parameters[-1].value == str(report_actor.subject_id)
     assert int(job_config.job_timeout_ms) == 30_000
     assert job_config.maximum_bytes_billed == 1_073_741_824
     assert job_config.labels["contract"] == "v2"
@@ -176,17 +174,7 @@ def test_productivity_trends_call_one_parameterized_bounded_procedure(monkeypatc
     assert result["scope"] == "own_activity"
 
 
-def test_native_analytics_uses_only_server_derived_tokens(monkeypatch):
-    FakeClient.calls.clear()
-    monkeypatch.setattr(analytics_tools.bigquery, "Client", FakeClient)
-    monkeypatch.setattr(
-        analytics_tools,
-        "settings",
-        replace(analytics_tools.settings, analytics_backend="native"),
-    )
-    monkeypatch.setattr(analytics_tools, "current_tenant_token", lambda: "a" * 64)
-    monkeypatch.setattr(analytics_tools, "current_subject_token", lambda: "b" * 64)
-
+def test_native_analytics_uses_only_server_derived_tokens(native_report):
     result = json.loads(
         analytics_tools.get_productivity_trends("2026-07-01", "2026-07-31", "month")
     )
@@ -253,16 +241,10 @@ def test_retention_excludes_a_partial_day_in_the_reporting_timezone():
     [EVENTS, EVENTS], [EVENTS | {"period": "2026-06"}],
     [EVENTS | {"tasks_completed": -1}], [EVENTS | {"notes_created": True}],
 ])
-def test_model_never_receives_invalid_or_stale_native_rows(monkeypatch, rows):
-    monkeypatch.setattr(analytics_tools.bigquery, "Client", FakeClient)
+def test_model_never_receives_invalid_or_stale_native_rows(native_report, monkeypatch, rows):
     monkeypatch.setattr(
         FakeQuery, "result", lambda self, **kwargs: [CONTRACT | row for row in rows]
     )
-    monkeypatch.setattr(
-        analytics_tools, "settings", replace(analytics_tools.settings, analytics_backend="native")
-    )
-    monkeypatch.setattr(analytics_tools, "current_tenant_token", lambda: "a" * 64)
-    monkeypatch.setattr(analytics_tools, "current_subject_token", lambda: "b" * 64)
     with pytest.raises(analytics_tools.AnalyticsUnavailableError, match="invalid result shape"):
         analytics_tools.get_productivity_trends("2026-07-01", "2026-07-31", "month")
 
@@ -286,18 +268,8 @@ def test_legacy_tenant_wide_and_wrong_zone_results_are_rejected(contract):
         )
 
 
-def test_productivity_trends_hide_dependency_timeout(monkeypatch):
+def test_productivity_trends_hide_dependency_timeout(monkeypatch, report_actor):
     monkeypatch.setattr(analytics_tools.bigquery, "Client", TimeoutClient)
-    monkeypatch.setattr(
-        analytics_tools,
-        "current_tenant_id",
-        lambda: "11111111-1111-4111-8111-111111111111",
-    )
-    monkeypatch.setattr(
-        analytics_tools,
-        "current_subject_id",
-        lambda: "22222222-2222-4222-8222-222222222222",
-    )
 
     with pytest.raises(
         analytics_tools.AnalyticsUnavailableError,
@@ -311,7 +283,7 @@ def test_productivity_trends_hide_dependency_timeout(monkeypatch):
 
 
 @pytest.mark.parametrize("failure", [BadRequest("invalid"), ServiceUnavailable("retry")])
-def test_only_transient_bigquery_errors_are_retried(monkeypatch, failure):
+def test_only_transient_bigquery_errors_are_retried(monkeypatch, failure, report_actor):
     query_calls = 0
     result_calls = 0
 
@@ -331,12 +303,6 @@ def test_only_transient_bigquery_errors_are_retried(monkeypatch, failure):
             return FailedQuery()
 
     monkeypatch.setattr(analytics_tools.bigquery, "Client", FailedClient)
-    monkeypatch.setattr(
-        analytics_tools, "current_tenant_id", lambda: str(uuid.uuid4())
-    )
-    monkeypatch.setattr(
-        analytics_tools, "current_subject_id", lambda: str(uuid.uuid4())
-    )
     with pytest.raises(analytics_tools.AnalyticsUnavailableError):
         analytics_tools.get_productivity_trends(
             "2026-07-01", "2026-07-31", "month"
@@ -346,12 +312,12 @@ def test_only_transient_bigquery_errors_are_retried(monkeypatch, failure):
 
 
 @pytest.mark.parametrize("start,end", [("2026-07-10", "2026-07-12"), ("2026-08-03", "2026-08-05")])
-def test_empty_and_future_ranges_return_empty_rows_without_invented_rates(monkeypatch, start, end):
+def test_empty_and_future_ranges_return_empty_rows_without_invented_rates(
+    monkeypatch, start, end, report_actor,
+):
     FakeClient.calls.clear()
     monkeypatch.setattr(analytics_tools.bigquery, "Client", FakeClient)
     monkeypatch.setattr(FakeQuery, "result", lambda self, **kwargs: [])
-    monkeypatch.setattr(analytics_tools, "current_tenant_id", lambda: str(uuid.uuid4()))
-    monkeypatch.setattr(analytics_tools, "current_subject_id", lambda: str(uuid.uuid4()))
     result = json.loads(analytics_tools.get_productivity_trends(start, end, "day"))
     assert result["rows"] == []
     assert result["task_cohorts_available"] is True

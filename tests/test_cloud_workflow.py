@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-WORKFLOW = yaml.safe_load(Path(".github/workflows/phase5-cloud-validation.yml").read_text())
+WORKFLOW = yaml.safe_load(Path(".github/workflows/cloud-validation.yml").read_text())
 JOB = WORKFLOW["jobs"]["approved-cloud-change"]
 STEPS = JOB["steps"]
 INPUTS = WORKFLOW.get("on", WORKFLOW.get(True))["workflow_dispatch"]["inputs"]
@@ -131,7 +131,7 @@ def test_evidence_and_approval_hashes_are_scoped_to_their_own_steps():
             assert step["env"][name] == "$" + "{{ secrets." + name + " }}"
     assert "runtime-probe" not in promote["run"]
     assert (
-        'bash setup/phase5.sh runtime-promote "$bundle" "$BUILD_RUN_ID" "$PERCENT"'
+        'bash setup/cloud_operations.sh runtime-promote "$bundle" "$BUILD_RUN_ID" "$PERCENT"'
         in promote["run"]
     )
     assert "inputs.build_run_id" in promote["env"]["BUILD_RUN_ID"]
@@ -192,10 +192,11 @@ def test_cloud_auth_requires_review_and_is_skipped_for_plans():
     review = _step("Check reviewer-installed scope before cloud authentication")
     assert auth["if"] == setup_sdk["if"] == review["if"]
     assert "!contains(inputs.action, '-plan')" in auth["if"]
-    assert "secrets.PHASE5_APPROVAL_JSON" in review["env"]["APPROVAL"]
+    assert "secrets.CLOUD_APPROVAL_JSON" in review["env"]["APPROVAL"]
     assert 'verify_operation "$ACTION"' in review["run"]
     assert "if" not in materialize_env
-    assert "secrets.PHASE5_ENV_FILE" in materialize_env["env"]["PHASE5_ENV_FILE"]
+    deployment_secret = materialize_env["env"]["CLOUD_DEPLOYMENT_ENV_FILE"]
+    assert "secrets.CLOUD_DEPLOYMENT_ENV_FILE" in deployment_secret
     assert STEPS.index(_step(CHECK)) < STEPS.index(materialize_env)
     assert STEPS.index(materialize_env) < STEPS.index(review) < STEPS.index(auth)
 

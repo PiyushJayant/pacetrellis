@@ -19,7 +19,7 @@ from google.cloud import bigquery
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from setup.cloud_guard import require_phase5  # noqa: E402
+from setup.cloud_guard import require_cloud_approval  # noqa: E402
 
 _IDENTIFIER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _UNSCOPED_VIEW_RE = re.compile(
@@ -456,14 +456,14 @@ def create_analytics_contracts(
     timezone: str,
     max_range_days: int,
 ) -> None:
-    require_phase5(project_id, "analytics", "deploy", "full")
+    require_cloud_approval(project_id, "analytics", "deploy", "full")
     release = _release(
         project_id, region, dataset_id, connection_id, procedure_id, timezone, max_range_days,
     )
     operation = required_env("ANALYTICS_OPERATION")
     if operation not in ("shadow", "promote", "rollback"):
         raise ValueError("unsupported analytics operation")
-    if os.getenv("PHASE5_APPROVED_ACTION") != "analytics" and operation != "promote":
+    if os.getenv("CLOUD_APPROVED_ACTION") != "analytics" and operation != "promote":
         raise ValueError("deploy and full require promotion of a reviewed shadow")
     if operation == "shadow":
         if release.directory.exists():
@@ -483,7 +483,7 @@ def main() -> None:
     args = parser.parse_args()
     project_id = required_env("GOOGLE_CLOUD_PROJECT")
     if not args.preflight_promotion:
-        require_phase5(project_id, "analytics", "deploy", "full")
+        require_cloud_approval(project_id, "analytics", "deploy", "full")
     parameters = (
         project_id,
         required_env("REGION"),

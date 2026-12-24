@@ -39,11 +39,11 @@ def _argv():
 def _setup_env(monkeypatch):
     for name, value in {
         "GOOGLE_CLOUD_PROJECT": "test-project",
-        "PHASE5_ACTIVE": "true",
-        "ENABLE_BILLABLE_PHASE": "true",
+        "CLOUD_OPERATION_ACTIVE": "true",
+        "ENABLE_BILLABLE_OPERATIONS": "true",
         "BILLING_ACK": "I_ACKNOWLEDGE_GCP_CHARGES",
-        "PHASE5_APPROVED_PROJECT": "test-project",
-        "PHASE5_APPROVED_ACTION": "verify",
+        "CLOUD_APPROVED_PROJECT": "test-project",
+        "CLOUD_APPROVED_ACTION": "verify",
         "PSEUDONYMIZATION_KEY": KEY,
     }.items():
         monkeypatch.setenv(name, value)
@@ -106,15 +106,12 @@ smoke_test._verify_deleted('[{"id":30}]', 'delete_event', 30)
     )
 
 
-@pytest.mark.parametrize("receipt", [*BAD_RECEIPTS, None, '[{"id":30}]'])
-def test_smoke_main_requires_checked_cleanup(
-    monkeypatch, capsys, approved_operation, receipt,
-):
+def _stub_smoke_tools(monkeypatch, *, token, other_tools):
     _setup_env(monkeypatch)
     monkeypatch.setattr(sys, "argv", _argv())
-    monkeypatch.setattr(smoke_test, "identity_token", lambda *a: "toolbox-token")
+    monkeypatch.setattr(smoke_test, "identity_token", lambda *a: token)
 
-    def fake_tool(name, bound_params):
+    def load_tool(name, bound_params):
         if name == "create_task":
             return lambda **kw: json.dumps([
                 {"id": 10, "title": kw["title"], "due_at_local": "2030-01-01 16:00",
@@ -122,6 +119,19 @@ def test_smoke_main_requires_checked_cleanup(
             ])
         if name == "update_task_status":
             return lambda **_: json.dumps([{"id": 10, "status": "done"}])
+        return other_tools(name, bound_params)
+
+    client = MagicMock()
+    client.load_tool.side_effect = load_tool
+    monkeypatch.setattr("toolbox_core.ToolboxSyncClient", lambda *a, **kw: client)
+    return client
+
+
+@pytest.mark.parametrize("receipt", [*BAD_RECEIPTS, None, '[{"id":30}]'])
+def test_smoke_main_requires_checked_cleanup(
+    monkeypatch, capsys, approved_operation, receipt,
+):
+    def fake_tool(name, bound_params):
         if name == "create_note":
             return lambda **kw: json.dumps([{"id": 20, "title": kw["title"]}])
         if name == "search_notes_semantic":
@@ -144,9 +154,7 @@ def test_smoke_main_requires_checked_cleanup(
             return fail_delete
         return lambda **_: json.dumps([{"id": 20}])
 
-    client = MagicMock()
-    client.load_tool.side_effect = fake_tool
-    monkeypatch.setattr("toolbox_core.ToolboxSyncClient", lambda *a, **kw: client)
+    client = _stub_smoke_tools(monkeypatch, token="toolbox-token", other_tools=fake_tool)
     bq = MagicMock()
     row = MagicMock(event_count=2)
     bq.query.return_value.result.return_value = [row]
@@ -172,21 +180,10 @@ def test_smoke_main_requires_checked_cleanup(
 def test_smoke_main_preserves_sanitized_primary_error_and_partial_writes(
     monkeypatch, capsys, approved_operation, matches,
 ):
-    _setup_env(monkeypatch)
-    monkeypatch.setattr(sys, "argv", _argv())
-    monkeypatch.setattr(smoke_test, "identity_token", lambda *a: "secret-toolbox-jwt")
-
     created = []
     deleted = []
 
     def fake_tool(name, bound_params):
-        if name == "create_task":
-            return lambda **kw: json.dumps([
-                {"id": 10, "title": kw["title"], "due_at_local": "2030-01-01 16:00",
-                 "due_timezone": "Asia/Kolkata"}
-            ])
-        if name == "update_task_status":
-            return lambda **_: json.dumps([{"id": 10, "status": "done"}])
         if name == "create_note":
             def fail_note(**kw):
                 created.append(kw["title"])
@@ -213,12 +210,11 @@ def test_smoke_main_preserves_sanitized_primary_error_and_partial_writes(
             return unexpected
         raise AssertionError(f"unexpected tool {name}")
 
-    client = MagicMock()
-    client.load_tool.side_effect = fake_tool
-    monkeypatch.setattr("toolbox_core.ToolboxSyncClient", lambda *a, **kw: client)
+    client = _stub_smoke_tools(monkeypatch, token="secret-toolbox-jwt", other_tools=fake_tool)
 
     with pytest.raises(RuntimeError) as stop:
         smoke_test.main()
+    client.close.assert_called_once()
     message = str(stop.value)
     assert "RuntimeError: note error [REDACTED] [REDACTED]" in message
     assert "delete_task:10:OSError" in message
@@ -227,6 +223,13 @@ def test_smoke_main_preserves_sanitized_primary_error_and_partial_writes(
     assert "secret-toolbox-jwt" not in message and KEY not in message
     out = capsys.readouterr().out
     assert "[OK]" not in out
+
+
+def _verify_chat(marker, *, invoker_token=""):
+    smoke_test.verify_chat_tool_completion(
+        "https://assistant.example.invalid", marker, user_id=SUBJECT,
+        token="user-tok", invoker_token=invoker_token,
+    )
 
 
 def test_chat_create_conflict_never_deletes_a_preexisting_session(monkeypatch):
@@ -240,10 +243,7 @@ def test_chat_create_conflict_never_deletes_a_preexisting_session(monkeypatch):
 
     monkeypatch.setattr(smoke_test, "request_json", request)
     with pytest.raises(RuntimeError, match="Conflict") as stop:
-        smoke_test.verify_chat_tool_completion(
-            "https://assistant.example.invalid", None, user_id=SUBJECT, token="user-tok",
-            invoker_token="invoker-tok",
-        )
+        _verify_chat(None, invoker_token="invoker-tok")
     assert calls == ["POST"]
     assert "user-tok" not in str(stop.value) and "invoker-tok" not in str(stop.value)
     assert stop.value.__cause__ is None
@@ -259,9 +259,7 @@ def test_chat_cleanup_attempted_even_when_create_response_is_lost(monkeypatch):
 
     monkeypatch.setattr(smoke_test, "request_json", request)
     with pytest.raises(RuntimeError, match=r"TimeoutError: lost \[REDACTED\]"):
-        smoke_test.verify_chat_tool_completion(
-            "https://assistant.example.invalid", None, user_id=SUBJECT, token="user-tok",
-        )
+        _verify_chat(None)
     assert calls == [(calls[0][0], "POST"), (calls[0][0], "DELETE")]
 
 
@@ -317,9 +315,7 @@ def test_chat_smoke_requires_tool_result_and_final_visible_answer(monkeypatch, f
 
     monkeypatch.setattr(smoke_test, "request_json", request)
     with pytest.raises(RuntimeError, match="Chat smoke failed") as stop:
-        smoke_test.verify_chat_tool_completion(
-            "https://assistant.example.invalid", "smoke-abc", user_id=SUBJECT, token="user-tok",
-        )
+        _verify_chat("smoke-abc")
     assert "private" not in str(stop.value)
     assert methods == ["POST", "POST", "DELETE"]
 
@@ -337,13 +333,7 @@ def test_chat_smoke_forwards_invoker_token_and_reports_cleanup_error(monkeypatch
 
     monkeypatch.setattr(smoke_test, "request_json", request)
     with pytest.raises(RuntimeError, match="session cleanup failed \\(RuntimeError\\)"):
-        smoke_test.verify_chat_tool_completion(
-            "https://assistant.example.invalid",
-            "smoke-abc",
-            user_id=SUBJECT,
-            token="user-tok",
-            invoker_token="invoker-tok",
-        )
+        _verify_chat("smoke-abc", invoker_token="invoker-tok")
     assert all(inv == "invoker-tok" for _, _, inv in seen)
     assert [m for m, _, _ in seen] == ["POST", "POST", "DELETE"]
 
@@ -358,13 +348,7 @@ def test_chat_smoke_keeps_primary_error_when_session_cleanup_also_fails(monkeypa
 
     monkeypatch.setattr(smoke_test, "request_json", request)
     with pytest.raises(RuntimeError) as stop:
-        smoke_test.verify_chat_tool_completion(
-            "https://assistant.example.invalid",
-            "smoke-abc",
-            user_id=SUBJECT,
-            token="user-tok",
-            invoker_token="invoker-tok",
-        )
+        _verify_chat("smoke-abc", invoker_token="invoker-tok")
     assert "ValueError: primary failure [REDACTED]" in str(stop.value)
     assert "session cleanup failed (OSError)" in str(stop.value)
     assert "user-tok" not in str(stop.value)
@@ -379,13 +363,7 @@ def test_chat_smoke_sanitizes_primary_error_even_when_cleanup_succeeds(monkeypat
 
     monkeypatch.setattr(smoke_test, "request_json", request)
     with pytest.raises(RuntimeError) as stop:
-        smoke_test.verify_chat_tool_completion(
-            "https://assistant.example.invalid",
-            "smoke-abc",
-            user_id=SUBJECT,
-            token="user-tok",
-            invoker_token="invoker-tok",
-        )
+        _verify_chat("smoke-abc", invoker_token="invoker-tok")
     assert "ValueError: primary failure [REDACTED] [REDACTED]" in str(stop.value)
     assert "user-tok" not in str(stop.value) and "invoker-tok" not in str(stop.value)
     assert stop.value.__cause__ is None

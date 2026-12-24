@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
-from migration_fixtures import MERGED_BASELINES
+from migration_fixtures import UPGRADE_BASELINES
 from test_action_approvals_postgres import decide, invoke
 from test_console_postgres import overview
 from test_dispatch_postgres import dispatch, scan
@@ -30,7 +30,7 @@ pytestmark = pytest.mark.skipif(
 
 # A suffix automatically adds the previous serving release to both rehearsals.
 MIGRATIONS = discover_migrations(Path("setup"))
-BASELINES = tuple(pair for pair in MERGED_BASELINES if pair[0] < len(MIGRATIONS))
+BASELINES = tuple(pair for pair in UPGRADE_BASELINES if pair[0] < len(MIGRATIONS))
 
 
 def session(db, operation, **values):

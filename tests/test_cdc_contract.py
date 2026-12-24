@@ -367,7 +367,7 @@ CDC_START_ACK=I_ACKNOWLEDGE_CDC_ACTIVATION_COST
 CDC_TRIGGER_EVIDENCE_PATH=ev.json
 CDC_TRIGGER_EVIDENCE_SHA256=0000000000000000000000000000000000000000000000000000000000000000
 PYTHON_BIN=python_stub
-require_phase5() { :; }
+require_cloud_approval() { :; }
 ensure_secret_from_env() { :; }
 secret_version() { echo 1; }
 python_stub() {
@@ -510,10 +510,10 @@ def comparison(monkeypatch, approved_operation):
     start = datetime.now(UTC).date() - timedelta(days=4)
     end = start + timedelta(days=1)
     for key, value in {
-        "PHASE5_ACTIVE": "true", "ENABLE_BILLABLE_PHASE": "true",
+        "CLOUD_OPERATION_ACTIVE": "true", "ENABLE_BILLABLE_OPERATIONS": "true",
         "BILLING_ACK": "I_ACKNOWLEDGE_GCP_CHARGES",
-        "PHASE5_APPROVED_PROJECT": "test-project", "PHASE5_APPROVED_ACTION": "cdc-reconcile",
-        "PHASE5_TARGET": f"{start}/{end}",
+        "CLOUD_APPROVED_PROJECT": "test-project", "CLOUD_APPROVED_ACTION": "cdc-reconcile",
+        "CLOUD_OPERATION_TARGET": f"{start}/{end}",
         "ENABLE_DATASTREAM": "true",
         "LOAD_TEST_SUBJECT_ID": str(uuid4()), "LOAD_TEST_TENANT_ID": str(uuid4()),
         "BIGQUERY_NATIVE_TABLE": "events", "CDC_ACCEPT_COUNTS_ONLY": "true",

@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import os
 import re
-import time
 from datetime import UTC, datetime
 
-from setup.cloud_guard import BILLING_GATES, require_phase5
-from setup.runtime_probe import PATHS, _read, _shape, probe_cli
+from setup.cloud_guard import BILLING_GATES, require_cloud_approval
+from setup.runtime_probe import PATHS, probe_cli, run_read_checks
 
 STAGING_PROBE_VERSION = 1
 _PROJECT = re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]")
@@ -42,10 +41,9 @@ def staging_probe(execute: bool = False) -> dict:
     }
     if not execute:
         return result
-    failure = "gate"
     try:
         project = os.getenv("GOOGLE_CLOUD_PROJECT", "")
-        require_phase5(project, "staging-probe")
+        require_cloud_approval(project, "staging-probe")
         if any(os.getenv(k) != v for k, v in GATES.items()):
             raise ValueError()
         staging_project = os.getenv("STAGING_PROJECT", "")
@@ -72,24 +70,10 @@ def staging_probe(execute: bool = False) -> dict:
             raise ValueError()
         result["latency_limit_ms"] = limit
         result["cloud_accessed"] = True
-        for path in PATHS:
-            failure = "transport"
-            start = time.monotonic()
-            status, raw = _read(host, path, token, invoker_token)
-            elapsed = round((time.monotonic() - start) * 1000, 3)
-            check = {"path": path, "status": status, "valid": False, "latency_ms": elapsed}
-            result["checks"].append(check)
-            failure = "response"
-            if status != 200 or not _shape(path, raw):
-                raise ValueError()
-            check["valid"] = True
-            failure = "latency"
-            if elapsed > limit:
-                raise ValueError()
-        result["passed"] = True
+        result["passed"] = run_read_checks(result, host, token, invoker_token)
     except Exception:
         # Provider errors, staging hostnames, tokens and response bodies never become evidence.
-        result["failure"] = failure
+        result["failure"] = result["failure"] or "gate"
     return result
 
 

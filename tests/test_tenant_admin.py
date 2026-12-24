@@ -2,13 +2,12 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import replace
+from functools import partial
 
 import pytest
-from fastapi import FastAPI, Request
-from fastapi.testclient import TestClient
 
 from productivity_intelligence import tenant_admin
-from productivity_intelligence.identity import RequestIdentity, derive_subject_id
+from productivity_intelligence.identity import derive_subject_id
 
 TENANT_ID = uuid.UUID("11111111-1111-4111-8111-111111111111")
 ACTOR_ID = uuid.UUID("22222222-2222-4222-8222-222222222222")
@@ -24,34 +23,24 @@ def identity_platform_mode(monkeypatch):
     )
 
 
-def _client(role: str = "owner") -> TestClient:
-    app = FastAPI()
-
-    @app.middleware("http")
-    async def install_identity(request: Request, call_next):
-        request.state.identity = RequestIdentity(
-            tenant_id=TENANT_ID,
-            subject_id=ACTOR_ID,
-            external_subject="actor",
-            issuer="https://securetoken.google.com/test-project",
-            role=role,
-        )
-        return await call_next(request)
-
-    app.include_router(tenant_admin.router)
-    return TestClient(app)
+@pytest.fixture
+def client_for_role(identity_client):
+    return partial(
+        identity_client, tenant_admin.router, tenant_id=TENANT_ID, subject_id=ACTOR_ID,
+        role="owner",
+    )
 
 
-def test_tenant_admin_is_disabled_without_identity_platform(monkeypatch):
+def test_tenant_admin_is_disabled_without_identity_platform(monkeypatch, client_for_role):
     monkeypatch.setattr(
         tenant_admin,
         "settings",
         replace(tenant_admin.settings, auth_mode="disabled"),
     )
-    assert _client().get("/api/tenant/members").status_code == 403
+    assert client_for_role().get("/api/tenant/members").status_code == 403
 
 
-def test_member_provisioning_derives_target_and_never_accepts_tenant(monkeypatch):
+def test_member_provisioning_derives_target_and_never_accepts_tenant(monkeypatch, client_for_role):
     captured = {}
 
     def provision(**kwargs):
@@ -59,7 +48,7 @@ def test_member_provisioning_derives_target_and_never_accepts_tenant(monkeypatch
         return {"subject_id": str(kwargs["target_subject_id"]), "status": "active"}
 
     monkeypatch.setattr(tenant_admin.membership_store, "provision_member", provision)
-    response = _client().post(
+    response = client_for_role().post(
         "/api/tenant/members",
         json={"external_subject": "new-user", "role": "member"},
     )
@@ -71,16 +60,16 @@ def test_member_provisioning_derives_target_and_never_accepts_tenant(monkeypatch
     )
 
 
-def test_non_admin_cannot_manage_members(monkeypatch):
+def test_non_admin_cannot_manage_members(monkeypatch, client_for_role):
     monkeypatch.setattr(
         tenant_admin.membership_store,
         "list_members",
         lambda **_kwargs: [{"unexpected": True}],
     )
-    assert _client("member").get("/api/tenant/members").status_code == 403
+    assert client_for_role(role="member").get("/api/tenant/members").status_code == 403
 
 
-def test_invitation_admin_uses_only_server_bound_tenant_and_uid(monkeypatch):
+def test_invitation_admin_uses_only_server_bound_tenant_and_uid(monkeypatch, client_for_role):
     commands = []
 
     def record(operation, **fields):
@@ -90,8 +79,8 @@ def test_invitation_admin_uses_only_server_bound_tenant_and_uid(monkeypatch):
     monkeypatch.setattr(tenant_admin.membership_store, "invitation", record)
     payload = {"external_subject": "new-member", "role": "member"}
     path = "/api/tenant/invitations"
-    client = _client()
-    assert _client("member").post(path, json=payload).status_code == 403
+    client = client_for_role()
+    assert client_for_role(role="member").post(path, json=payload).status_code == 403
     assert client.post(path, json={**payload, "tenant_id": str(TENANT_ID)}).status_code == 422
     assert client.post(path, json=payload).status_code == 201
     assert client.delete(f"{path}/{TARGET_ID}").status_code == 200
@@ -103,7 +92,7 @@ def test_invitation_admin_uses_only_server_bound_tenant_and_uid(monkeypatch):
     ]
 
 
-def test_revocation_requires_explicit_confirmation(monkeypatch):
+def test_revocation_requires_explicit_confirmation(monkeypatch, client_for_role):
     called = False
 
     def revoke(**_kwargs):
@@ -112,7 +101,7 @@ def test_revocation_requires_explicit_confirmation(monkeypatch):
         return {"status": "revoked"}
 
     monkeypatch.setattr(tenant_admin.membership_store, "revoke_member", revoke)
-    client = _client()
+    client = client_for_role()
     assert client.delete(f"/api/tenant/members/{TARGET_ID}").status_code == 409
     assert called is False
     response = client.delete(
@@ -122,12 +111,12 @@ def test_revocation_requires_explicit_confirmation(monkeypatch):
     assert response.json()["status"] == "revoked"
 
 
-def test_policy_conflict_is_safe(monkeypatch):
+def test_policy_conflict_is_safe(monkeypatch, client_for_role):
     def conflict(**_kwargs):
         raise tenant_admin.MembershipConflictError("sensitive database detail")
 
     monkeypatch.setattr(tenant_admin.membership_store, "update_role", conflict)
-    response = _client().patch(
+    response = client_for_role().patch(
         f"/api/tenant/members/{TARGET_ID}", json={"role": "admin"}
     )
     assert response.status_code == 409

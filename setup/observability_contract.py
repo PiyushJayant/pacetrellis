@@ -13,18 +13,12 @@ from pathlib import Path
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from setup.monitoring_spec import LOG_METRICS as LOG_METRICS
-from setup.monitoring_spec import LOG_POLICY_NAMES, PRIVACY_FAILURES
-
-POLICIES = frozenset(
-    {
-        "Productivity Intelligence 5xx rate",
-        "Productivity Intelligence p95 latency",
-        "Productivity Intelligence AlloyDB connections",
-        "Productivity Intelligence analytics read pool CPU",
-        PRIVACY_FAILURES,
-        *LOG_POLICY_NAMES,
-    }
+from setup.monitoring_spec import (
+    LOG_METRICS,
+    LOG_POLICY_NAMES,
+    POLICIES,
+    monitoring_enabled,
+    monitoring_flag,
 )
 
 
@@ -52,9 +46,14 @@ class ObservabilityContract:
             raise ValueError("AlloyDB CPU threshold must be 1..100 percent")
 
     def manifest(self) -> dict[str, object]:
-        policies = POLICIES if self.log_metrics_enabled else POLICIES - LOG_POLICY_NAMES
-        metrics = set(LOG_METRICS) if self.log_metrics_enabled else set()
-        if _boolean("ENABLE_WORKFLOW_DISPATCH", "false"):
+        enabled = monitoring_enabled()
+        policies = POLICIES if enabled else frozenset()
+        metrics: set[str] = set()
+        if enabled and self.log_metrics_enabled:
+            metrics.update(LOG_METRICS)
+        else:
+            policies = policies - LOG_POLICY_NAMES
+        if enabled and monitoring_flag("ENABLE_WORKFLOW_DISPATCH", "false"):
             from setup.runtime_monitoring import manifest
 
             runtime = manifest(
@@ -78,13 +77,6 @@ class ObservabilityContract:
         }
 
 
-def _boolean(name: str, default: str) -> bool:
-    value = os.getenv(name, default).lower()
-    if value not in {"true", "false"}:
-        raise ValueError(f"{name} must be true or false")
-    return value == "true"
-
-
 def from_environment() -> ObservabilityContract:
     contract = ObservabilityContract(
         alignment_seconds=int(os.getenv("MONITORING_ALIGNMENT_SECONDS", "300")),
@@ -96,9 +88,9 @@ def from_environment() -> ObservabilityContract:
         alloydb_cpu_threshold_percent=int(
             os.getenv("MONITORING_ALLOYDB_CPU_THRESHOLD", "70")
         ),
-        uptime_enabled=_boolean("ENABLE_UPTIME_CHECK", "false"),
-        log_metrics_enabled=_boolean("ENABLE_LOG_METRICS", "true"),
-        notification_channels_required=_boolean(
+        uptime_enabled=monitoring_flag("ENABLE_UPTIME_CHECK", "false"),
+        log_metrics_enabled=monitoring_flag("ENABLE_LOG_METRICS", "true"),
+        notification_channels_required=monitoring_flag(
             "MONITORING_REQUIRE_NOTIFICATION_CHANNELS", "false"
         ),
     )

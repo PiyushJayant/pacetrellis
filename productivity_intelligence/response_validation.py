@@ -72,19 +72,3 @@ def validate_visible_response(agent_name: str, response: str) -> list[str]:
         if not re.search(r"(?mi)^[ \t]*Tags:[ \t]*\S", response):
             violations.append("created note response is missing a normalized tag value")
     return violations
-
-
-def validate_action_fidelity(
-    requested: dict[str, object],
-    confirmed: dict[str, object],
-) -> list[str]:
-    """Return requested material fields absent from a confirmed mutation."""
-
-    violations: list[str] = []
-    for field, value in requested.items():
-        if value is None or value == "":
-            continue
-        confirmed_value = confirmed.get(field)
-        if confirmed_value is None or confirmed_value == "":
-            violations.append(f"confirmed action dropped requested field: {field}")
-    return violations

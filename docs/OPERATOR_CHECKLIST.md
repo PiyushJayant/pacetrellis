@@ -1,29 +1,68 @@
-# Phase 11 operator checklist
+# Live operations checklist
 
-**Phase 11 is locked pending independent review and live authorization.** All services must remain suspended. No live action, authentication, provider read, drill, invitation, traffic change or spending is authorized. Follow [the plan](IMPLEMENTATION_PHASES.md) and record the decision in [release readiness](RELEASE_READINESS.md).
+**[Live operations are on hold](RELEASE_READINESS.md).** These checks apply only during separately authorized work. They do not grant permission to authenticate, spend, perform a provider read or change infrastructure.
 
 ## Before opening a window
 
-1. Require every [offline release gate](PHASE_10_RELEASE_SHUTDOWN.md#offline-acceptance) and a recorded offline decision. Before any live work, independently review and sign the exact candidate, scope, action list and cleanup plan. The [single-maintainer decision](IMPLEMENTATION_PHASES.md#single-maintainer-review-for-pr-15) covers PR #15 offline only.
+1. Require [offline acceptance](RELEASE_ACCEPTANCE.md) and a recorded decision. Independently review and sign the exact candidate, scope, action list and cleanup plan. Obtain separate written approval to open the live window.
 2. Obtain separate written approval from the project owner and FinOps reviewer for each exact operation. Name the project, region, environment, resources, operator, clean commit, UTC start and end, currency, incremental spend cap, observation interval, stop threshold, rollback and immediate cleanup authority. No project substitution. Billing enablement needs its own decision.
 3. Set a hard UTC deadline before the window ends. Reserve time and budget for shutdown. Name a cleanup owner, a billing-disablement operator with access independent of the runner, an escalation owner and an independent verifier. Ensure a zero-spend emergency operation record is available for the actual shutdown configuration. Billing alerts cannot enforce a cap.
-4. Use the [action matrix and independent operation records](PHASE_5_AUTH_CONTROLS.md). Billing-dependent actions use `setup/phase5.sh`. Emergency suspension and cost inspection use [separate zero-spend checks](SHUTDOWN.md). Keep all approval material and credentials outside deployment configuration. A guard cannot replace least-privilege IAM.
+4. Use the [action matrix and independent operation records](CLOUD_AUTHORIZATION.md). Billing-dependent actions use `setup/cloud_operations.sh`. Emergency suspension and cost inspection use [separate zero-spend checks](SHUTDOWN.md). Keep all approval material and credentials outside deployment configuration. A guard cannot replace least-privilege IAM.
+
+## Separate staging from production
+
+Start with the protected build and exact-commit checks. Confirm regional
+quotas, least-privilege credentials, independent recovery access and budget
+alerts before any database spend. Estimate costs for the database, read pool,
+network, storage, builds, logging, load tests and recovery drills.
+
+Use isolated staging and synthetic accounts for the following checks. Do
+not use production credentials or route production traffic. Recheck target,
+resource state and evidence freshness for each window. Renew authorization
+for every additional action or repeat.
+
+- Review networking, service identities, secret pins, key and backup policy,
+  optional perimeter enforcement and read-pool cost. Attest each image.
+- Rehearse the [installation or upgrade](RELEASE_AND_RECOVERY.md#first-installation-and-upgrades)
+  with real managed extensions, correct embedding dimensions, semantic ranking,
+  bounded reporting and prior-client compatibility. Apply SQL before the
+  corresponding Toolboxes, routines and jobs.
+- Test registration restrictions, supported browser accessibility, all four
+  specialists, five staging reads and the [console journey](CONSOLE.md).
+  Require every case in the [evaluation manifest](EVALUATION.md) to pass
+  `python -m setup.evaluate_contracts --results FILE`. Review the actual
+  grounding, refusals, final answers, usage and latency independently.
+  Check a known personal task completion through chat and the reporting
+  procedure, including the expected cohort and synthetic exclusion.
+- Verify maintenance, erasure, alert delivery and [load](MONITORING_AND_LOAD_VALIDATION.md#load-profiles-and-cleanup).
+  Test worker retries, throttling, redelivery and drain only under a distinct
+  authorization. Leave unvalidated features disabled.
+- Approve failover on a suitable regional test instance and an
+  [out-of-place restore](RELEASE_AND_RECOVERY.md#point-in-time-restore)
+  separately. Remove each run's temporary resources under approved cleanup
+  authority and verify their absence.
+
+Keep production unchanged until staging passes, cleanup is verified and a
+new production window is authorized. Recheck build, target, access, budget
+and compatibility against production. Rehearse rollback before deploying
+a candidate without ordinary traffic. Use only production-bound measurements
+for release. Stop if data isolation cannot be demonstrated.
 
 ## Review by owner
 
 | Responsible operator | Evidence before continuing | Stop and recover |
 |---|---|---|
-| Release engineer | Reviewed clean SHA, successful exact-commit CI, dependency and secret scans, four inspected immutable images and release manifest. Obtain protected build records and baseline and change digests independently. | Reject mutable tags, unknown origin, digest drift or an upgrade without a known baseline. Use the [separate first-install procedure](PHASE_10_RELEASE_SHUTDOWN.md#first-installation-and-upgrades) only after proving absence. Preserve the previous version. |
+| Release engineer | Reviewed clean SHA, successful exact-commit CI, dependency and secret scans, four inspected immutable images and release manifest. Obtain protected build records and baseline and change digests independently. | Reject mutable tags, unknown origin, digest drift or an upgrade without a known baseline. Use the [separate first-install procedure](RELEASE_AND_RECOVERY.md#first-installation-and-upgrades) only after proving absence. Preserve the previous version. |
 | Cloud owner | Written authorization, target identity and cost limits, protected environment, private ingress, least-privilege app, worker and maintenance accounts. Verify authenticated cross-service denials. | Stop for project mismatch, unintended public access, billing drift or excessive grants. Keep the gate closed. |
-| Database and privacy owners | Rehearse a clean schema through 0038 and populated upgrades from 0022 and 0034 out of place. Verify checksums, empty replay, grants, vector operations and erasure tombstones. Snapshot reporting DDL and each service version. | Abort on drift or unsupported extension. Freeze writes, restore out of place and reconcile memberships, erasures, task and event decisions, job generations and receipts before serving. |
+| Database and privacy owners | Rehearse clean installation and [supported upgrades](RELEASE_ACCEPTANCE.md#acceptance-by-capability) out of place. Verify checksums, empty replay, grants, vector operations and erasure tombstones. Snapshot reporting DDL and each service version. | Abort on drift or unsupported extension. Freeze writes, restore out of place and reconcile memberships, erasures, task and event decisions, job generations and receipts before serving. |
 | Identity and product owners | Exercise [invitation, login, refresh and revocation](IDENTITY.md) with approved synthetic users. Repeat the Kolkata learner journey with exact approval and a lost response. Verify legacy source zones, cross-tenant denial, quota holds and delayed usage. | Stop on disclosure, stale access, duplicate writes, orphan grants or unreviewed spend. Disable the affected path, revoke access and reconcile pending state. |
-| Data engineer | Start with federated reporting. Use approved, isolated fixtures with exactly 1M or 10M supported personal events in the selected period. Compare the seed inventory with report counts. Validate subject boundaries, query ceilings and routine rollback. | Stop for mismatched counts, wrong contract, stale reconciliation or excess latency. Restore the approved prior routine and keep CDC disabled. Monitor retained WAL if a separately approved stream exists. |
-| Reliability engineer | Prove duplicate and crash recovery, worker isolation, controlled queue replay, budget enforcement, alert delivery and [redaction](TELEMETRY.md). Bind five authenticated probe reads and load evidence to the candidate. Record independent restore operation, source, target, elapsed recovery and data loss. | Pause scheduler first, then queue. Drain workers and reconcile leases. Reject incomplete evidence, failed smoke, stale restore, RTO above 900 seconds or RPO above 300 seconds. Stricter configured limits apply. |
-| Change approver | Review [stage evidence](ROLLOUT.md) for each step. Record actual observed canary windows, incident count and decision. | Verify the exact 0 → 5 → 25 → 100 progression and prior split at each gate. Halt on drift or regressions. Review a separate rollback plan per affected component. A traffic reversal leaves schema, stored effects, queues and other services unchanged. |
+| Data engineer | Start with federated reporting. Use the approved, isolated [load profile](MONITORING_AND_LOAD_VALIDATION.md#load-profiles-and-cleanup). Compare the seed inventory with report counts. Validate subject boundaries, query ceilings and routine rollback. | Stop for mismatched counts, wrong contract, stale reconciliation or excess latency. Restore the approved prior routine and keep CDC disabled. Monitor retained WAL if a separately approved stream exists. |
+| Reliability engineer | Prove duplicate and crash recovery, worker isolation, controlled queue replay, budget enforcement, alert delivery and [redaction](TELEMETRY.md). Bind five authenticated probe reads and load evidence to the candidate. Record independent restore operation, source, target, elapsed recovery and data loss. | Pause scheduler first, then queue. Drain workers and reconcile leases. Reject incomplete evidence, failed smoke or a restore outside the [recovery limits](RELEASE_AND_RECOVERY.md#point-in-time-restore). |
+| Change approver | Review [stage evidence](ROLLOUT.md) for each step. Record actual observed canary windows, incident count and decision. | Verify the expected traffic progression and prior split at each gate. Halt on drift or regressions. Review a separate rollback plan per affected component. A traffic reversal leaves schema, stored effects, queues and other services unchanged. |
 | Cloud owner at window close | Record paused schedules and queue, no unfinished jobs, drained workers, stopped primary and read pool, zero service minima and actual instance counts. Account for retained storage and replication. Obtain independent billing-disablement readback. | If shutdown cannot be verified, escalate immediately to the named operator. Keep writers and traffic gated. Record exceptions and repair evidence before requesting another window. |
 
 ## Evidence and closeout
 
-Use [the measurement worksheet](PHASE_9_MONITORING_EVIDENCE.md#measurement-worksheet) and [load inventory](PHASE_9_MONITORING_EVIDENCE.md#independent-owner-inventory-and-promotion-checks) for owner scope, profile limits and independent cleanup. A matching report total cannot establish the physical ledger size or bytes scanned. Record query job IDs and cost independently.
+Use [the measurement worksheet](MONITORING_AND_LOAD_VALIDATION.md#measurement-worksheet) and [load inventory](MONITORING_AND_LOAD_VALIDATION.md#independent-owner-inventory-and-promotion-checks) for owner scope, profile limits and independent cleanup. A matching report total cannot establish the physical ledger size or bytes scanned. Record query job IDs and cost independently.
 
-Stop at the earliest of a failed check, the spend threshold, approval expiry or the shutdown deadline. Follow [verified suspension](SHUTDOWN.md) on success, failure or interruption. Preserve the incident record for any uncertain response. Assign delayed billing review and retained-resource follow-up before requesting another window. Never use [full teardown](TEARDOWN_INVENTORY.md) to remove temporary fixtures.
+Stop at the earliest of a failed check, the spend threshold, approval expiry or the shutdown deadline. Remove only verified run-owned fixtures, test users and temporary resources. Check for residuals and record actual spend. Follow [verified suspension](SHUTDOWN.md) on success, failure or interruption. Preserve the incident record for any uncertain response. Assign delayed billing review and retained-resource follow-up before requesting another window. Never use [full teardown](TEARDOWN_INVENTORY.md) to remove temporary fixtures.

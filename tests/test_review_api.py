@@ -2,12 +2,10 @@
 
 import asyncio
 from dataclasses import replace
-from unittest.mock import AsyncMock, call
+from unittest.mock import call
 from uuid import uuid4
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 from test_preference_retrieval import root
 
 from productivity_intelligence import review_api as api
@@ -33,15 +31,8 @@ DONE = {
 
 
 @pytest.fixture
-def service(monkeypatch):
-    app = FastAPI()
-    app.include_router(api.router)
-    store = AsyncMock(return_value=PENDING)
-    monkeypatch.setattr(api, "execute", store)
-    config = replace(api.settings, app_mode="full", auth_mode="identity_platform")
-    monkeypatch.setattr(api, "settings", config)
-    with identity_scope(OWNER), TestClient(app) as client:
-        yield client, store
+def service(command_service):
+    return command_service(api, OWNER, response=PENDING)
 
 
 def test_explicit_lifecycle_and_idle_refresh(service):
@@ -143,7 +134,8 @@ def test_untrusted_results_are_never_returned(service, result):
 def test_authenticated_supervisor_gets_read_only_aggregate_evidence(service, monkeypatch):
     _, store = service
     assert api.read_goal_review not in root(monkeypatch, "full", "disabled").tools
-    assert api.read_goal_review not in root(monkeypatch, "prototype", "identity_platform").tools
+    analytics = root(monkeypatch, "analytics_only", "identity_platform")
+    assert api.read_goal_review not in analytics.tools
     agent = root(monkeypatch, "full", "identity_platform")
     assert api.read_goal_review in agent.tools
     assert api.advance_review not in agent.tools and api.cancel_review not in agent.tools

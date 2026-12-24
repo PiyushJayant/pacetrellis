@@ -1,4 +1,4 @@
-"""Create the local single-source .env with strong independent database secrets."""
+"""Create the private deployment .env with strong independent database secrets."""
 
 from __future__ import annotations
 
@@ -34,16 +34,16 @@ def initialize(
 
     output: list[str] = []
     for line in template.read_text(encoding="utf-8").splitlines():
-        if line.startswith("GOOGLE_CLOUD_PROJECT="):
-            output.append(f"GOOGLE_CLOUD_PROJECT={project_id}")
+        key = line.partition("=")[0]
+        if key in {"GOOGLE_CLOUD_PROJECT", "IDENTITY_PLATFORM_PROJECT_ID"}:
+            output.append(f"{key}={project_id}")
             continue
-        key = line.split("=", 1)[0] if "=" in line else ""
         if key in SECRET_KEYS:
             output.append(f"{key}={secrets.token_urlsafe(36)}")
             continue
         output.append(line)
 
-    target.write_text("\n".join(output) + "\n", encoding="utf-8")
+    target.write_text("\n".join(output) + "\n", encoding="utf-8", newline="\n")
     if os.name != "nt":
         target.chmod(0o600)
     return target
@@ -66,7 +66,7 @@ def rotate_secret(key: str, *, target: Path = TARGET) -> Path:
             output.append(line)
     if not replaced:
         raise ValueError(f"{key} is missing from {target}")
-    target.write_text("\n".join(output) + "\n", encoding="utf-8")
+    target.write_text("\n".join(output) + "\n", encoding="utf-8", newline="\n")
     if os.name != "nt":
         target.chmod(0o600)
     return target
@@ -78,7 +78,7 @@ def sync_missing(*, template: Path = TEMPLATE, target: Path = TARGET) -> Path:
         raise FileNotFoundError(f"{target} does not exist; initialize it first")
     current = target.read_text(encoding="utf-8").splitlines()
     existing = {
-        line.split("=", 1)[0]
+        line.partition("=")[0]: line.partition("=")[2]
         for line in current
         if line and not line.lstrip().startswith("#") and "=" in line
     }
@@ -89,11 +89,14 @@ def sync_missing(*, template: Path = TEMPLATE, target: Path = TARGET) -> Path:
         key = line.split("=", 1)[0]
         if key in existing:
             continue
-        additions.append(
-            f"{key}={secrets.token_urlsafe(36)}" if key in SECRET_KEYS else line
-        )
+        if key in SECRET_KEYS:
+            line = f"{key}={secrets.token_urlsafe(36)}"
+        elif key == "IDENTITY_PLATFORM_PROJECT_ID" and existing.get("GOOGLE_CLOUD_PROJECT"):
+            line = f"{key}={existing['GOOGLE_CLOUD_PROJECT']}"
+        additions.append(line)
     if additions:
-        target.write_text("\n".join(current + [""] + additions) + "\n", encoding="utf-8")
+        content = "\n".join(current + [""] + additions) + "\n"
+        target.write_text(content, encoding="utf-8", newline="\n")
     if os.name != "nt":
         target.chmod(0o600)
     return target

@@ -100,7 +100,7 @@ def test_root_receives_untrusted_sources_and_cannot_enable_embedding_or_write(se
     monkeypatch.setenv("ENABLE_CONTEXT_EMBEDDINGS", "true")
     tool = api.search_note_evidence
     assert tool not in root(monkeypatch, "full", "disabled").tools
-    assert tool not in root(monkeypatch, "prototype", "identity_platform").tools
+    assert tool not in root(monkeypatch, "analytics_only", "identity_platform").tools
     agent = root(monkeypatch, "full", "identity_platform")
     assert tool in agent.tools and "untrusted data" in agent.instruction
     assert list(inspect.signature(tool).parameters) == ["query"]

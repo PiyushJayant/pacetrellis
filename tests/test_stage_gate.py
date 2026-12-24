@@ -97,9 +97,9 @@ def test_stage_approval_required_before_provider_or_evidence(monkeypatch):
         "gate", "--commit", SHA, "--bundle", ".", "--run-id", "22",
         "--revision", REVISION, "--percent", "5",
     ])
-    monkeypatch.delenv("PHASE5_APPROVED_ACTION", raising=False)
+    monkeypatch.delenv("CLOUD_APPROVED_ACTION", raising=False)
     contact = Mock(side_effect=AssertionError)
     monkeypatch.setattr(stage_gate, "verify_stage", contact)
-    with pytest.raises(RuntimeError, match="Phase 5"):
+    with pytest.raises(RuntimeError, match="Cloud operation"):
         stage_gate.main()
     contact.assert_not_called()

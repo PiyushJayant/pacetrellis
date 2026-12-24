@@ -66,13 +66,13 @@ jobs:
           scratch="$(mktemp -d "${RUNNER_TEMP:?}/pytest.XXXXXXXX")"
           trap 'rm -rf -- "$scratch"' EXIT
           python -m pytest -ra --basetemp "$scratch/tests" -p setup.ci_pytest
-      - name: Build offline Phase 3 delivery evidence
-        run: python -m setup.phase3_validate --evidence phase3-evidence.json
-      - name: Publish Phase 3 delivery evidence
+      - name: Build offline release evidence
+        run: python -m setup.offline_release_checks --evidence offline-release-evidence.json
+      - name: Publish offline release evidence
         uses: actions/upload-artifact@v6
         with:
-          name: phase3-delivery-evidence
-          path: phase3-evidence.json
+          name: offline-release-evidence
+          path: offline-release-evidence.json
           if-no-files-found: error
           retention-days: 30
       - name: Validate deterministic agent evaluation manifest

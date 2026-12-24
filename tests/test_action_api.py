@@ -3,12 +3,9 @@
 import asyncio
 from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 from google.adk.agents import LlmAgent
 from google.adk.models.base_llm import BaseLlm
 from google.adk.models.llm_response import LlmResponse
@@ -29,15 +26,8 @@ PENDING = {
 
 
 @pytest.fixture
-def service(monkeypatch):
-    app = FastAPI()
-    app.include_router(api.router)
-    store = AsyncMock(return_value=PENDING)
-    monkeypatch.setattr(api, "execute", store)
-    config = replace(api.settings, app_mode="full", auth_mode="identity_platform")
-    monkeypatch.setattr(api, "settings", config)
-    with identity_scope(USER), TestClient(app) as client:
-        yield client, store
+def service(command_service):
+    return command_service(api, USER, response=PENDING)
 
 
 def invoke(name, args):

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import uuid
 from contextlib import closing
 from typing import Any, Never, cast
@@ -12,6 +11,7 @@ from typing import Any, Never, cast
 from google.cloud.alloydb.connector import Connector, IPTypes
 
 from productivity_intelligence.tokenization import subject_token, tenant_token
+from setup.env_values import bounded_integer, required
 from setup.job_guard import approved_instance_uri
 
 STATE_TABLES = frozenset({
@@ -19,23 +19,6 @@ STATE_TABLES = frozenset({
     "quota_receipts", "quota_days", "scoped_memories", "watch_inbox", "chat_state",
     "chat_artifacts", "chat_events", "chat_sessions",
 })
-
-
-def required(name: str) -> str:
-    value = os.getenv(name, "").strip()
-    if not value:
-        raise ValueError(f"{name} is required")
-    return value
-
-
-def bounded_integer(name: str, minimum: int, maximum: int) -> int:
-    try:
-        value = int(required(name))
-    except ValueError as error:
-        raise ValueError(f"{name} must be an integer") from error
-    if not minimum <= value <= maximum:
-        raise ValueError(f"{name} must be between {minimum} and {maximum}")
-    return value
 
 
 def _connect(connector: Connector, target: str):

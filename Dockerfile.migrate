@@ -7,6 +7,5 @@ COPY setup ./setup
 COPY productivity_intelligence/__init__.py ./productivity_intelligence/__init__.py
 COPY productivity_intelligence/tokenization.py ./productivity_intelligence/tokenization.py
 
-WORKDIR /app
 ENTRYPOINT ["python"]
 CMD ["-m", "setup.migrate"]

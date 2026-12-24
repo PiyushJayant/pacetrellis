@@ -210,7 +210,7 @@ def test_untrusted_revocation_metadata_denies_access(monkeypatch, metadata):
 
 
 @pytest.mark.parametrize("mode,app,key", [
-    ("disabled", "full", "key"), ("identity_platform", "prototype", "key"),
+    ("disabled", "full", "key"), ("identity_platform", "analytics_only", "key"),
     ("identity_platform", "full", ""),
 ])
 def test_claim_updates_require_password_exchange_mode(monkeypatch, mode, app, key):

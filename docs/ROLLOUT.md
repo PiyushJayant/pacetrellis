@@ -1,10 +1,10 @@
 # Offline rollout and component recovery
 
-**HOLD.** Keep services suspended and Phase 11 locked. Live actions require separate independent approval. Every stage requires a [reviewed operation](PHASE_5_AUTH_CONTROLS.md#operation-records), the [owner inventory and cleanup receipt](PHASE_9_MONITORING_EVIDENCE.md#independent-owner-inventory-and-promotion-checks), and a fresh decision for the exact build and percentage.
+**[Live rollout is on hold](RELEASE_READINESS.md).** Every stage requires a [reviewed operation](CLOUD_AUTHORIZATION.md#operation-records), the [owner inventory and cleanup receipt](MONITORING_AND_LOAD_VALIDATION.md#independent-owner-inventory-and-promotion-checks), and a fresh decision for the exact build and percentage.
 
-Use [setup.rollout](../setup/rollout.py) to review one assistant traffic step or one component rollback. It reads local files and nonsecret environment settings. There is no apply mode. Every result includes `execution_authorized=false`, `cloud_accessed=false` and `requires_phase5_approval=true`. Keep the billing gate closed.
+Use [setup.rollout](../setup/rollout.py) to review one assistant traffic step or one component rollback. It reads local files and nonsecret environment settings. There is no apply mode. Every result includes `execution_authorized=false`, `cloud_accessed=false` and `requires_cloud_approval=true`. Keep the billing gate closed.
 
-The production entry point accepts one independently approved stage at a time. After separate authorization, the form is `bash setup/phase5.sh runtime-promote BUNDLE BUILD_RUN_ID PERCENT`. The stage must be 5, 25 or 100, starting from 0, 5 or 25 respectively. The [stage gate](../setup/stage_gate.py) calls the same planner, checks the serving generation, readiness, candidate tag, both digests and exact traffic split before and after smoke, and checks the new split after the update. Only the candidate and approved baseline may have routes, including zero-percent tags. The candidate tag is required. The rollback tag must point to the approved baseline and may be absent only before the first 5% step. Reconcile stale tags from another release under separate approval before staging. Preserve the prior revision and its recovery evidence. A failed postcheck means traffic may have moved. Stop, inspect and reconcile before any further operation. There is no cross-command transactional lock, so allow only one traffic writer.
+The production entry point accepts one independently approved stage at a time. After separate authorization, the form is `bash setup/cloud_operations.sh runtime-promote BUNDLE BUILD_RUN_ID PERCENT`. The stage must be 5, 25 or 100, starting from 0, 5 or 25 respectively. The [stage gate](../setup/stage_gate.py) calls the same planner, checks the serving generation, readiness, candidate tag, both digests and exact traffic split before and after smoke, and checks the new split after the update. Only the candidate and approved baseline may have routes, including zero-percent tags. The candidate tag is required. The rollback tag must point to the approved baseline and may be absent only before the first 5% step. Reconcile stale tags from another release under separate approval before staging. Preserve the prior revision and its recovery evidence. A failed postcheck means traffic may have moved. Stop, inspect and reconcile before any further operation. There is no cross-command transactional lock, so allow only one traffic writer.
 
 The protected workflow separates probe collection from promotion. Approval must cover the exact bytes of the two records, probe, restore, load and cleanup reports, the independent seed inventory and the selected stage. Obtain evidence before approving a change. Require a fresh approval and observation window for every next stage. Never derive the trusted hashes from workflow inputs.
 
@@ -39,7 +39,7 @@ Include the following build fields in the baseline and in a stage request. A rol
 
 | Field | Required value |
 |---|---|
-| `repository`, `workflow` | `PiyushJayant/productivity-intelligence-platform`, `.github/workflows/phase5-cloud-validation.yml` |
+| `repository`, `workflow` | `PiyushJayant/productivity-intelligence-platform`, `.github/workflows/cloud-validation.yml` |
 | `event`, `build_action`, `conclusion` | `workflow_dispatch`, `build` or `full`, `success` |
 | `run_id`, `release_sha` | Positive integer and full 40-character lowercase commit SHA |
 
@@ -70,7 +70,7 @@ The required progression is **0 → 5 → 25 → 100%**. Record the next `percen
 
 The initial 5% request has `windows: []`. The 100% request includes the 5% and 25% windows. All windows must end before or at their review timestamp. Use actual candidate measurements. Count any authorization leak, lost decision, duplicate effect, queue outage or budget violation as a critical incident.
 
-**Required thresholds** apply to each independently approved stage. Refresh probe and load evidence within one hour. Require a verified out-of-place restore within 30 days. The measured load run must span at least 30 seconds with peak concurrency of at least five and at least 100 successes out of at most 200 attempts. The default 20-sample diagnostic is insufficient. Require verified personal fixture activity of exactly 1M or 10M events, p95 at most 5 seconds, p99 at most 10 seconds and at most 1% failures. Stricter reported limits still apply. Each non-overlapping canary window must fall within the past hour and cover at least five minutes and 100 requests, with zero errors or incidents, p95 at most 2 seconds and p99 at most 5 seconds. Observe the final 100% stage independently.
+**Required thresholds** apply to each independently approved stage. Refresh probe and load evidence within one hour. Check the [restore age and recovery limits](RELEASE_AND_RECOVERY.md#point-in-time-restore) and [load qualification criteria](MONITORING_AND_LOAD_VALIDATION.md#load-profiles-and-cleanup). Apply any stricter approved limits. Each non-overlapping canary window must fall within the past hour and cover at least five minutes and 100 requests, with zero errors or incidents, p95 at most 2 seconds and p99 at most 5 seconds. Observe the final 100% stage independently.
 
 With the independently verified input values in the PowerShell session, review one step and check its exit status.
 
