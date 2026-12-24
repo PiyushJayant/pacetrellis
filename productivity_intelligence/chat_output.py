@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator
 
 from fastapi import Request
 
+from productivity_intelligence import config
 from productivity_intelligence.response_validation import REPLY_FAILURE, validate_visible_response
 
 _MAX_BYTES = 1024 * 1024  # Same bounded turn as the console.
@@ -16,17 +17,19 @@ _FAILURE = {
     "errorCode": "REPLY_UNAVAILABLE",
     "errorMessage": REPLY_FAILURE,
 }
+_ERROR_FIELDS = ("error", "errorCode", "errorMessage", "error_code", "error_message")
 
 
 def _checked_event(event: dict) -> dict:
-    if not isinstance(event, dict) or any(
-        event.get(key) for key in ("error", "errorCode", "errorMessage", "error_message")
-    ):
+    if not isinstance(event, dict) or any(event.get(key) for key in _ERROR_FIELDS):
         raise ValueError
     if event.get("partial"):
         # ADK follows deltas with a complete answer. Individual fragments
         # cannot be checked independently (e.g. a header split over tokens).
         return {"partial": True}
+    # The SDK can include truncated text and a finish reason without an error code.
+    if any(event.get(key) not in (None, "STOP") for key in ("finishReason", "finish_reason")):
+        raise ValueError
     content = event.get("content") or {}
     parts = content.get("parts") or []
     if not isinstance(parts, list) or any(not isinstance(p, dict) for p in parts):
@@ -46,9 +49,31 @@ def _encode(value: object, stream: bool) -> bytes:
     return b"data: " + body + b"\n\n" if stream else body
 
 
-async def _checked_body(chunks: AsyncIterator[bytes], stream: bool) -> AsyncIterator[bytes]:
+def _final_reply(event: dict) -> dict | None:
+    """Only the authenticated console's completed model text can reach the stream."""
+    content = event.get("content") or {}
+    parts = content.get("parts") or []
+    if content.get("role") != "model" or not any(p.get("text", "").strip() for p in parts):
+        return None
+    if any(
+        not isinstance(part.get("text"), str)
+        or any(key not in {"text", "thought", "thoughtSignature", "thought_signature"}
+               and value is not None for key, value in part.items())
+        for part in parts
+    ):
+        return None
+    reply: dict = {"content": {"role": "model", "parts": [{"text": p["text"]} for p in parts]}}
+    if "partial" in event:
+        reply["partial"] = False
+    return reply
+
+
+async def _checked_body(
+    chunks: AsyncIterator[bytes], stream: bool, *, console: bool = True,
+) -> AsyncIterator[bytes]:
     pending = bytearray()
     size = 0
+    answer = None
     try:
         async for chunk in chunks:
             size += len(chunk)
@@ -65,10 +90,20 @@ async def _checked_body(chunks: AsyncIterator[bytes], stream: bool) -> AsyncIter
                     line[5:] for line in frame.splitlines() if line.startswith(b"data:")
                 )
                 if data:
-                    yield _encode(_checked_event(json.loads(data)), True)
+                    # A subsequent delta or tool call invalidates an earlier answer.
+                    # Publish only the last complete reply once framing is verified.
+                    event = _checked_event(json.loads(data))
+                    if not console:
+                        yield _encode(event, True)
+                        continue
+                    answer = _final_reply(event)
+                    if answer is None:
+                        yield _encode({"partial": True}, True)
         if stream:
-            if pending.strip() or not size:
+            if pending.strip() or not size or (console and answer is None):
                 raise ValueError
+            if answer is not None:
+                yield _encode(answer, True)
         else:
             events = json.loads(pending)
             if not isinstance(events, list) or not events:
@@ -86,5 +121,8 @@ async def chat_output_middleware(request: Request, call_next):
         # call_next returns a streaming response for both ADK transports.
         if "content-length" in response.headers:
             del response.headers["content-length"]
-        response.body_iterator = _checked_body(response.body_iterator, path == "/run_sse")
+        response.body_iterator = _checked_body(
+            response.body_iterator, path == "/run_sse",
+            console=config.settings.auth_mode == "identity_platform",
+        )
     return response

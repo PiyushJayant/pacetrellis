@@ -239,13 +239,23 @@
             .map(line => line.slice(5)).join('\n');
           if (!data) continue;
           const event = JSON.parse(data);
-          if (event.error || event.errorCode || event.errorMessage) throw interrupted;
+          if (event.error || event.errorCode || event.errorMessage ||
+              event.error_code || event.error_message) throw interrupted;
+          // The HTTP filter replaces model deltas with content-free progress markers.
+          // A marker starts a new reply even if the stream ends before its final text.
+          reply = '';
+          if (event.partial) {
+            notice('Receiving reply…');
+            continue;
+          }
+          if ([event.finishReason, event.finish_reason].some(reason =>
+              reason != null && reason !== 'STOP')) throw interrupted;
           const parts = event.content?.parts;
           if (event.content?.role !== 'model' || !Array.isArray(parts)) continue;
           notice('Receiving reply…');
-          reply = '';
-          if (event.partial || parts.some(p => p.functionCall || p.functionResponse ||
-              p.executableCode || p.codeExecutionResult)) continue;
+          if (parts.some(p => p.functionCall || p.functionResponse ||
+              p.executableCode || p.codeExecutionResult || p.function_call ||
+              p.function_response || p.executable_code || p.code_execution_result)) continue;
           reply = parts.filter(p => !p.thought && typeof p.text === 'string')
             .map(p => p.text).join('').trim();
         }

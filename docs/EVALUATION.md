@@ -19,7 +19,12 @@ The [response validator](../productivity_intelligence/response_validation.py)
 rejects recognized internal IDs, function calls, transfer prose, tracebacks,
 authentication headers, SQL errors, raw UTC timestamps and empty labelled fields.
 The [HTTP filter](../productivity_intelligence/chat_output.py) checks visible
-text on `/run` and `/run_sse`. Partial text produces progress markers.
+text on `/run` and `/run_sse`. The authenticated stream emits progress markers
+for partial and tool events. It withholds the last complete model answer until
+the stream closes cleanly, then returns only model text and the completion flag
+when present. A trailing partial, tool event, provider error or malformed frame
+invalidates any earlier answer. Reject explicit finish reasons other than `STOP`,
+including truncated text at the token limit. Local ADK development retains tool envelopes.
 If validation fails, verify any attempted write before retrying with the same
 [operation key](PERSISTENT_RUNTIME.md). A reply failure can follow a committed
 write. Review free-form content separately because the filters recognize

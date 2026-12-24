@@ -164,6 +164,47 @@ def test_chat_rejects_unsafe_final_model_text(monkeypatch):
     assert len(unsafe_chat_responses(monkeypatch)) == 3
 
 
+def test_authenticated_stream_publishes_only_the_last_complete_model_answer():
+    import asyncio
+
+    from productivity_intelligence.chat_output import _checked_body
+
+    async def read(*events, console=True):
+        async def body():
+            for event in events:
+                yield b"data: " + json.dumps(event).encode() + b"\n\n"
+
+        return [
+            json.loads(chunk[6:])
+            async for chunk in _checked_body(body(), True, console=console)
+        ]
+
+    previous = {"content": {"role": "model", "parts": [{"text": "premature canary"}]}}
+    tool = {"content": {"role": "model", "parts": [
+        {"functionCall": {"name": "canary"}}, {"text": "tool canary"},
+    ]}}
+    final = {
+        "invocationId": "canary", "actions": {"stateDelta": {"private": "canary"}},
+        "partial": False, "finishReason": "STOP", "content": {"role": "model", "parts": [
+            {"text": "answer", "thoughtSignature": "canary"},
+        ]},
+    }
+    assert asyncio.run(read(previous, tool, final)) == [
+        {"partial": True},
+        {"partial": False, "content": {"role": "model", "parts": [{"text": "answer"}]}},
+    ]
+    # Local ADK development still consumes its native tool envelopes.
+    assert asyncio.run(read(tool, console=False)) == [tool]
+    for last in (
+        {"partial": True}, tool, {"error_code": "canary"}, {"error_message": "canary"},
+        previous | {"finish_reason": "MAX_TOKENS"}, previous | {"finishReason": "SAFETY"},
+        {"content": {"role": "model", "parts": [{"thought": True, "text": "canary"}]}},
+    ):
+        events = asyncio.run(read(previous, last))
+        assert events[-1] == {"errorCode": "REPLY_UNAVAILABLE", "errorMessage": REPLY_FAILURE}
+        assert "canary" not in str(events)
+
+
 def test_chat_filter_handles_arbitrary_sse_chunks_and_invalid_or_oversized_input():
     import asyncio
 

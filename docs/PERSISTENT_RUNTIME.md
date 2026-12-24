@@ -18,6 +18,9 @@ append order even when timestamps tie or revision numbers have gaps.
 
 App state stays private to the membership. Each session uses a revision marker and unique event IDs. Re-read on conflict. An old handle cannot append to a recreated session. [Artifacts](../productivity_intelligence/artifact_store.py) accept text or inline data with a MIME type up to 512 KiB of serialized part data. A `user:` filename shares data only across sessions within the membership.
 
+Provider errors and unsafe model text become a generic reply failure on
+append and on history reads. Reconcile any attempted write before retrying.
+
 After 720 elapsed hours of inactivity, session reads exclude expired state.
 Use a fresh session ID. Artifact versions expire independently from their
 creation times. A younger artifact under an expired session remains readable

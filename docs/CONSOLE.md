@@ -41,7 +41,9 @@ and [reporting](REPORTING.md) for the underlying API contracts.
 - Use **Send** or **Ctrl/⌘ + Enter** to start a turn. The browser creates
   the chat session under the authenticated user and sends `POST /run_sse`.
   It limits the stream to 120 seconds and 1 MiB, then refreshes the inbox
-  after a complete answer. The operation key protects supported creates.
+  after a complete answer. A progress marker after an earlier answer requires
+  a fresh final answer. If the stream ends there, the console keeps the draft
+  and retry key and displays an interruption. The operation key protects supported creates.
   A repeated turn can still consume model usage.
 - Approval dialogs initially focus **Go back**. Closing sends no decision.
   Check that the returned ID, action and state match what was displayed.
@@ -78,11 +80,18 @@ and revocation, including replay of a captured query.
 and queries synthetic activity through federation. It is a live operation
 and remains locked under Phase 11.
 
+The conversation check requires the expected tool call, its matching result
+and a separate final model answer. The note title must match the run in
+the retrieved rows and the answer must include its marker. The analytics
+result must be scoped to the caller. Intermediate text, hidden thoughts
+and truncated output cannot prove success. Offline fixtures cover these checks.
+
 The smoke test registers a unique title or session ID before sending each write.
 If a creation reply is lost, only one exact title match in a caller-scoped
 lookup permits deletion. Missing or ambiguous matches leave cleanup unconfirmed.
-Every task, note and event deletion must return exactly one matching positive
-ID. An empty list can indicate revoked access or pagination. It cannot prove
+Require exactly one matching positive ID in update, readback and delete results.
+Check distinct completion and deletion activity for the same synthetic task,
+tenant and subject. An empty list can indicate revoked access or pagination. It cannot prove
 absence. A lost session creation response still triggers cleanup of the
 run-specific URL. An explicit HTTP 409 conflict fails the smoke and preserves
 the pre-existing session. Unknown cleanup fails the run, retains the sanitized primary

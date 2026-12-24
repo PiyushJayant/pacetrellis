@@ -61,11 +61,20 @@ def test_append_round_trips_adk_events_and_temp_keys_remain_invocation_local(sto
     assert execute.await_args.args[1]["version"] == 8
 
 
-def test_unsafe_model_text_cannot_be_replayed_from_session_history(store):
-    service, execute = store
-    event = Event(author="assistant", content=types.Content(
+@pytest.mark.parametrize("event", [
+    Event(author="assistant", content=types.Content(
         role="model", parts=[types.Part(text="Authoriz"), types.Part(text="ation: Bearer canary")],
-    ))
+    )),
+    Event(author="assistant", error_code="canary"),
+    Event(author="assistant", finish_reason=types.FinishReason.MAX_TOKENS, content=types.Content(
+        role="model", parts=[types.Part(text="truncated canary")],
+    )),
+    Event(author="assistant", error_message="provider error canary", content=types.Content(
+        role="model", parts=[types.Part(text="success canary")],
+    )),
+])
+def test_unsafe_model_output_cannot_be_replayed_from_session_history(store, event):
+    service, execute = store
     execute.return_value = dict(ROW, events=[event.model_dump(mode="json")])
     session = asyncio.run(service.get_session(**ARGS))
     assert "canary" not in session.model_dump_json()

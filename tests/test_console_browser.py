@@ -619,6 +619,11 @@ def test_stream_rejects_partial_malformed_and_oversize_responses(tmp_path):
       stream(frame.trimEnd()),
       stream(frame + 'data: [broken]\n\n'),
       stream(frame.replace('{"content"', '{"partial":true,"content"')),
+      stream(frame + 'data: {"partial":true}\n\n'),
+      stream(frame + 'data: {"error_code":"private"}\n\n'),
+      stream(frame + 'data: {"error_message":"private"}\n\n'),
+      stream(frame.replace('{"content"', '{"finishReason":"MAX_TOKENS","content"')),
+      stream(frame.replace('{"text"', '{"function_call":{"name":"secret"},"text"')),
       stream(':' + 'x'.repeat(1024 * 1024) + '\n\n' + frame)
     ]) {
       routes['/run_sse'] = options => {
@@ -629,7 +634,7 @@ def test_stream_rejects_partial_malformed_and_oversize_responses(tmp_path):
       check(!el('reply').textContent && !el('notice').textContent.includes('private')
         && el('message').value, 'accepted an invalid stream');
     }
-    check(attempts.length === 5 && new Set(attempts).size === 1, 'unexpected retry keys');
+    check(attempts.length === 10 && new Set(attempts).size === 1, 'unexpected retry keys');
     window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted: true}));
     check(el('workspace').hidden && !el('message').value, 'page cache retained workspace');
     await signIn();

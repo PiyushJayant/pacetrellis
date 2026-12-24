@@ -59,12 +59,16 @@ def _mark(session: Session, row: dict) -> None:
 
 def _safe_history(event: Event) -> Event:
     """Protect session reads as well as replies, including pre-existing history."""
+    unsafe = bool(
+        event.error_code or event.error_message or event.finish_reason not in (None, "STOP")
+    )
     if event.content and event.content.role == "model":
         text = "".join(p.text or "" for p in event.content.parts or [] if not p.thought)
-        if text and validate_visible_response("", text):
-            return event.model_copy(update={
-                "content": None, "error_code": "REPLY_UNAVAILABLE", "error_message": REPLY_FAILURE,
-            })
+        unsafe = unsafe or bool(text and validate_visible_response("", text))
+    if unsafe:
+        return event.model_copy(update={
+            "content": None, "error_code": "REPLY_UNAVAILABLE", "error_message": REPLY_FAILURE,
+        })
     return event
 
 
