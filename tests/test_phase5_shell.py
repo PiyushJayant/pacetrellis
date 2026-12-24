@@ -172,7 +172,11 @@ def test_plan_paths_remain_offline(tmp_path, name, args):
 
 @pytest.mark.parametrize("action", ["suspend", "cost-status"])
 def test_shutdown_and_cost_inspection_still_require_project_access(tmp_path, action):
-    result, calls = invoke(tmp_path, "setup/deploy.sh", action, "ENABLE_BILLABLE_PHASE=false")
+    result, calls = invoke(
+        tmp_path, "setup/deploy.sh", action,
+        "ENABLE_BILLABLE_PHASE=false ENVIRONMENT=production COST_PROFILE=lean\n"
+        "validate_config() { exit 99; }",
+    )
     assert result.returncode == 92 and calls == ["project-access"]
 
 
@@ -227,6 +231,36 @@ def test_promotion_wrapper_checks_full_stage_shape_before_contact(tmp_path, bad)
         assert result.returncode == 0, result.stderr
         assert calls[-1] == "child fixture/deploy.sh runtime-promote . 22 25 true " \
             "test-project runtime-promote"
+
+
+@pytest.mark.parametrize("environment,profile", [
+    ("production", "demo"), ("production", "lean"), ("demo", "production"),
+    ("staging", "production"), ("production", "staging"), ("staging", "lean"),
+    ("Production", "production"), ("STAGING", "staging"), ("production", "Production"),
+    ("Staging", "demo"), ("production ", "demo"),
+])
+def test_private_profile_mismatch_stops_before_provider(tmp_path, environment, profile):
+    validators = COMMON[COMMON.index("require_boolean() {"):COMMON.index("preflight() {")]
+    result, calls = invoke(
+        tmp_path, "setup/phase5.sh", "provision",
+        validators + f"\nENVIRONMENT='{environment}' COST_PROFILE={profile}",
+    )
+    assert result.returncode and "ENVIRONMENT and COST_PROFILE" in result.stderr
+    assert not calls
+
+
+@pytest.mark.parametrize("environment,profile", [
+    ("production", "production"), ("staging", "staging"), ("demo", "demo"), ("demo", "lean"),
+])
+def test_matching_private_and_nonproduction_profiles(tmp_path, environment, profile):
+    start = COMMON.index("validate_release_profile() {")
+    check = COMMON[start:COMMON.index("validate_config() {")]
+    result, calls = invoke(
+        tmp_path, "setup/phase5.sh", "plan",
+        check + f"\nENVIRONMENT={environment} COST_PROFILE={profile}\nvalidate_release_profile",
+    )
+    assert result.returncode == 0, result.stderr
+    assert not any(command.startswith("gcloud ") for command in calls)
 
 
 @pytest.mark.parametrize("override", [
@@ -441,7 +475,9 @@ gcloud() {
     "run services describe")
       if [[ "$4" == toolbox ]]; then echo https://toolbox.run.app
       else
-        echo '{"metadata":{"name":"assistant"},"status":{"traffic":[
+        echo '{"metadata":{"name":"assistant","generation":3},
+          "status":{"observedGeneration":3,"conditions":[{"type":"Ready","status":"True"}],
+          "traffic":[
           {"revisionName":"assistant-001","percent":100}]}}'
       fi ;;
     "run deploy assistant")

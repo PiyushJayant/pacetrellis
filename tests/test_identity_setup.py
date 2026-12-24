@@ -78,6 +78,8 @@ def test_bootstrap_targets_exact_account_and_preserves_attributes(provider, monk
     ]
     result = identity_setup.configure(apply=True)
     assert result["validated"] and result["realm"] == realm
+    assert not result["registration_enforcement_verified"]
+    assert not result["public_signup_disabled"]
     assert "unrelated" not in str(result)
     first, update, verify = provider.post.call_args_list
     assert first == verify
@@ -195,8 +197,12 @@ def test_plan_and_closed_gate_never_touch_credentials(provider, monkeypatch):
 @pytest.mark.parametrize(("key", "value"), [
     ("BOOTSTRAP_IDP_SUBJECT", " padded"), ("BOOTSTRAP_IDP_SUBJECT", "x" * 129),
     ("IDENTITY_ROLE_CLAIM", "app_tenant_id"), ("IDENTITY_TENANT_CLAIM", "app_membership_id"),
+    ("IDENTITY_ROLE_CLAIM", "sub"), ("IDENTITY_TENANT_CLAIM", "auth_time"),
     ("IDENTITY_PLATFORM_TENANT_ID", "../realm"), ("IDENTITY_PLATFORM_PROJECT_ID", "bad/path"),
     ("IDENTITY_BEFORE_CREATE_URL", ""), ("IDENTITY_BEFORE_CREATE_URL", "http://example.invalid"),
+    ("IDENTITY_BEFORE_CREATE_URL", "https://invalid address"),
+    ("IDENTITY_BEFORE_CREATE_URL", "https://example.invalid:0"),
+    ("IDENTITY_BEFORE_CREATE_URL", "https://example.invalid/#fragment"),
     ("DEFAULT_TENANT_ID", "invalid"),
 ])
 def test_malformed_settings_rejected_before_provider_access(provider, monkeypatch, key, value):

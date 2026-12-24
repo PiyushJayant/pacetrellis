@@ -26,7 +26,40 @@ For each provider action, an independent reviewer approves one exact scope. Neit
 | `currency`, `spend_cap_minor`, `stop_at_minor` | Three-letter currency matching the budget. Positive integer minor units with the stop threshold at or below the cap. Use zero for both amounts for the separately approved `suspend` and `cost-status` paths. Those two actions require no billing activation. |
 | `rollback_target`, `cleanup_owner`, `cleanup_authority`, `billing_disablement_owner` | Named recovery target and accountable identities. An independent operator tracks spend, timeout, rollback and billing disablement. The guard does not meter spend or provide a watchdog. |
 
+### Identity resources
+
+For `assistant`, `bootstrap-assistant`, `deploy`, `full` and `provision`, include
+`AUTH_MODE`, `APP_MODE`, `ASSISTANT_SA_NAME` and the exact service account email
+in `identity_runtime_account`. The assistant cannot reuse the application
+Toolbox, migration, privacy, lifecycle or scheduler account. Bind
+`identity_runtime_capabilities` to the [required access](IDENTITY.md#identity-platform-access-by-mode).
+
+| Configuration | Exact capability value |
+|---|---|
+| Authentication disabled | `none` |
+| Identity Platform without password exchange | `accounts:lookup` |
+| Full Identity Platform with password exchange | `accounts:lookup,accounts:update`. Include `IDENTITY_PLATFORM_WEB_API_KEY_SECRET` by name only. |
+
+For these authenticated actions and `identity`, include `IDENTITY_PLATFORM_PROJECT_ID`
+matching the approved project, `IDENTITY_PLATFORM_TENANT_ID` (empty for project
+accounts), `IDENTITY_TENANT_CLAIM` and `IDENTITY_ROLE_CLAIM`. Private deployments
+require controlled registration and full mode requires a web key secret.
+
+Include `AUTH_MODE` for `identity` and `migrate`. Authenticated migration also
+binds the identity project and provider realm. For `identity` and authenticated
+`migrate`, `deploy` and `full`, include `DEFAULT_TENANT_ID` and
+`identity_bootstrap_subject_sha256`, the lowercase SHA-256 of the exact UTF-8
+bootstrap UID. Keep the UID and key material out of approvals. Review the
+bootstrap operator's policy and account updates separately from runtime IAM.
+
 ## Operator actions and effects
+
+For billing-dependent operations, pair `ENVIRONMENT` and `COST_PROFILE` exactly.
+If either selects production, both must be `production`. If either selects
+staging, both must be `staging`. Use lowercase values. Other environments use
+`demo` or `lean` cost profiles. A mismatched pair blocks deployment before a
+provider lookup. Preserve separate zero-spend authorization for `suspend` and
+`cost-status` even when a deployment profile is invalid.
 
 Use [phase5.sh](../setup/phase5.sh) for billing-dependent actions during an approved Phase 11 window. The wrapper requires `ENABLE_BILLABLE_PHASE=true` and `BILLING_ACK=I_ACKNOWLEDGE_GCP_CHARGES`. It validates configuration and the operation record before billing and active-project lookups. Only a matching active project with enabled billing receives the wrapper's project and action bindings. Shell and Python children recheck authorization. The two [emergency actions](SHUTDOWN.md) below have separate gates. The production cost profile requires regional AlloyDB, at least two vCPUs, configured notification channels and scheduled lifecycle automation disabled.
 
@@ -48,7 +81,7 @@ Use [phase5.sh](../setup/phase5.sh) for billing-dependent actions during an appr
 
 ## Job and workflow scope
 
-Cloud Run Jobs use distinct migration, lifecycle and privacy identities. The [job guard](../setup/job_guard.py) checks the project ID, job and execution names, and `APPROVED_JOB_SCOPE=<project>/<job>/<action>` before client initialization. Database jobs must use a project-matching AlloyDB instance URI. Scope migration, CDC preparation and cleanup, retention, `erase/<uuid>`, resume and suspension separately. Use per-execution overrides for CDC and erasure. Never copy operator billing flags into jobs.
+Cloud Run Jobs use distinct migration, lifecycle and privacy identities. The [job guard](../setup/job_guard.py) checks the project ID, job and `APPROVED_JOB_SCOPE=<project>/<job>/<action>` before client initialization. The execution name must match the job followed by a hyphen and a single nonempty execution suffix. Database jobs must use a project-matching AlloyDB instance URI. Scope migration, CDC preparation and cleanup, retention, `erase/<uuid>`, resume and suspension separately. Use per-execution overrides for CDC and erasure. Never copy operator billing flags into jobs.
 
 The hosted workflow checks the requested action and stage first. For `migrate`, `deploy`, `verify`, `promote`, `runtime-probe` and `runtime-promote` it requires a successful protected build for the exact commit. A hosted probe requires a private repository. Rollout digests and records come from the protected environment. No candidate artifact or workflow input may supply the independent approvals. Check environment protections, operator identity and WIF grants before any authorized use.
 

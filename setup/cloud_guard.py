@@ -104,11 +104,71 @@ def _release() -> str:
     return commit
 
 
+def _identity_scope(action: str, values: dict[str, str]) -> None:
+    """Bind the actual runtime principal and API operations to independent review."""
+    runtime = action in {"assistant", "bootstrap-assistant", "deploy", "full", "provision"}
+    if not runtime and action not in {"identity", "migrate"}:
+        return
+    project = values["GOOGLE_CLOUD_PROJECT"]
+    mode = os.environ["AUTH_MODE"]
+    if mode not in {"disabled", "identity_platform"}:
+        raise ValueError()
+    private = any(values[key].lower() in {"staging", "production"}
+                  for key in ("ENVIRONMENT", "COST_PROFILE"))
+    if private and mode != "identity_platform":
+        raise ValueError()
+    values["AUTH_MODE"] = mode
+    if runtime:
+        account = values["ASSISTANT_SA_NAME"]
+        app = os.environ["APP_MODE"]
+        secret = os.getenv("IDENTITY_PLATFORM_WEB_API_KEY_SECRET", "")
+        if (not re.fullmatch(r"[a-z][a-z0-9-]*[a-z0-9]", account)
+                or app not in {"prototype", "full"}
+                or account in {values.get(key) for key in (
+                    "TOOLBOX_SA_NAME", "MIGRATION_SA_NAME", "PRIVACY_SA_NAME",
+                    "LIFECYCLE_SA_NAME", "SCHEDULER_SA_NAME",
+                )}):
+            raise ValueError()
+        values["APP_MODE"] = app
+        values["identity_runtime_account"] = f"{account}@{project}.iam.gserviceaccount.com"
+        values["identity_runtime_capabilities"] = "none"
+        if mode == "identity_platform":
+            values["identity_runtime_capabilities"] = "accounts:lookup"
+        if private and app == "full" and not secret:
+            raise ValueError()
+        if secret:
+            if (mode != "identity_platform" or app != "full"
+                    or not re.fullmatch(r"[A-Za-z0-9_-]{1,255}", secret)):
+                raise ValueError()
+            values["IDENTITY_PLATFORM_WEB_API_KEY_SECRET"] = secret
+            values["identity_runtime_capabilities"] = "accounts:lookup,accounts:update"
+    if mode == "disabled" and action != "identity":
+        return
+    realm = os.getenv("IDENTITY_PLATFORM_TENANT_ID", "")
+    if (values["IDENTITY_PLATFORM_PROJECT_ID"] != project
+            or not re.fullmatch(r"[A-Za-z0-9_-]*", realm)):
+        raise ValueError()
+    values["IDENTITY_PLATFORM_TENANT_ID"] = realm
+    if action != "migrate":
+        for key in ("IDENTITY_TENANT_CLAIM", "IDENTITY_ROLE_CLAIM"):
+            values[key] = os.environ[key]
+        if private and os.getenv("IDENTITY_CONTROLLED_REGISTRATION") != "true":
+            raise ValueError()
+    if action in {"identity", "deploy", "full", "migrate"}:
+        # Bootstrap operates on a specific person. Keep the UID out of the review record.
+        subject = os.environ["BOOTSTRAP_IDP_SUBJECT"]
+        if not subject or subject != subject.strip() or len(subject) > 128:
+            raise ValueError()
+        values["identity_bootstrap_subject_sha256"] = hashlib.sha256(subject.encode()).hexdigest()
+        values["DEFAULT_TENANT_ID"] = os.environ["DEFAULT_TENANT_ID"]
+
+
 def _resources(action: str) -> dict[str, str]:
     values = {name: os.environ[name] for name in RESOURCE_KEYS}
     if not all(values.values()):
         raise ValueError()
     values.update({key: os.environ[key] for key in OPTIONAL_KEYS if os.getenv(key)})
+    _identity_scope(action, values)
     if values["ENVIRONMENT"].lower() == "staging" or values["COST_PROFILE"].lower() == "staging":
         if (values["STAGING_PROJECT"] != values["GOOGLE_CLOUD_PROJECT"]
                 or values["STAGING_PROJECT"] == values["PRODUCTION_PROJECT"]

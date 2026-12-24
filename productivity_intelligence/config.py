@@ -217,9 +217,10 @@ class Settings:
                 "identity_platform"
             )
         if auth_mode == "disabled" and any(
-            _optional(key).lower() == "production" for key in ("ENVIRONMENT", "COST_PROFILE")
+            _optional(key).lower() in {"production", "staging"}
+            for key in ("ENVIRONMENT", "COST_PROFILE")
         ):
-            raise ValueError("AUTH_MODE=disabled is forbidden in production")
+            raise ValueError("AUTH_MODE=disabled is forbidden in production and staging")
         analytics_backend = _required("ANALYTICS_BACKEND").lower()
         if analytics_backend not in VALID_ANALYTICS_BACKENDS:
             raise ValueError(

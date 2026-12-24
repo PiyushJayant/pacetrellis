@@ -5,12 +5,15 @@ The assistant accepts Identity Platform tokens in full authenticated mode. The
 project, issuer and provider realm. Every protected request checks account status,
 provider revocation time and current custom claims, then compares the signed
 tenant, role and membership version with the active database grant. A provider
-outage blocks access. Health checks and static console assets
+outage or a missing or malformed `validSince` revocation timestamp blocks
+access. Health checks and static console assets
 are exempt from application authentication. Private service ingress still applies.
 
 ## Credentials and private ingress
 
-Production access stays closed. Before any authorized live validation, the owner
+Staging and production access stay closed. Both the application and deployment
+checks reject disabled authentication for either environment or cost profile.
+Before any authorized live validation, the owner
 must review the following route and demonstrate that direct access is denied.
 
 | Boundary | Credential handling |
@@ -27,7 +30,10 @@ must review the following route and demonstrate that direct access is denied.
 The offline plan reports the selected project and realm, password policy and
 whether a registration hook URL was supplied. It omits the account UID and
 hook URL. Controlled registration requires a credential-free HTTPS
-`IDENTITY_BEFORE_CREATE_URL`. Live enforcement requires separate verification.
+`IDENTITY_BEFORE_CREATE_URL`. Controlled registration is mandatory for private
+identity setup and assistant deployments. Even a successful setup reports
+`registration_enforcement_verified=false`. During an approved window, verify
+that the hook rejects an unapproved account in the target realm.
 
 During an approved identity window, [identity setup](../setup/identity_setup.py)
 uses the existing account named by `BOOTSTRAP_IDP_SUBJECT`. Match the exact UID
@@ -128,11 +134,30 @@ serialize conflicting changes. No user role confers cloud IAM permissions.
 | `admin` | List members, manage nonprivileged users and invitations, and handle permitted erasure requests. Cannot change owners or admins. |
 | `owner` | Manage privileged roles too. The last active owner cannot be revoked, demoted or erased. |
 
-The [provisioning templates](../setup/provision.sh) and SQL functions define
-these intended boundaries. Verify least privilege and denial
-paths during a separately approved identity review. In particular, review
-account lookup and claim-writing permissions separately. Provisioning does
-not supply those Identity Platform grants. Keep a single claim writer.
+### Identity Platform access by mode
+
+The [operation record](PHASE_5_AUTH_CONTROLS.md#identity-resources) binds the
+assistant's service account, project, provider realm and API operations.
+The [runtime adapter](../productivity_intelligence/identity_provider.py)
+uses the assistant's application default credentials for both account operations.
+The browser web key is only for password and refresh exchanges.
+
+| Runtime configuration | Required Identity Platform access |
+|---|---|
+| Disabled authentication for local or demo use | None. Omit the web key secret. |
+| Identity Platform without password exchange | Account lookup for revocation, status and current claims. Omit the web key secret. |
+| Full Identity Platform with a web key secret | Account lookup and custom claim updates. Only a fresh sign-in can synchronize a changed grant or activate an invitation. A refresh cannot write claims. |
+
+The [infrastructure template](../setup/provision.sh) grants access to the
+selected secret. It does not create Identity Platform account permissions.
+An approval record documents the required access and cannot establish actual IAM
+bindings. Before live use, obtain independent least-privilege review. In a
+separately authorized Phase 11 window, verify effective access and denials
+for the exact runtime principal. Stop if lookup is unavailable, a lookup-only
+principal can write, or the claim writer has unreviewed privileges. Verify
+bootstrap operator privileges separately and keep a single claim writer active.
+
+### Principal inventory
 
 | Principal | Access to review |
 |---|---|

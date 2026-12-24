@@ -64,6 +64,97 @@ def test_exact_review_required(review, field, value):
         guard.require_phase5("test-project", "resume")
 
 
+@pytest.fixture
+def identity_review(review, monkeypatch):
+    for key, value in {
+        "AUTH_MODE": "identity_platform", "APP_MODE": "full",
+        "ASSISTANT_SA_NAME": "test-assistant", "TOOLBOX_SA_NAME": "test-toolbox",
+        "IDENTITY_PLATFORM_PROJECT_ID": "test-project", "IDENTITY_PLATFORM_TENANT_ID": "realm",
+        "IDENTITY_TENANT_CLAIM": "app_tenant_id", "IDENTITY_ROLE_CLAIM": "app_role",
+        "IDENTITY_PLATFORM_WEB_API_KEY_SECRET": "test-web-key",
+        "IDENTITY_CONTROLLED_REGISTRATION": "true",
+        "DEFAULT_TENANT_ID": "11111111-1111-4111-8111-111111111111",
+        "BOOTSTRAP_IDP_SUBJECT": "private-fixture-owner",
+    }.items():
+        monkeypatch.setenv(key, value)
+    return review
+
+
+@pytest.mark.parametrize("action", [
+    "assistant", "bootstrap-assistant", "provision", "deploy", "full",
+])
+def test_approval_binds_actual_runtime_account_and_capabilities(identity_review, action):
+    resources = guard._resources(action)
+    assert resources["identity_runtime_account"] == (
+        "test-assistant@test-project.iam.gserviceaccount.com"
+    )
+    assert resources["IDENTITY_PLATFORM_TENANT_ID"] == "realm"
+    assert resources["identity_runtime_capabilities"] == "accounts:lookup,accounts:update"
+    assert resources["IDENTITY_PLATFORM_WEB_API_KEY_SECRET"] == "test-web-key"
+    identity_review.update(action=action, resources=resources)
+    guard.verify_operation(action)
+    resources["identity_runtime_capabilities"] = "accounts:lookup"
+    with pytest.raises(RuntimeError, match="independent"):
+        guard.verify_operation(action)
+
+
+@pytest.mark.parametrize("mode,app,expected", [
+    ("disabled", "full", "none"), ("identity_platform", "prototype", "accounts:lookup"),
+    ("identity_platform", "full", "accounts:lookup"),
+])
+def test_no_write_authority_without_password_exchange(
+    identity_review, monkeypatch, mode, app, expected,
+):
+    monkeypatch.setenv("AUTH_MODE", mode)
+    monkeypatch.setenv("APP_MODE", app)
+    monkeypatch.delenv("IDENTITY_PLATFORM_WEB_API_KEY_SECRET")
+    resources = guard._resources("assistant")
+    assert resources["identity_runtime_capabilities"] == expected
+    identity_review.update(action="assistant", resources=resources)
+    guard.verify_operation("assistant")
+    monkeypatch.setenv("IDENTITY_PLATFORM_WEB_API_KEY_SECRET", "test-web-key")
+    with pytest.raises(RuntimeError, match="independent"):
+        guard.verify_operation("assistant")
+
+
+@pytest.mark.parametrize("action", ["identity", "migrate", "deploy", "full"])
+def test_bootstrap_identity_is_pinned_without_disclosing_uid(identity_review, monkeypatch, action):
+    resources = guard._resources(action)
+    assert "private-fixture-owner" not in json.dumps(resources)
+    assert resources["identity_bootstrap_subject_sha256"] == hashlib.sha256(
+        b"private-fixture-owner"
+    ).hexdigest()
+    identity_review.update(action=action, resources=resources)
+    guard.verify_operation(action)
+    monkeypatch.setenv("BOOTSTRAP_IDP_SUBJECT", "substitution")
+    with pytest.raises(RuntimeError, match="independent"):
+        guard.verify_operation(action)
+
+
+@pytest.mark.parametrize("key,value", [
+    ("ASSISTANT_SA_NAME", "another-assistant"), ("IDENTITY_PLATFORM_TENANT_ID", "other"),
+    ("IDENTITY_PLATFORM_WEB_API_KEY_SECRET", "other"), ("IDENTITY_ROLE_CLAIM", "other_role"),
+])
+def test_runtime_review_rejects_resource_substitution(identity_review, monkeypatch, key, value):
+    identity_review.update(action="assistant", resources=guard._resources("assistant"))
+    monkeypatch.setenv(key, value)
+    with pytest.raises(RuntimeError, match="independent"):
+        guard.verify_operation("assistant")
+
+
+@pytest.mark.parametrize("key,value", [
+    ("ASSISTANT_SA_NAME", "test-toolbox"), ("IDENTITY_PLATFORM_PROJECT_ID", "other-project"),
+    ("IDENTITY_PLATFORM_TENANT_ID", "invalid/realm"), ("AUTH_MODE", "disabled"),
+    ("IDENTITY_PLATFORM_WEB_API_KEY_SECRET", ""), ("IDENTITY_CONTROLLED_REGISTRATION", "false"),
+])
+def test_private_runtime_rejects_unsafe_identity_scope(identity_review, monkeypatch, key, value):
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    guard._resources("assistant")
+    monkeypatch.setenv(key, value)
+    with pytest.raises(ValueError):
+        guard._resources("assistant")
+
+
 def test_emergency_record_cannot_enable_billable_actions(review, monkeypatch):
     monkeypatch.setenv("ENABLE_BILLABLE_PHASE", "false")
     review.update(action="suspend", spend_cap_minor=0, stop_at_minor=0)

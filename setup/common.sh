@@ -194,7 +194,18 @@ require_nonnegative_integer() {
   }
 }
 
+validate_release_profile() {
+  # Production and staging controls must apply together, including the cost limits.
+  [[ ( "${ENVIRONMENT}" == "${COST_PROFILE}" && "${COST_PROFILE}" =~ ^(production|staging)$ ) ||
+     ( "${COST_PROFILE}" =~ ^(demo|lean)$ && ! "${ENVIRONMENT,,}" =~ ^(production|staging)$ &&
+       ! "${ENVIRONMENT}" =~ [[:space:]] ) ]] || {
+    echo "Error: ENVIRONMENT and COST_PROFILE must match for production or staging. Otherwise use a demo or lean cost profile." >&2
+    return 1
+  }
+}
+
 validate_config() {
+  validate_release_profile || return 1
   [[ "${PROJECT_ID}" != *"your-project"* && "${PROJECT_ID}" != *"change-me"* ]] || {
     echo "Error: set GOOGLE_CLOUD_PROJECT to a real billing-enabled project ID." >&2
     exit 1
@@ -325,11 +336,6 @@ validate_config() {
       return 1
     }
   fi
-  [[ ( "${ENVIRONMENT}" == staging && "${COST_PROFILE}" == staging ) ||
-     ( "${ENVIRONMENT,,}" != staging && "${COST_PROFILE}" =~ ^(demo|lean|production)$ ) ]] || {
-    echo "Error: COST_PROFILE must be demo, lean, production, or paired with staging." >&2
-    exit 1
-  }
   [[ "${ALLOYDB_AVAILABILITY_TYPE}" == "ZONAL" ||
       "${ALLOYDB_AVAILABILITY_TYPE}" == "REGIONAL" ]] || {
     echo "Error: ALLOYDB_AVAILABILITY_TYPE must be ZONAL or REGIONAL." >&2
