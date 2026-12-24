@@ -236,6 +236,13 @@ def test_migrate_demo_preserves_operator_values_and_is_idempotent(demo, monkeypa
         assert fixed[k] == before[k]
     for k, value in fixed.items():
         monkeypatch.setenv(k, value.strip('"'))
+    # Repair preserves unresolved identity inputs. Provisioning must still stop.
+    with pytest.raises(ValueError, match="BOOTSTRAP_IDP_SUBJECT"):
+        validate()
+    monkeypatch.setenv("BOOTSTRAP_IDP_SUBJECT", "synthetic-owner")
+    with pytest.raises(ValueError, match="IDENTITY_BEFORE_CREATE_URL"):
+        validate()
+    monkeypatch.setenv("IDENTITY_BEFORE_CREATE_URL", "https://fixture.invalid/hook")
     validate()
     fixture_plan(
         str(uuid4()),

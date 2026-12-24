@@ -13,8 +13,8 @@ describes sign-in, invitations and the separate service and user credentials.
    requests and displayed state. It does not revoke all provider sessions.
 2. Choose existing task IDs in the order you want the workflow to use them.
    Review the outcome and deadline. The deadline label identifies the browser's
-   IANA zone. If it changes, review the deadline again. Correct skipped local
-   times before continuing.
+   IANA zone. If it changes, review the deadline again. Choose another time if a clock change skips or repeats the local
+   time. Goal deadlines require one unambiguous instant.
 3. Launch the goal and review remaining tasks and calendar conflicts.
    A study preview leaves the calendar unchanged. It checks at most 30 local
    dates and stops at the deadline. A capacity warning applies only until
@@ -52,6 +52,12 @@ Use a synthetic member, a fake identity provider and local browser and API fixtu
    note. Keep provider calls simulated, including any embedding requests.
 
 ## Session and retry behavior
+
+- Goal creation requires HTTP 201 and a matching active goal at version 1,
+  including the selected tasks in order. A transition requires HTTP 200,
+  the same goal, the next version and the requested state. If a receipt is
+  missing, incomplete or inconsistent, keep the same tab open and retry
+  the unchanged request. The console retains its draft and retry key.
 
 - `GET /api/console/overview` returns up to 100 owner-scoped goals, prioritizing
   active deadlines. The status filter applies to this set only.

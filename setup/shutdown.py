@@ -20,10 +20,11 @@ from productivity_intelligence.resource_names import (
     SERVICE_ID,
     validate_inventory,
 )
+from setup.monitoring_spec import UPTIME_NAME
 
 RESOURCE = r"[a-z][a-z0-9-]{0,61}[a-z0-9]"
 UPTIME_ID = r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}"
-UPTIME = "Productivity Intelligence hosted liveness"
+ASSISTANT_HOST = r"[a-z0-9-]+(?:\.[a-z0-9-]+)*\.run\.app"
 
 
 class ShutdownError(ValueError):
@@ -59,7 +60,7 @@ def valid_name(name: str, pattern: str = RESOURCE) -> str:
     return name
 
 
-def inventory(data: Any, env: dict) -> None:
+def inventory(data: Any, env: dict) -> str:
     region = env["REGION"]
     require(region == env["ALLOYDB_REGION"], "AlloyDB region mismatch")
     valid_name(env["GOOGLE_CLOUD_PROJECT"])
@@ -78,10 +79,16 @@ def inventory(data: Any, env: dict) -> None:
     if worker:
         services.extend([worker, toolbox + "-dispatch"])
     found: set[str] = set()
+    assistant_host = ""
     for row in rows(data):
         name = valid_name(row["metadata"]["name"], SERVICE_ID)
         require(name not in found)
         found.add(name)
+        if name == assistant and env.get("SHUTDOWN_UPTIME_NAME"):
+            url = row.get("status", {}).get("url", "")
+            require(isinstance(url, str) and bool(re.fullmatch("https://" + ASSISTANT_HOST, url)),
+                    "Cannot verify hosted uptime target")
+            assistant_host = url.removeprefix("https://")
         if name == toolbox + "-dispatch":
             require(bool(worker), "Dispatch Toolbox found without a worker configuration")
         for container in row.get("spec", {}).get("template", {}).get("spec", {}).get(
@@ -90,6 +97,7 @@ def inventory(data: Any, env: dict) -> None:
             if "productivity_intelligence.dispatch:app" in container.get("args", []):
                 require(name == worker, "Unconfigured dispatch worker detected")
     require(set(services) <= found, "Configured Cloud Run services missing from inventory")
+    return assistant_host
 
 
 def triggers(data: Any, kind: str, targets: list[str], env: dict) -> list[str]:
@@ -210,17 +218,42 @@ def revision(data: dict, name: str, expected: str, worker: str) -> None:
                             "Disable dispatch on every routed worker revision first")
 
 
-def uptime_checks(data: Any, project: str) -> list[str]:
-    result = []
+def uptime_checks(
+    data: Any, project: str, *, approved_name: str = "", host: str = "",
+) -> list[str]:
+    """Select at most one approved assistant check, including renamed IDs in readback."""
+    candidates = []
     for check in rows(data):
-        if check["displayName"] == UPTIME:
-            match = re.fullmatch(
-                rf"projects/{re.escape(project)}/uptimeCheckConfigs/({UPTIME_ID})", check["name"]
-            )
-            require(match is not None, "Uptime check scope mismatch")
-            if match:
-                result.append(match[1])
-    return result
+        name, display = check.get("name"), check.get("displayName")
+        require(isinstance(name, str) and bool(name) and isinstance(display, str) and bool(display),
+                "Incomplete uptime check inventory")
+        if display == UPTIME_NAME or name == approved_name:
+            candidates.append(check)
+    if not candidates:
+        return []
+    require(len(candidates) == 1, "Ambiguous hosted uptime check")
+    check = candidates[0]
+    require(check["displayName"] == UPTIME_NAME and check["name"] == approved_name,
+            "Hosted check requires the approved SHUTDOWN_UPTIME_NAME")
+    match = re.fullmatch(
+        rf"projects/{re.escape(project)}/uptimeCheckConfigs/({UPTIME_ID})", approved_name,
+    )
+    if not match:
+        raise ShutdownError("Uptime check scope mismatch")
+    require(bool(re.fullmatch(ASSISTANT_HOST, host))
+            and check.get("monitoredResource") == {
+                "type": "uptime_url", "labels": {"host": host, "project_id": project},
+            }, "Hosted uptime target mismatch")
+    http = check.get("httpCheck")
+    require(isinstance(http, dict) and http.get("path") == "/health"
+            and type(http.get("port")) is int and http["port"] == 443
+            and http.get("useSsl") is True and http.get("validateSsl") is True
+            and http.get("requestMethod", "GET") == "GET"
+            and not any(http.get(key) for key in ("authInfo", "body", "headers"))
+            and not check.get("contentMatchers")
+            and not {"tcpCheck", "resourceGroup", "syntheticMonitor"}.intersection(check),
+            "Hosted uptime endpoint mismatch")
+    return [match[1]]
 
 
 def check_executions(data: Any, env: dict) -> None:
@@ -285,7 +318,9 @@ def main(command: str, *args: str) -> None:
     data = decode(sys.stdin.buffer.read())
     result: list[str] = []
     if command == "inventory":
-        inventory(data, env)
+        host = inventory(data, env)
+        if host:
+            result = [host]
     elif command in ("scheduler", "queue"):
         result = triggers(data, command, list(args), env)
     elif command == "iam":
@@ -299,7 +334,8 @@ def main(command: str, *args: str) -> None:
     elif command == "revision":
         revision(data, args[0], args[1], env.get("WORKER_SERVICE_NAME", ""))
     elif command == "uptime":
-        result = uptime_checks(data, env["GOOGLE_CLOUD_PROJECT"])
+        result = uptime_checks(data, env["GOOGLE_CLOUD_PROJECT"],
+                               approved_name=env.get("SHUTDOWN_UPTIME_NAME", ""), host=args[0])
     elif command == "executions":
         check_executions(data, env)
     elif command == "instances":

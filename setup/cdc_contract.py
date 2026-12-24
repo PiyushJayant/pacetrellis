@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import ipaddress
 import json
 import os
+import re
+import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -76,6 +80,77 @@ def build_contract(environment: dict[str, str]) -> dict[str, Any]:
     }
 
 
+def database_scope(env: Mapping[str, str], instance: str | None = None) -> str:
+    """Bind job execution to the reviewed database and exported table."""
+    if instance is None:
+        instance = (
+            f"projects/{env['GOOGLE_CLOUD_PROJECT']}/locations/{env['REGION']}/"
+            f"clusters/{env['ALLOYDB_CLUSTER']}/instances/{env['ALLOYDB_INSTANCE']}"
+        )
+    fields = (
+        "ALLOYDB_DATABASE", "CDC_DB_USER", "DATASTREAM_PUBLICATION",
+        "DATASTREAM_REPLICATION_SLOT", "DATASTREAM_SOURCE_SCHEMA", "DATASTREAM_SOURCE_TABLE",
+    )
+    scope = [instance, *(env[key] for key in fields)]
+    if not all(scope):
+        raise ValueError("incomplete CDC database scope")
+    return hashlib.sha256(json.dumps(scope, separators=(",", ":")).encode()).hexdigest()
+
+
+def _unique(items: list[tuple[str, Any]]) -> dict[str, Any]:
+    data = dict(items)
+    if len(data) != len(items):
+        raise ValueError("duplicate resource field")
+    return data
+
+
+def verify_resource(
+    environment: dict[str, str], resource: dict[str, Any], kind: str, owner: str,
+) -> None:
+    """Check provider readback against the approved profile IDs and rendered scope."""
+    env = environment
+    parent = f"projects/{env['GOOGLE_CLOUD_PROJECT']}/locations/{env['DATASTREAM_LOCATION']}"
+    source = f"{parent}/connectionProfiles/{env['DATASTREAM_SOURCE_PROFILE']}"
+    destination = f"{parent}/connectionProfiles/{env['DATASTREAM_DESTINATION_PROFILE']}"
+    if kind == "source":
+        profile = resource["postgresqlProfile"]
+        if (
+            resource["name"] != source
+            or resource["privateConnectivity"]["privateConnection"]
+            != f"{parent}/privateConnections/{env['DATASTREAM_PRIVATE_CONNECTION']}"
+            or profile["hostname"] != env["DATASTREAM_DB_HOST"]
+            or profile["port"] != int(env["DATASTREAM_DB_PORT"])
+            or profile["database"] != env["ALLOYDB_DATABASE"]
+            or profile["username"] != env["CDC_DB_USER"]
+        ):
+            raise ValueError("unexpected CDC source")
+        return
+    if kind == "destination":
+        if resource["name"] != destination or resource["bigqueryProfile"] != {}:
+            raise ValueError("unexpected CDC destination")
+        return
+
+    expected = build_contract(env)
+    if (
+        kind not in {"CREATED", "PAUSED", "RUNNING"}
+        or resource["state"] != kind
+        or not re.fullmatch(r"[0-9a-f]{32}", owner)
+        or resource["labels"]["cdc_run"] != owner
+        or resource["name"] != f"{parent}/streams/{env['DATASTREAM_STREAM']}"
+        or resource["sourceConfig"] != {
+            "sourceConnectionProfile": source, "postgresqlSourceConfig": expected["source"],
+        }
+        or resource["destinationConfig"] != {
+            "destinationConnectionProfile": destination,
+            "bigqueryDestinationConfig": expected["destination"],
+        }
+        or resource["ruleSets"] != expected["rules"]
+        or resource["backfillAll"] != {}
+        or "backfillNone" in resource
+    ):
+        raise ValueError("unexpected CDC stream")
+
+
 def write_contract(contract: dict[str, Any], output: Path) -> None:
     output.mkdir(parents=True, exist_ok=True)
     for name in ("source", "destination", "rules"):
@@ -86,8 +161,27 @@ def write_contract(contract: dict[str, Any], output: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--output-dir", type=Path)
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--output-dir", type=Path)
+    action.add_argument("--database-scope", action="store_true")
+    action.add_argument(
+        "--verify", choices=["source", "destination", "CREATED", "PAUSED", "RUNNING"],
+    )
+    parser.add_argument("--owner", default="")
     args = parser.parse_args()
+    if args.database_scope:
+        print(database_scope(os.environ))
+        return
+    if args.verify:
+        try:
+            raw = sys.stdin.buffer.read(65537)
+            if len(raw) > 65536:
+                raise ValueError()
+            resource = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
+            verify_resource(dict(os.environ), resource, args.verify, args.owner)
+        except (KeyError, TypeError, ValueError, RecursionError):
+            parser.error("CDC resource readback is incomplete or differs from approval")
+        return
     contract = build_contract(dict(os.environ))
     if args.output_dir:
         write_contract(contract, args.output_dir)

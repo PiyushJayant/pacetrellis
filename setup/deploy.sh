@@ -735,20 +735,19 @@ active_dispatch_queue() {
 
 hosted_uptime_checks() {
   gcloud monitoring uptime list-configs --project="${PROJECT_ID}" \
-    --format=json | shutdown_filter uptime
+    --format=json | shutdown_filter uptime "$1"
 }
 
 remove_hosted_uptime_check() {
-  local uptime checks
-  checks="$(hosted_uptime_checks)"
-  while IFS= read -r uptime; do
-    [[ -z "${uptime}" ]] || gcloud monitoring uptime delete "${uptime}" \
-      --project="${PROJECT_ID}" --quiet >/dev/null
-  done <<<"${checks}"
+  local host="$1" uptime
+  uptime="$(hosted_uptime_checks "${host}")"
+  if [[ -n "${uptime}" ]]; then
+    gcloud monitoring uptime delete "${uptime}" --project="${PROJECT_ID}" --quiet >/dev/null
+  fi
 }
 
 suspend_application() {
-  local confirmation active dispatch_paused_now=false
+  local confirmation active assistant_host dispatch_paused_now=false
   local -a schedulers=("${LIFECYCLE_JOB_PREFIX}-resume" "${LIFECYCLE_JOB_PREFIX}-suspend"
     "${PRIVACY_JOB_NAME}-retention")
   local -a dispatch_services=()
@@ -758,8 +757,10 @@ suspend_application() {
     read -r -p "Type ${PROJECT_ID} to suspend the ${ENVIRONMENT} application: " confirmation
     [[ "${confirmation}" == "${PROJECT_ID}" ]] || { echo "Suspension cancelled." >&2; exit 1; }
   fi
-  gcloud run services list --region="${REGION}" --project="${PROJECT_ID}" \
-    --format=json | shutdown_filter inventory
+  assistant_host="$(gcloud run services list --region="${REGION}" --project="${PROJECT_ID}" \
+    --format=json | shutdown_filter inventory)"
+  # Refuse ambiguous ownership before writes, then recheck immediately before deletion.
+  hosted_uptime_checks "${assistant_host}" >/dev/null
   if [[ -n "${WORKER_SERVICE_NAME:-}" ]]; then
     schedulers+=("${DISPATCH_SCHEDULER_NAME}")
     dispatch_services=("${WORKER_SERVICE_NAME}" "${TOOLBOX_SERVICE_NAME}-dispatch")
@@ -774,7 +775,7 @@ suspend_application() {
     fi
   fi
   remove_assistant_public_access "${TOOLBOX_SERVICE_NAME}" "${dispatch_services[@]}"
-  remove_hosted_uptime_check
+  remove_hosted_uptime_check "${assistant_host}"
   shutdown_service "${ASSISTANT_SERVICE_NAME}" 0
   shutdown_service "${TOOLBOX_SERVICE_NAME}" 0
   if [[ -n "${WORKER_SERVICE_NAME:-}" ]]; then
@@ -782,9 +783,9 @@ suspend_application() {
     shutdown_service "${TOOLBOX_SERVICE_NAME}-dispatch" 0
   fi
   # Read every postcondition back. A successful update is not proof of quiescence.
-  verify_shutdown_services "${ASSISTANT_SERVICE_NAME}" "${TOOLBOX_SERVICE_NAME}" "${dispatch_services[@]}"
-  active="$(hosted_uptime_checks)"
+  active="$(hosted_uptime_checks "${assistant_host}")"
   [[ -z "${active}" ]] || { echo "Hosted uptime check remains." >&2; exit 1; }
+  verify_shutdown_services "${ASSISTANT_SERVICE_NAME}" "${TOOLBOX_SERVICE_NAME}" "${dispatch_services[@]}"
   gcloud run jobs executions list --region="${REGION}" --project="${PROJECT_ID}" \
     --format=json | shutdown_filter executions
   active="$(active_schedulers "${schedulers[@]}")"

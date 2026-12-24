@@ -24,6 +24,12 @@ The protected `runtime-probe` workflow action stores a short-lived restricted ar
 | Production stage | `DEFAULT_TIMEZONE`, `MIGRATION_JOB_NAME`, `ALLOYDB_CLUSTER`, `ALLOYDB_INSTANCE`, `DR_RESTORE_CLUSTER` and `DR_RESTORE_INSTANCE`. Include the approved latency and recovery limits. |
 | Load and cleanup review for a stage | `LOAD_TEST_TENANT_ID`, `LOAD_TEST_SUBJECT_ID`, `LOAD_TEST_FIXTURE_EVENTS`, `LOAD_TEST_RANGE_DAYS`, `LOAD_INVENTORY_PATH` and `LOAD_INVENTORY_SHA256`. Keep the independently pinned inventory outside the checkout. |
 
+Export the reviewed `LOAD_TEST_P95_LIMIT_SECONDS`, `LOAD_TEST_P99_LIMIT_SECONDS`,
+`LOAD_TEST_MAX_ERROR_RATE_PERCENT`, `LOAD_TEST_QUERY_TIMEOUT_SECONDS` and
+`LOAD_TEST_MAX_BYTES_BILLED` for the standalone planner. It reads the process
+environment. Both the measured contract and the result must meet the stricter
+of the configured limits and the [qualification limits](MONITORING_AND_LOAD_VALIDATION.md#load-profiles-and-cleanup).
+
 ## Evidence files
 
 JSON is UTF-8 with unique keys, finite numbers and timezone-aware ISO timestamps. Each evidence file must be a regular file of at most 64 KiB. Reject symbolic links and preserve exact bytes. The following fields are required in both records.
@@ -69,6 +75,11 @@ The required progression is **0 → 5 → 25 → 100%**. Record the next `percen
 ```
 
 The initial 5% request has `windows: []`. The 100% request includes the 5% and 25% windows. All windows must end before or at their review timestamp. Use actual candidate measurements. Count any authorization leak, lost decision, duplicate effect, queue outage or budget violation as a critical incident.
+
+The probe, restore, load and cleanup timestamps must all be at or before
+`change.json`'s `generated_at`. The inventory must precede or coincide with
+measurement, followed by cleanup. Replacing evidence requires review of the
+updated bundle and its hashes. Freshness is checked again at use.
 
 **Required thresholds** apply to each independently approved stage. Refresh probe and load evidence within one hour. Check the [restore age and recovery limits](RELEASE_AND_RECOVERY.md#point-in-time-restore) and [load qualification criteria](MONITORING_AND_LOAD_VALIDATION.md#load-profiles-and-cleanup). Apply any stricter approved limits. Each non-overlapping canary window must fall within the past hour and cover at least five minutes and 100 requests, with zero errors or incidents, p95 at most 2 seconds and p99 at most 5 seconds. Observe the final 100% stage independently.
 

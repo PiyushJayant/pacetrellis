@@ -8,6 +8,16 @@ Identify the approved project, region and resources. Review inherited IAM, exter
 
 Keep `ENABLE_BILLABLE_OPERATIONS=false`, `BILLING_ACK=NOT_ACKNOWLEDGED` and `ALLOYDB_ACTIVATION_POLICY=NEVER` for a manual shutdown. Both `suspend` and `cost-status` require separate [operation records](CLOUD_AUTHORIZATION.md#operation-records) with `spend_cap_minor=0` and `stop_at_minor=0`. Neither requires activating billing. Bind each action to the exact operator, clean checkout, protected configuration and resources. Verify project access and the matching active project. Billing and API restrictions can block inspection. Escalate such failures without enabling billing.
 
+To remove a hosted check, bind `SHUTDOWN_UPTIME_NAME` to the independently
+verified full name `projects/PROJECT/uptimeCheckConfigs/ID` in the operation
+record. Supply the value outside `.env` for manual or automatic suspension
+and for monitoring reconciliation that disables the check. Verify one matching
+display name and ID, the configured assistant service host in the approved
+project and region, and HTTPS GET on port 443 at `/health` with certificate
+validation. Stop on ambiguity or drift. Recheck immediately before deletion
+and verify absence by both name and ID. Leave the value unset when there is
+no check to remove.
+
 For a deployed worker, configure all three values even when dispatch is already disabled.
 
 | Setting | Resource |

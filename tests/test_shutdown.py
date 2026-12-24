@@ -15,6 +15,14 @@ from setup import shutdown
 
 ROOT = Path(__file__).resolve().parents[1]
 NOW = datetime(2030, 1, 7, 8, tzinfo=UTC)
+CHECK = {
+    "name": "projects/test-project/uptimeCheckConfigs/ping",
+    "displayName": "Productivity Intelligence hosted liveness",
+    "monitoredResource": {
+        "type": "uptime_url", "labels": {"project_id": "test-project", "host": "assistant.run.app"},
+    },
+    "httpCheck": {"path": "/health", "port": 443, "useSsl": True, "validateSsl": True},
+}
 ENV = {
     "SCRIPT_DIR": (ROOT / "setup").as_posix(),
     "PYTHON_BIN": Path(sys.executable).as_posix(),
@@ -23,6 +31,8 @@ ENV = {
     "ALLOYDB_CLUSTER": "cluster", "ALLOYDB_INSTANCE": "primary", "ALLOYDB_READ_POOL": "pool",
     "ALLOYDB_STATE_TIMEOUT_SECONDS": "10", "ENABLE_ALLOYDB_READ_POOL": "false",
     "ASSISTANT_SERVICE_NAME": "assistant", "TOOLBOX_SERVICE_NAME": "toolbox",
+    "SHUTDOWN_UPTIME_NAME": CHECK["name"], "UPTIME_BEFORE": json.dumps([CHECK]),
+    "UPTIME_AFTER": "[]",
     "LIFECYCLE_JOB_PREFIX": "cycle", "PRIVACY_JOB_NAME": "privacy", "MIGRATION_JOB_NAME": "migrate",
     "WORKER_SERVICE_NAME": "worker", "DISPATCH_QUEUE": "work", "DISPATCH_SCHEDULER_NAME": "scan",
     "ENABLE_WORKFLOW_DISPATCH": "false", "ENVIRONMENT": "demo", "COST_PROFILE": "demo",
@@ -55,7 +65,8 @@ gcloud() {
   local state role first name prefix=projects/test-project/locations/us-central1
   case "$1 $2 $3" in
     "run services list")
-      echo '[{"metadata":{"name":"assistant"}},{"metadata":{"name":"toolbox"}}'
+      echo '[{"metadata":{"name":"assistant"},"status":{"url":"https://assistant.run.app"}},
+             {"metadata":{"name":"toolbox"}}'
       if [[ -n "$WORKER_SERVICE_NAME" ]]; then
         echo ',{"metadata":{"name":"worker"}},{"metadata":{"name":"toolbox-dispatch"}}'
       fi
@@ -108,10 +119,9 @@ gcloud() {
         "value":"false"}]}]}}' ;;
     "run jobs executions") echo '[]' ;;
     "monitoring uptime list-configs")
-      if [[ -e removed ]]; then echo '[]'; else
-        echo '[{"name":"projects/test-project/uptimeCheckConfigs/ping",
-          "displayName":"Productivity Intelligence hosted liveness"}]'
-      fi ;;
+      if [[ -e removed ]]; then echo "$UPTIME_AFTER"
+      elif [[ -e observed && -n "${UPTIME_CHANGED:-}" ]]; then echo "$UPTIME_CHANGED"
+      else : >observed; echo "$UPTIME_BEFORE"; fi ;;
     "monitoring uptime delete") [[ "$4" == ping ]] || return 94; : >removed ;;
     "alloydb instances list")
       echo '['
@@ -172,7 +182,8 @@ def test_shutdown_requires_drain_after_pausing_and_converges_without_repeating_w
         assert "run services update " + name in calls
         assert calls.count("remove-iam-policy-binding " + name + " ") == 2
         assert "run revisions describe " + name + "-001" in calls
-    assert "uptime delete ping" in calls
+    assert calls.count("uptime delete ping") == 1
+    assert calls.index("uptime delete ping") < calls.rindex("uptime list-configs")
     result, calls = run(tmp_path)
     assert result.returncode == 0 and "STOPPED/NEVER" in result.stdout, result.stderr
     assert calls.index("tasks queues list") < calls.index("alloydb instances update primary")
@@ -183,6 +194,63 @@ def test_shutdown_requires_drain_after_pausing_and_converges_without_repeating_w
     assert repeat.returncode == 0, repeat.stderr
     for write in (" update ", " delete ", " pause ", "remove-iam-policy-binding", "billing"):
         assert write not in calls
+
+
+@pytest.mark.parametrize("checks,approved", [
+    ([CHECK], ""), ([CHECK], CHECK["name"] + "2"),
+    ([CHECK, dict(CHECK, name=CHECK["name"] + "2")], CHECK["name"]),
+    ([CHECK, dict(CHECK, displayName="unrelated")], CHECK["name"]),
+    ([dict(CHECK, name="projects/other/uptimeCheckConfigs/ping")],
+     "projects/other/uptimeCheckConfigs/ping"),
+    ([dict(CHECK, httpCheck=dict(CHECK["httpCheck"], path="/other"))], CHECK["name"]),
+    ([dict(CHECK, monitoredResource={
+        "type": "uptime_url", "labels": {"project_id": "test-project", "host": "other.run.app"},
+    })], CHECK["name"]),
+    ([{"name": CHECK["name"], "displayName": CHECK["displayName"]}], CHECK["name"]),
+])
+def test_shutdown_blocks_unverified_uptime_before_writes(tmp_path, checks, approved):
+    result, calls = run(tmp_path, UPTIME_BEFORE=json.dumps(checks), SHUTDOWN_UPTIME_NAME=approved)
+    assert result.returncode and "Readback blocked" in result.stderr, result.stderr
+    assert "monitoring uptime list-configs" in calls
+    for write in (" update ", " delete ", " pause ", "remove-iam-policy-binding", "alloydb "):
+        assert write not in calls
+
+
+@pytest.mark.parametrize("display", [CHECK["displayName"], "renamed"])
+def test_shutdown_verifies_approved_id_disappeared_before_database_stop(tmp_path, display):
+    result, calls = run(tmp_path, UPTIME_AFTER=json.dumps([dict(CHECK, displayName=display)]))
+    assert result.returncode and "alloydb " not in calls
+    assert calls.count("uptime delete ping") == 1
+    assert calls.index("uptime delete ping") < calls.rindex("uptime list-configs")
+
+
+def test_uptime_replacement_between_inventory_and_deletion_blocks_removal(tmp_path):
+    changed = dict(CHECK, name=CHECK["name"] + "2")
+    result, calls = run(tmp_path, UPTIME_CHANGED=json.dumps([changed]))
+    assert result.returncode and "Readback blocked" in result.stderr
+    assert calls.count("uptime list-configs") == 2
+    assert " delete " not in calls and "alloydb " not in calls
+
+
+@pytest.mark.parametrize("change", [
+    {"monitoredResource": {"type": "uptime_url", "labels": {
+        "host": "assistant.run.app", "project_id": "other",
+    }}},
+    {"httpCheck": dict(CHECK["httpCheck"], port=8443)},
+    {"httpCheck": dict(CHECK["httpCheck"], useSsl=False)},
+    {"httpCheck": dict(CHECK["httpCheck"], validateSsl=1)},
+    {"httpCheck": dict(CHECK["httpCheck"], requestMethod="POST")},
+    {"httpCheck": dict(CHECK["httpCheck"], headers={"Host": "other.run.app"})},
+    {"tcpCheck": {}},
+])
+def test_untrusted_uptime_protocol_or_project_is_rejected(change):
+    with pytest.raises(shutdown.ShutdownError):
+        shutdown.uptime_checks([CHECK | change], "test-project",
+                               approved_name=CHECK["name"], host="assistant.run.app")
+
+
+def test_unrelated_checks_do_not_require_removal_authority():
+    assert not shutdown.uptime_checks([dict(CHECK, displayName="unrelated")], "test-project")
 
 
 @pytest.mark.parametrize("failure", [
@@ -281,7 +349,11 @@ def test_independent_digest_and_strict_json(tmp_path):
 def test_orphan_dispatch_partial_targets_and_unknown_trigger_states_block_shutdown():
     services = [{"metadata": {"name": name}} for name in
                 ("assistant", "toolbox", "worker", "toolbox-dispatch")]
-    shutdown.inventory(services, ENV)
+    assert not shutdown.inventory(services, {**ENV, "SHUTDOWN_UPTIME_NAME": ""})
+    with pytest.raises(shutdown.ShutdownError, match="uptime target"):
+        shutdown.inventory(services, ENV)
+    services[0]["status"] = {"url": "https://assistant.run.app"}
+    assert shutdown.inventory(services, ENV) == "assistant.run.app"
     for changed in (
         {"DISPATCH_QUEUE": ""}, {"WORKER_SERVICE_NAME": "assistant"},
         {"WORKER_SERVICE_NAME": "", "DISPATCH_QUEUE": "", "DISPATCH_SCHEDULER_NAME": ""},

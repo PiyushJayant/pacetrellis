@@ -12,6 +12,7 @@ if not __package__:
 
 from productivity_intelligence.config_values import (
     boolean,
+    identity_claim_names,
     model_pricing,
     model_temperature,
     note_embedding_spec,
@@ -20,7 +21,7 @@ from productivity_intelligence.config_values import (
 )
 from productivity_intelligence.resource_names import validate_inventory
 from setup.cloud_guard import validate_staging_profile
-from setup.env_values import probe_max_read_latency_ms
+from setup.env_values import identity_settings, probe_max_read_latency_ms
 from setup.monitoring_contract import from_environment
 
 
@@ -45,6 +46,10 @@ def resource_labels(environment: str, configured: str) -> str:
 def validate() -> str:
     validate_inventory(os.environ)
     validate_staging_profile(os.environ)
+    if os.environ["AUTH_MODE"] == "identity_platform":
+        identity_settings()
+    else:
+        identity_claim_names(os.environ)
     probe_max_read_latency_ms()
     from_environment()
     boolean("ENABLE_CONTEXT_EMBEDDINGS", os.getenv("ENABLE_CONTEXT_EMBEDDINGS", "false"))

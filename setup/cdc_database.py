@@ -9,6 +9,7 @@ from contextlib import closing
 
 from google.cloud.alloydb.connector import Connector, IPTypes
 
+from setup.cdc_contract import database_scope
 from setup.job_guard import approved_instance_uri
 
 IDENTIFIER = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
@@ -22,6 +23,8 @@ def _identifier(name: str) -> str:
 
 def _connect(action: str):
     target = approved_instance_uri(f"cdc-{action}")
+    if os.getenv("CDC_SCOPE_SHA256") != database_scope(os.environ, target):
+        raise RuntimeError("CDC job configuration differs from the approved scope")
     connector = Connector()
     connection = connector.connect(
         target,
@@ -51,8 +54,12 @@ def _inventory(cursor, publication: str, slot: str) -> tuple[str | None, str | N
     # Serialize cooperating preparation and recovery jobs for this pair.
     cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s),hashtext(%s))", (publication, slot))
     cursor.execute(
-        "SELECT obj_description(oid, 'pg_publication'), puballtables FROM pg_publication "
-        "WHERE pubname = %s", (publication,),
+        "SELECT obj_description(p.oid, 'pg_publication'), "
+        "p.puballtables OR NOT (p.pubinsert AND p.pubupdate AND p.pubdelete AND p.pubtruncate) "
+        "OR EXISTS (SELECT FROM pg_publication_namespace WHERE pnpubid = p.oid) "
+        "OR EXISTS (SELECT FROM pg_publication_rel WHERE prpubid = p.oid "
+        "AND (prqual IS NOT NULL OR prattrs IS NOT NULL)) "
+        "FROM pg_publication p WHERE pubname = %s", (publication,),
     )
     pub = cursor.fetchone()
     if pub:
@@ -75,9 +82,15 @@ def _inventory(cursor, publication: str, slot: str) -> tuple[str | None, str | N
 
 
 def _marker(run_id: str, slot: str, lsn: str) -> str:
-    if not re.fullmatch(r"[0-9A-F]+/[0-9A-F]+", lsn):
-        raise RuntimeError("invalid CDC slot position")
+    _position(lsn)
     return f"cdc:{run_id}:{slot}:{lsn}"
+
+
+def _position(lsn: str) -> int:
+    if not re.fullmatch(r"[0-9A-F]{1,8}/[0-9A-F]{1,8}", lsn):
+        raise RuntimeError("invalid CDC slot position")
+    high, low = lsn.split("/")
+    return (int(high, 16) << 32) | int(low, 16)
 
 
 def prepare(connection) -> None:
@@ -90,8 +103,13 @@ def prepare(connection) -> None:
                 raise RuntimeError("alloydb.logical_decoding is disabled")
             marker, lsn = _inventory(cursor, publication, slot)
             if mode == "existing":
-                if marker is None or lsn is None:
-                    raise RuntimeError("pre-existing stream requires both database objects")
+                initial = (marker or "").rsplit(":", 1)[-1]
+                if (
+                    not lsn or lsn != os.environ.get("CDC_RESUME_LSN")
+                    or marker != _marker(run_id, slot, initial)
+                    or _position(lsn) < _position(initial)
+                ):
+                    raise RuntimeError("unverified CDC ownership or slot position")
                 connection.commit()
                 return
             if mode != "fresh" or marker is not None or lsn is not None:

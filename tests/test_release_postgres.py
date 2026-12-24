@@ -54,6 +54,21 @@ def add_member_and_tenant(cursor, *, member, external_subject, other_tenant, oth
     )
 
 
+def postgres_baseline(sql):
+    """Stand in for AlloyDB's managed extensions on stock PostgreSQL."""
+    return (
+        sql.replace("CREATE EXTENSION IF NOT EXISTS vector;", "CREATE DOMAIN vector AS TEXT;")
+        .replace("VECTOR(__EMBEDDING_DIMENSIONS__)", "vector")
+        .replace("VECTOR(3072)", "vector")
+        .replace(
+            "CREATE EXTENSION IF NOT EXISTS google_ml_integration;",
+            "CREATE SCHEMA google_ml; "
+            "CREATE FUNCTION google_ml.text_embedding(text, text) RETURNS vector "
+            "LANGUAGE sql AS $$ SELECT 'test-vector'::vector $$;",
+        )
+    )
+
+
 @contextmanager
 def operational_database(*, through=None):
     """Give real connections a common committed fixture in a disposable test cluster."""
@@ -77,19 +92,7 @@ def operational_database(*, through=None):
         for migration in discover_migrations(Path("setup"))[:through]:
             sql = render(migration.sql)
             if migration.version == "0001_baseline":
-                # Stock PostgreSQL has neither AlloyDB extension. Substitute
-                # just the vector type and embedding call, keeping all grants,
-                # triggers, membership functions and constraints intact.
-                sql = sql.replace(
-                    "CREATE EXTENSION IF NOT EXISTS vector;",
-                    "CREATE DOMAIN vector AS TEXT;",
-                ).replace("VECTOR(__EMBEDDING_DIMENSIONS__)", "vector")
-                sql = sql.replace(
-                    "CREATE EXTENSION IF NOT EXISTS google_ml_integration;",
-                    "CREATE SCHEMA google_ml; "
-                    "CREATE FUNCTION google_ml.text_embedding(text, text) RETURNS vector "
-                    "LANGUAGE sql AS $$ SELECT 'test-vector'::vector $$;",
-                )
+                sql = postgres_baseline(sql)
             migrations.append(replace(migration, sql=sql))
         assert apply_migrations(cursor, migrations) == [item.version for item in migrations]
         assert apply_migrations(cursor, migrations) == []

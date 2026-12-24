@@ -60,7 +60,7 @@ def _load(
     return data
 
 
-def _probe(path: Path | bytes, revision: str, commit: str, now: datetime) -> None:
+def _probe(path: Path | bytes, revision: str, commit: str, now: datetime) -> datetime:
     data = _load(path, "runtime_probe", now, timedelta(hours=1), PROBE_VERSION, {
         "mode", "cloud_accessed", "cloud_change_performed", "release_sha",
         "release_manifest_sha256", "migration_manifest_sha256", "candidate_revision",
@@ -87,9 +87,10 @@ def _probe(path: Path | bytes, revision: str, commit: str, now: datetime) -> Non
         _require(type(check["status"]) is int and check["status"] == 200)
         elapsed = check["latency_ms"]
         _require(type(elapsed) in (int, float) and math.isfinite(elapsed) and 0 <= elapsed <= limit)
+    return datetime.fromisoformat(data["generated_at"])
 
 
-def _restore(path: Path | bytes, commit: str, now: datetime) -> None:
+def _restore(path: Path | bytes, commit: str, now: datetime) -> datetime:
     data = _load(path, "disaster_recovery_result", now, timedelta(days=30), 2, {
         "release_sha", "project", "region", "source_cluster", "source_instance",
         "restore_cluster", "restore_instance", "operation", "operation_id",
@@ -119,6 +120,7 @@ def _restore(path: Path | bytes, commit: str, now: datetime) -> None:
         ceiling = min(maximum, int(os.getenv(f"DR_{name.upper()}_TARGET_SECONDS", str(maximum))))
         _require(type(target) is int and minimum <= target <= ceiling)
         _require(type(observed) is int and 0 <= observed <= target)
+    return datetime.fromisoformat(data["generated_at"])
 
 
 def _report(failure: str | None) -> None:

@@ -135,7 +135,15 @@ def _load_result(data: dict, scope: dict, sha: str) -> None:
     })
     for field in ("query_timeout_seconds", "range_days", "maximum_bytes_billed"):
         _require(_integer(contract[field], 1))
-    LoadTestContract(**contract).validate()
+    measured_contract = LoadTestContract(**contract)
+    measured_contract.validate()
+    approved = LoadTestContract.from_env()
+    # A passing report under a looser contract cannot authorize this stage.
+    _require(measured_contract.query_timeout_seconds <= approved.query_timeout_seconds)
+    _require(measured_contract.maximum_bytes_billed <= approved.maximum_bytes_billed)
+    _require(measured_contract.max_error_rate_percent <= approved.max_error_rate_percent)
+    _require(measured_contract.p95_limit_seconds <= approved.p95_limit_seconds)
+    _require(measured_contract.p99_limit_seconds <= approved.p99_limit_seconds)
     start = date.fromisoformat(data["start_date"])
     end = date.fromisoformat(data["end_date"])
     _require((end - start).days + 1 == contract["range_days"])
@@ -176,9 +184,10 @@ def _stage(bundle: Path, data: dict, scope: dict, old: dict, percent: int, now: 
     checksum, images = release_manifest(sha)
     _require(data["release_manifest_sha256"] == checksum and data["image"] == images[0])
     probe = _verified_bytes(bundle / "probe.json", data["probe_sha256"])
-    runtime_release._probe(probe, revision, sha, now)
+    generated = _timestamp(data["generated_at"])
+    _require(runtime_release._probe(probe, revision, sha, now) <= generated)
     restore = _verified_bytes(bundle / "restore.json", data["restore_sha256"])
-    runtime_release._restore(restore, sha, now)
+    _require(runtime_release._restore(restore, sha, now) <= generated)
     load = runtime_release._load(
         _verified_bytes(bundle / "load.json", data["load_sha256"]),
         "analytics_load_test", now, HOUR, 1, _LOAD_FIELDS,
@@ -186,7 +195,7 @@ def _stage(bundle: Path, data: dict, scope: dict, old: dict, percent: int, now: 
     _load_result(load, scope, sha)
     require_cleanup(
         _verified_bytes(bundle / "cleanup.json", data["load_cleanup_sha256"]),
-        load, data["load_sha256"], _timestamp(data["generated_at"]),
+        load, data["load_sha256"], generated,
     )
 
     history = STAGES[:STAGES.index(percent)]
@@ -194,7 +203,6 @@ def _stage(bundle: Path, data: dict, scope: dict, old: dict, percent: int, now: 
     traffic = data["traffic"]
     _require(traffic == {old["revision"]: 100 - current, revision: current})
     _require(all(_integer(value) for value in traffic.values()))
-    generated = _timestamp(data["generated_at"])
     previous = now - HOUR
     _require(isinstance(data["windows"], list))
     for expected, window in zip(history[1:], data["windows"], strict=True):

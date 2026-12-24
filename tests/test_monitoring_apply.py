@@ -215,18 +215,77 @@ def test_explicit_disable_removes_only_the_named_uptime_and_exclusion(monkeypatc
     before = configure(monkeypatch)
     host, fetch, run = offline
     before["uptime"][0]["name"] = CHECK
-    before["uptime"].append({"displayName": "unrelated"})
+    before["uptime"].append({"name": CHECK + "2", "displayName": "unrelated"})
+    monkeypatch.setenv("SHUTDOWN_UPTIME_NAME", CHECK)
     before["exclusions"].append({"name": "external"})
     after = configure(monkeypatch, ENABLE_UPTIME_CHECK="false", EXCLUDE_HEALTH_CHECK_LOGS="false")
-    fetch.side_effect = [before, after]
+    fetch.side_effect = [before, deepcopy(before), after]
     run.side_effect = None
     apply.main([])
-    host.assert_not_called()
+    host.assert_called_once_with(PROJECT)
     delete, rule = [invocation.args[0][1:] for invocation in run.call_args_list]
     assert delete[:4] == ["monitoring", "uptime", "delete", "hosted-check-1"]
     assert rule[:5] == [
         "logging", "sinks", "update", "_Default", f"--remove-exclusions={EXCLUSION_NAME}",
     ]
+
+
+@pytest.mark.parametrize("fault", ["approval", "id", "project", "host", "path", "duplicate"])
+def test_unverified_uptime_removal_blocks_all_changes(monkeypatch, offline, fault):
+    before = configure(monkeypatch)
+    _, fetch, run = offline
+    check = before["uptime"][0]
+    check["name"] = CHECK
+    if fault == "id":
+        check["name"] += "2"
+    elif fault == "project":
+        check["monitoredResource"]["labels"]["project_id"] = "other"
+    elif fault == "host":
+        check["monitoredResource"]["labels"]["host"] = "other.run.app"
+    elif fault == "path":
+        check["httpCheck"]["path"] = "/other"
+    elif fault == "duplicate":
+        before["uptime"].append(dict(check, name=CHECK + "2"))
+    before["metrics"].pop()
+    configure(monkeypatch, ENABLE_UPTIME_CHECK="false",
+              SHUTDOWN_UPTIME_NAME="" if fault == "approval" else CHECK)
+    fetch.side_effect = [before]
+    with pytest.raises(RuntimeError, match="uptime removal blocked"):
+        apply.main([])
+    run.assert_not_called()
+
+
+def test_renamed_approved_id_is_not_absence_on_postcheck(monkeypatch, offline):
+    before = configure(monkeypatch)
+    _, fetch, run = offline
+    check = before["uptime"][0]
+    check["name"] = CHECK
+    after = configure(monkeypatch, ENABLE_UPTIME_CHECK="false", SHUTDOWN_UPTIME_NAME=CHECK)
+    after["uptime"].append(dict(check, displayName="renamed"))
+    fetch.side_effect = [before, deepcopy(before), after]
+    run.side_effect = None
+    with pytest.raises(RuntimeError, match="uptime removal blocked"):
+        apply.main([])
+    run.assert_called_once()
+
+
+@pytest.mark.parametrize("drift", ["absent", "duplicate", "target"])
+def test_recheck_immediately_before_uptime_removal(monkeypatch, offline, drift):
+    before = configure(monkeypatch)
+    before["uptime"][0]["name"] = CHECK
+    configure(monkeypatch, ENABLE_UPTIME_CHECK="false", SHUTDOWN_UPTIME_NAME=CHECK)
+    changed = deepcopy(before)
+    if drift == "absent":
+        changed["uptime"].clear()
+    elif drift == "duplicate":
+        changed["uptime"].append(dict(changed["uptime"][0], name=CHECK + "2"))
+    else:
+        changed["uptime"][0]["httpCheck"]["path"] = "/other"
+    _, fetch, run = offline
+    fetch.side_effect = [before, changed]
+    with pytest.raises(RuntimeError, match="uptime"):
+        apply.main([])
+    run.assert_not_called()
 
 
 def test_deleted_or_changed_policy_during_apply_fails_the_postcheck(monkeypatch, offline):

@@ -11,7 +11,7 @@ from uuid import uuid4
 import pytest
 
 from setup import cdc_database, cdc_reconcile, evaluate_cdc_trigger, native_bigquery_setup
-from setup.cdc_contract import build_contract
+from setup.cdc_contract import build_contract, verify_resource
 from setup.cdc_reconcile import evidence_sha256 as reconciliation_sha256
 from setup.cdc_reconcile import verify as verify_reconciliation
 from setup.evaluate_cdc_trigger import (
@@ -336,6 +336,105 @@ def test_cleanup_requires_matching_run_slot_position_and_absent_readback(cdc_con
     assert "pg_drop_replication_slot" in str(cursor.execute.call_args_list)
 
 
+@pytest.mark.parametrize("case", [
+    "valid", "owner", "label", "state", "stream", "source", "destination", "dataset",
+    "slot", "publication", "table", "exclude", "rules", "backfill",
+])
+def test_stream_readback_requires_exact_reviewed_bindings(case):
+    env = dict(environment(), DATASTREAM_LOCATION="us-central1", DATASTREAM_STREAM="stream",
+               DATASTREAM_SOURCE_PROFILE="src", DATASTREAM_DESTINATION_PROFILE="dst")
+    contract = build_contract(env)
+    parent = "projects/example-project/locations/us-central1"
+    owner = "a" * 32
+    stream = {
+        "name": f"{parent}/streams/stream", "state": "PAUSED", "labels": {"cdc_run": owner},
+        "sourceConfig": {
+            "sourceConnectionProfile": f"{parent}/connectionProfiles/src",
+            "postgresqlSourceConfig": contract["source"],
+        },
+        "destinationConfig": {
+            "destinationConnectionProfile": f"{parent}/connectionProfiles/dst",
+            "bigqueryDestinationConfig": contract["destination"],
+        },
+        "ruleSets": contract["rules"], "backfillAll": {},
+    }
+    if case == "valid":
+        verify_resource(env, stream, "PAUSED", owner)
+        return
+    edits = {
+        "owner": (stream["labels"], "cdc_run", "b" * 32),
+        "label": (stream, "labels", {}),
+        "state": (stream, "state", "RUNNING"),
+        "stream": (stream, "name", f"{parent}/streams/other"),
+        "source": (stream["sourceConfig"], "sourceConnectionProfile", "other"),
+        "destination": (stream["destinationConfig"], "destinationConnectionProfile", "other"),
+        "dataset": (contract["destination"]["singleTargetDataset"], "datasetId", "other"),
+        "slot": (contract["source"], "replicationSlot", "other"),
+        "publication": (contract["source"], "publication", "other"),
+        "table": (contract["source"], "includeObjects", {}),
+        "exclude": (contract["source"], "excludeObjects", {}),
+        "rules": (stream, "ruleSets", []),
+        "backfill": (stream, "backfillNone", {}),
+    }
+    target, field, value = edits[case]
+    target[field] = value
+    with pytest.raises((KeyError, ValueError)):
+        verify_resource(env, stream, "PAUSED", owner)
+
+
+def test_profile_readback_checks_endpoint_and_destination():
+    env = dict(environment(), DATASTREAM_LOCATION="us-central1", DATASTREAM_DB_HOST="10.0.0.5",
+               DATASTREAM_DB_PORT="5432", ALLOYDB_DATABASE="app", CDC_DB_USER="cdc",
+               DATASTREAM_SOURCE_PROFILE="src", DATASTREAM_DESTINATION_PROFILE="dst",
+               DATASTREAM_PRIVATE_CONNECTION="pc")
+    parent = "projects/example-project/locations/us-central1"
+    profile = dict(hostname="10.0.0.5", port=5432, database="app", username="cdc")
+    src = dict(name=f"{parent}/connectionProfiles/src", postgresqlProfile=profile,
+               privateConnectivity={"privateConnection": f"{parent}/privateConnections/pc"})
+    dst = dict(name=f"{parent}/connectionProfiles/dst", bigqueryProfile={})
+    verify_resource(env, src, "source", "")
+    verify_resource(env, dst, "destination", "")
+    for key in profile:
+        with pytest.raises(ValueError):
+            bad = dict(src, postgresqlProfile=profile | {key: "other"})
+            verify_resource(env, bad, "source", "")
+    with pytest.raises(ValueError):
+        verify_resource(env, dict(dst, name="other"), "destination", "")
+    with pytest.raises(ValueError):
+        bad = dict(src, privateConnectivity={"privateConnection": "x"})
+        verify_resource(env, bad, "source", "")
+
+
+@pytest.mark.parametrize("case", [
+    "valid", "empty", "missing", "foreign", "wrong_slot", "rewind", "changed", "malformed",
+    "scope", "missing_position",
+])
+def test_resume_requires_verified_publication_owner_and_slot(cdc_connection, monkeypatch, case):
+    cursor = cdc_connection.cursor()
+    monkeypatch.setenv("CDC_PREPARE_MODE", "existing")
+    lsn = "1/AC"
+    if case != "missing_position":
+        monkeypatch.setenv("CDC_RESUME_LSN", lsn)
+    marker = "cdc:" + "a" * 32 + ":productivity_analytics_export_slot:1/AB"
+    marker = {
+        "empty": "", "missing": None, "foreign": marker.replace("a" * 32, "b" * 32),
+        "wrong_slot": marker.replace("_slot", "_other"), "rewind": marker.replace("AB", "FF"),
+        "malformed": marker + "-invalid",
+    }.get(case, marker)
+    pub = (marker, case == "scope")
+    slot = ("pgoutput", False, True, "1/AD" if case == "changed" else lsn)
+    cursor.fetchone.side_effect = [("on",), pub, slot]
+    if case == "valid":
+        cdc_database.prepare(cdc_connection)
+        cdc_connection.commit.assert_called_once()
+    else:
+        with pytest.raises(RuntimeError):
+            cdc_database.prepare(cdc_connection)
+        cdc_connection.rollback.assert_called_once()
+        cdc_connection.commit.assert_not_called()
+    assert all(verb not in str(cursor.execute.call_args_list) for verb in ("CREATE", "DROP"))
+
+
 def test_datastream_setup_distinguishes_absence_and_protects_unowned_resources(tmp_path):
     import os
     import shutil
@@ -373,13 +472,19 @@ secret_version() { echo 1; }
 python_stub() {
   echo "python $*" >>calls
   if [[ "$1" == "-c" ]]; then echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; fi
+  if [[ "${2:-}" == "--database-scope" ]]; then printf '%064d\n' 1; fi
+  if [[ "${2:-}" == "--verify" ]]; then
+    cat >/dev/null
+    [[ "$3" != "${DRIFT:-none}" && "${OWNER:-}" != "foreign" ]] || return 1
+    if [[ "${LATE_DRIFT:-}" == true && -e prepared ]]; then return 1; fi
+  fi
 }
 gcloud() {
   echo "gcloud $*" >>calls
   case "$1 $2 $3" in
     "services enable datastream.googleapis.com"|"secrets add-iam-policy-binding "*) return 0 ;;
     "projects describe test-project") echo 12345 ;;
-    "run jobs execute") [[ "$*" != *"${JOB_FAILURE:-none}"* ]] ;;
+    "run jobs execute") : >prepared; [[ "$*" != *"${JOB_FAILURE:-none}"* ]] ;;
     "datastream streams describe")
       if [[ "${DESC_MODE:-absent}" == "mixed" ]]; then
         echo "PERMISSION_DENIED: stream does not exist or access denied" >&2; return 1
@@ -418,6 +523,7 @@ gcloud() {
       if [[ "${DELETE_MODE:-}" == "succeed" ]]; then rm -f created_flag; fi
       return 0 ;;
     "datastream private-connections describe"|"datastream connection-profiles describe")
+      if [[ "$*" == *"--format=json"* ]]; then echo '{}'; return 0; fi
       if [[ "${PROV_FAIL:-false}" == "true" ]]; then
         echo "UNAVAILABLE: inspection failed" >&2; return 1
       fi
@@ -465,7 +571,20 @@ gcloud() {
     assert p.returncode != 0 and "streams delete" not in log and "cdc-cleanup" not in log
 
     # 4. Pre-existing stream failure never deletes shared stream.
-    p, log = run_case("preexisting", "start", DESC_MODE="exists", UPDATE_FAIL="true")
+    resume = dict(DESC_MODE="exists", CDC_RESUME_RUN_ID="b" * 32, CDC_RESUME_LSN="1/BC")
+    p, log = run_case("no_owner", "start", DESC_MODE="exists")
+    assert p.returncode != 0 and "cdc-prepare" not in log
+    p, log = run_case("missing", "start", **(resume | {"DESC_MODE": "absent"}))
+    assert p.returncode != 0 and "cdc-prepare" not in log
+    for kind in ("source", "destination", "CREATED"):
+        p, log = run_case(kind, "start", DRIFT=kind, **resume)
+        assert p.returncode != 0 and "cdc-prepare" not in log and "streams update" not in log
+    p, log = run_case("late_drift", "start", LATE_DRIFT="true", **resume)
+    assert p.returncode != 0 and "cdc-prepare" in log and "streams update" not in log
+    p, log = run_case("resumed", "start", STREAM_STATE="PAUSED", **resume)
+    assert p.returncode == 0 and "CDC_RUN_ID=" + "b" * 32 in log and "CDC_RESUME_LSN=1/BC" in log
+    assert log.count("--verify PAUSED") == 2 and "--verify RUNNING" in log
+    p, log = run_case("preexisting", "start", UPDATE_FAIL="true", **resume)
     assert p.returncode != 0 and "streams create" not in log and "streams delete" not in log
 
     assert "CDC_PREPARE_MODE=existing" in log and "cdc-cleanup" not in log

@@ -718,13 +718,9 @@ def test_production_deploy_and_provision_require_and_bind_web_key_secret():
         "staging and production full mode require IDENTITY_PLATFORM_WEB_API_KEY_SECRET"
         in common
     )
-    assert (
-        "ENABLE_IDENTITY_CONTROLLED_REGISTRATION=true requires an HTTPS IDENTITY_BEFORE_CREATE_URL"
-        in common
-    )
 
 
-def test_common_validate_config_enforces_web_key_secret_and_hook_url(tmp_path):
+def test_common_validate_config_enforces_web_key_secret(tmp_path):
     bash = shutil.which("bash")
     if os.name == "nt":
         bash = shutil.which(str(Path(os.environ["ProgramFiles"]) / "Git/bin/bash.exe"))
@@ -758,27 +754,6 @@ def test_common_validate_config_enforces_web_key_secret_and_hook_url(tmp_path):
         (
             {"IDENTITY_PLATFORM_WEB_API_KEY_SECRET": "bad/secret"},
             "IDENTITY_PLATFORM_WEB_API_KEY_SECRET",
-        ),
-        (
-            {
-                "IDENTITY_PLATFORM_WEB_API_KEY_SECRET": "idp-web-key",
-                "IDENTITY_BEFORE_CREATE_URL": "",
-            },
-            "IDENTITY_BEFORE_CREATE_URL",
-        ),
-        (
-            {
-                "IDENTITY_PLATFORM_WEB_API_KEY_SECRET": "idp-web-key",
-                "IDENTITY_BEFORE_CREATE_URL": "http://example.invalid/hook",
-            },
-            "IDENTITY_BEFORE_CREATE_URL",
-        ),
-        (
-            {
-                "IDENTITY_PLATFORM_WEB_API_KEY_SECRET": "idp-web-key",
-                "IDENTITY_BEFORE_CREATE_URL": "https://user:pass@example.invalid/hook",
-            },
-            "IDENTITY_BEFORE_CREATE_URL",
         ),
     ]
     for overrides, expected in cases:
