@@ -12,6 +12,26 @@ from typing import Any
 from setup.observability_contract import ObservabilityContract, from_environment
 
 _SERVICE = re.compile(r"[a-z](?:[a-z0-9-]{0,47}[a-z0-9])?")
+_BACKLOG = {
+    "oldest_pending_seconds", "expired_goal_leases", "expired_workflow_leases",
+}
+_BACKLOG_LOGGER = "productivity.dispatch.backlog"
+
+
+def backlog_event(snapshot: dict, service: str, queue: str, region: str) -> dict:
+    """Format the aggregate column from runtime_metrics.sql for an approved log collector."""
+    if (
+        not isinstance(snapshot, dict) or set(snapshot) != _BACKLOG
+        or any(type(value) is not int or value < 0 for value in snapshot.values())
+        or not _SERVICE.fullmatch(service)
+        or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", queue)
+        or not re.fullmatch(r"[a-z]+-[a-z]+[0-9]+", region)
+    ):
+        raise ValueError("Invalid dispatch backlog snapshot")
+    return {
+        "logger": _BACKLOG_LOGGER, "service": service, "queue": queue, "region": region,
+        **snapshot,
+    }
 
 
 def manifest(
@@ -69,6 +89,18 @@ def manifest(
         )
 
     prefix = "cloudtasks.googleapis.com/queue/"
+    # Queue age can continue rising without attempts. Pair measured delay with
+    # sustained depth, then use a separate aggregate snapshot for durable jobs.
+    alerts = {
+        "Productivity Intelligence sustained dispatch queue": {
+            "selector": f'{tasks} AND metric.type="{prefix}depth"',
+            "threshold": 0, "align": "MIN", "reduce": "MAX", "duration": "300s",
+        },
+        "Productivity Intelligence dispatch delay": {
+            "selector": f'{tasks} AND metric.type="{prefix}task_attempt_delays"',
+            "threshold": 300_000, "align": "PERCENTILE_95", "reduce": "MAX", "duration": "0s",
+        },
+    }
     chart("Queue depth (peak)", tasks, prefix + "depth", "MAX", "SUM")
     chart("Delivery attempts per second", tasks, prefix + "task_attempt_count", "RATE", "SUM")
     chart("Dispatch delay p95 (ms)", tasks, prefix + "task_attempt_delays", "PERCENTILE_95", "MAX")
@@ -120,6 +152,29 @@ def manifest(
         )
 
     if contract.log_metrics_enabled:
+        # The maintenance query emits only counts and age. It runs outside the
+        # worker and needs a separately authorized collector in this project.
+        for suffix, title, predicate in (
+            ("stalled_jobs", "stalled dispatch job age", "jsonPayload.oldest_pending_seconds>=300"),
+            ("expired_leases", "expired lease backlog",
+             "(jsonPayload.expired_goal_leases>0 OR jsonPayload.expired_workflow_leases>0)"),
+        ):
+            name = f"productivity_{service.replace('-', '_')}_{suffix}"
+            scope = 'resource.type="global"'
+            log_metrics.append({
+                "name": name, "description": title,
+                "filter": (
+                    f'{scope} AND jsonPayload.logger="{_BACKLOG_LOGGER}" '
+                    f'AND jsonPayload.service="{service}" AND jsonPayload.region="{region}" '
+                    f'AND jsonPayload.queue="{queue}" AND {predicate}'
+                ),
+            })
+            metric = "logging.googleapis.com/user/" + name
+            chart(title.capitalize() + " per second", scope, metric, "RATE", "SUM")
+            alerts["Productivity Intelligence " + title] = {
+                "selector": f'{scope} AND metric.type="{metric}"',
+                "threshold": 0, "align": "RATE", "reduce": "SUM", "duration": "0s",
+            }
         logged(
             "Worker latency p95, slowest revision (ms)",
             "worker_latency",
@@ -178,6 +233,7 @@ def manifest(
         "cloud_accessed": False,
         "cloud_change_performed": False,
         "log_metrics": log_metrics,
+        "alert_signals": alerts,
         "dashboard": {
             "displayName": f"Workflow dispatch · {service} · {region}",
             "gridLayout": {"columns": "2", "widgets": widgets},
@@ -191,7 +247,15 @@ def main() -> None:
         parser.add_argument("--" + option, required=True)
     parser.add_argument("--assistant-service", help="Include model and tool budget metrics")
     parser.add_argument("--evidence", type=Path)
+    parser.add_argument("--backlog-snapshot", type=Path,
+                        help="Format only the dispatch_backlog JSON column. No upload.")
     args = parser.parse_args()
+    if args.backlog_snapshot:
+        if args.evidence or args.assistant_service:
+            parser.error("Backlog snapshots cannot be combined with plan output options")
+        snapshot = json.loads(args.backlog_snapshot.read_text(encoding="utf-8"))
+        print(json.dumps(backlog_event(snapshot, args.service, args.queue, args.region)))
+        return
     plan = manifest(
         args.service, args.queue, args.region, from_environment(),
         assistant_service=args.assistant_service,

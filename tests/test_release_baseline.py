@@ -1,16 +1,126 @@
+import platform
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+import yaml
 from migration_fixtures import MERGED_BASELINES, FakeCursor
 
-from setup import verify_environment
+from setup import check_python, ci_pytest, verify_environment
 from setup.migration_runner import (
     apply_migrations,
     discover_migrations,
     migration_manifest_sha256,
     plan_migrations,
 )
+
+
+def test_ci_requires_the_release_interpreter_and_full_checks():
+    workflows = Path(".github/workflows")
+    jobs = yaml.safe_load((workflows / "ci.yml").read_text(encoding="utf-8"))["jobs"]
+    ci = jobs["test"]
+    assert ci["name"] == "test"
+    assert "strategy" not in ci and "if" not in ci
+    assert not ci.get("continue-on-error")
+    steps = ci["steps"]
+    assert all("if" not in step and not step.get("continue-on-error") for step in steps)
+    setup, = [s for s in steps if s.get("uses", "").startswith("actions/setup-python@")]
+    assert setup["with"]["python-version"] == check_python.BASELINE
+    commands = [step.get("run", "") for step in steps]
+    check = "python -I -B setup/check_python.py"
+    assert commands.index(check) < commands.index("python -m pip install -r requirements-dev.txt")
+    assert "python -m pip check" in commands
+    assert "python -m setup.verify_environment" in commands
+    assert "mypy main.py productivity_intelligence setup" in commands
+    regression, = [s for s in steps if "python -m pytest" in s.get("run", "")]
+    run = regression["run"]
+    assert run in commands and regression["shell"] == "bash"
+    assert regression["env"]["POSTGRES_ID"] == "${{ job.services.postgres.id }}"
+    assert ci["services"]["postgres"]["ports"] == ["127.0.0.1:5432:5432"]
+    checks = [
+        '[[ -f "$TEST_CHROMIUM" && -x "$TEST_CHROMIUM" ]]',
+        'docker port "$POSTGRES_ID" 5432/tcp',
+        'scratch="$(mktemp -d "${RUNNER_TEMP:?}/pytest.XXXXXXXX")"',
+        """trap 'rm -rf -- "$scratch"' EXIT""",
+        'python -m pytest -ra --basetemp "$scratch/tests" -p setup.ci_pytest',
+    ]
+    assert [run.index(check) for check in checks] == sorted(run.index(check) for check in checks)
+    upload, = [s for s in steps if s.get("uses", "").startswith("actions/upload-artifact@")]
+    assert upload["with"]["path"] == "phase3-evidence.json"
+    syntax, = [s for s in steps if "shellcheck" in s.get("run", "")]
+    assert 'for script in setup/*.sh cleanup/*.sh; do bash -n "$script"' in syntax["run"]
+    assert "shellcheck -x setup/*.sh cleanup/*.sh" in syntax["run"]
+    assert "node --check productivity_intelligence/console/console.js" in syntax["run"]
+
+
+@pytest.mark.parametrize("case", [
+    "complete", "empty", "no_browser", "no_sql", "collection_skip", "deselected",
+    "skipped", "missing_report", "duplicate_report", "failed",
+])
+def test_ci_requires_complete_successful_reports(tmp_path, case):
+    suite = ci_pytest.RequiredSuite()
+    session = SimpleNamespace(
+        items=[], config=SimpleNamespace(rootpath=tmp_path), exitstatus=pytest.ExitCode.OK
+    )
+    for name, missing in (("console_browser", "no_browser"), ("release_postgres", "no_sql")):
+        if case in ("empty", missing):
+            continue
+        path = tmp_path / "tests" / f"test_{name}.py"
+        item = SimpleNamespace(path=path, nodeid=f"{name}::test_example")
+        session.items.append(item)
+        for phase in ("setup", "call", "teardown"):
+            if case == "missing_report" and phase == "call":
+                continue
+            report = SimpleNamespace(
+                nodeid=item.nodeid, when=phase, passed=case != "skipped" or phase != "setup"
+            )
+            suite.pytest_runtest_logreport(report)
+            if case == "duplicate_report" and phase == "call":
+                suite.pytest_runtest_logreport(report)
+    if case == "failed":
+        session.exitstatus = pytest.ExitCode.INTERRUPTED
+    suite.pytest_collectreport(SimpleNamespace(passed=case != "collection_skip"))
+    suite.pytest_deselected(session.items if case == "deselected" else [])
+    suite.pytest_sessionfinish(session, session.exitstatus)
+    assert session.exitstatus == {
+        "complete": pytest.ExitCode.OK,
+        "failed": pytest.ExitCode.INTERRUPTED,
+    }.get(case, pytest.ExitCode.TESTS_FAILED)
+
+
+def test_ci_counts_parent_call_once_and_still_rejects_skipped_subtests(monkeypatch):
+    class Subtest(SimpleNamespace):
+        pass
+
+    suite = ci_pytest.RequiredSuite()
+    with monkeypatch.context() as patch:
+        patch.setattr(pytest, "SubtestReport", Subtest, raising=False)
+        suite.pytest_runtest_logreport(Subtest(nodeid="parent", when="call", passed=True))
+        assert not suite.passed and not suite.incomplete
+        suite.pytest_runtest_logreport(Subtest(nodeid="parent", when="call", passed=False))
+        assert suite.incomplete
+
+
+def test_protected_workflow_checks_baseline_before_installation():
+    path = Path(".github/workflows/phase5-cloud-validation.yml")
+    jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+    steps = jobs["approved-cloud-change"]["steps"]
+    setup, = [s for s in steps if s.get("uses", "").startswith("actions/setup-python@")]
+    assert setup["with"]["python-version"] == check_python.BASELINE
+    commands = [s.get("run") for s in steps if not s.get("if")]
+    assert commands.index("python -I -B setup/check_python.py") < commands.index(
+        "python -m pip install -r requirements-setup.txt"
+    )
+
+
+def test_offline_contract_records_runtime_and_role():
+    from setup.phase3_validate import build_evidence
+
+    payload = build_evidence(Path("."))
+    assert {"setup/load_test.py", "setup/staging_probe.py"} <= payload["artifact_sha256"].keys()
+    assert payload["python_version"] == platform.python_version()
+    assert payload["python_role"] == check_python.check_runtime()
 
 
 def test_merged_runtime_history_is_immutable():

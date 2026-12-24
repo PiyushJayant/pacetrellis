@@ -1,18 +1,39 @@
-# Invitations and console sessions
+# Identity, invitations and permissions
 
 The assistant accepts Identity Platform tokens in full authenticated mode. The
 [middleware](../productivity_intelligence/identity.py) verifies the signature,
 project, issuer and provider realm. Every protected request checks account status,
 provider revocation time and current custom claims, then compares the signed
 tenant, role and membership version with the active database grant. A provider
-outage blocks access. Health checks and static console assets remain public.
+outage or a missing or malformed `validSince` revocation timestamp blocks
+access. Health checks and static console assets
+are exempt from application authentication. Private service ingress still applies.
+
+## Credentials and private ingress
+
+Staging and production access stay closed. Both the application and deployment
+checks reject disabled authentication for either environment or cost profile.
+Before any authorized live validation, the owner
+must review the following route and demonstrate that direct access is denied.
+
+| Boundary | Credential handling |
+|---|---|
+| Browser → trusted same-origin proxy | Use the external HTTPS load balancer with a serverless NEG and rate limits for sign-in, refresh and API traffic. Allow no anonymous Cloud Run invoker. |
+| Proxy → private assistant | Strip client-supplied `X-Serverless-Authorization`. Inject a short-lived service identity token for the canonical service URL on a fixed upstream. Preserve the user's `Authorization` header. Refuse redirects and keep invoker tokens out of JavaScript. |
+| Console and health checks | `GET /console`, `/console/console.css`, `/console/console.js`, `/health`, `/healthz` and `/readyz` need no application bearer. |
+| Account exchange | The browser supplies the credentials listed under [session lifecycle](#session-lifecycle). Only the server uses the restricted Identity Platform web key. |
+| Authenticated API and chat | Send the end-user ID token in `Authorization: Bearer …`. The server verifies the provider and live membership before accepting the tenant scope. |
+| Service calls | The assistant invokes its private Toolbox with a separate service token. [Candidate probes](../setup/runtime_probe.py) and [smoke checks](../setup/smoke_test.py) keep service and user tokens separate. Never include either in arguments, redirects, logs or evidence. |
 
 ## Bootstrap the first owner
 
-Keep billing disabled and resources suspended. The offline plan reports the
-selected project and realm, password policy and whether a registration hook
-URL was supplied. It acquires no credentials and makes no assertion about live
-signup enforcement. The CLI omits the account UID and hook URL.
+The offline plan reports the selected project and realm, password policy and
+whether a registration hook URL was supplied. It omits the account UID and
+hook URL. Controlled registration requires a credential-free HTTPS
+`IDENTITY_BEFORE_CREATE_URL`. Controlled registration is mandatory for private
+identity setup and assistant deployments. Even a successful setup reports
+`registration_enforcement_verified=false`. During an approved window, verify
+that the hook rejects an unapproved account in the target realm.
 
 During an approved identity window, [identity setup](../setup/identity_setup.py)
 uses the existing account named by `BOOTSTRAP_IDP_SUBJECT`. Match the exact UID
@@ -43,8 +64,7 @@ rechecks the account, skips an already matching claim write and reads back
 the full claim set before reporting success. Stop on mismatches and reconcile
 the provider account and live database grant before attempting another write.
 Confirm the owner can sign in with fresh credentials once the matching database
-grant exists. [Offline regressions](../tests/test_identity_setup.py) use
-synthetic HTTP responses for both resource paths and interrupted updates.
+grant exists.
 
 ## Joining an existing tenant
 
@@ -81,7 +101,7 @@ onboarding that account to a different tenant.
   credential exchanges with fixed error responses and no response caching.
   Sign-out clears the local page. It does not globally revoke provider sessions.
 - Existing bootstrap grants have no version until their authority changes.
-  The existing `/api/tenant/members` administrative API remains available.
+  The `/api/tenant/members` administrative API remains available.
   A direct provision also requires a provider tenant claim before sign-in.
   Revocation blocks both new API requests and refresh. Role changes and
   reactivation rotate the binding and require fresh password authentication
@@ -95,17 +115,61 @@ onboarding that account to a different tenant.
 Password exchange is off until the assistant receives
 `IDENTITY_PLATFORM_WEB_API_KEY`. An approved deployment can reference the
 restricted key by `IDENTITY_PLATFORM_WEB_API_KEY_SECRET` in Secret Manager.
-Apply 0030 and the matching private Toolbox before enabling the new assistant.
-Drain older assistants before modifying grants. Old versions lack the version
-and revocation checks.
+The [deployment configuration](../setup/deploy.sh) requires this secret in
+production full mode and resolves a numeric version. Membership and invitation
+functions and the matching private Toolbox must be in place before traffic moves.
+Drain callers that lack version and revocation checks before changing grants.
 
-Keep production on hold. During an approved validation window, review the
-service identity for account lookup and the much more sensitive account update
-permission, restrict the web key, enforce rate limits at ingress, and test real
-password exchange, revocation and tenant-specific provider endpoints. Verify
-provider errors and trace redaction before admitting real users. Current
-[HTTP tests](../tests/test_identity_sessions.py) use a provider double.
-[Integration tests](../tests/test_invitation_postgres.py) exercise the actual
-Toolbox statements, SQL policy, actor revocation, expiry and replay on PostgreSQL.
-See [Phase 1 identity, tenancy and permissions](PHASE_1_IDENTITY_ACCESS.md) for
-the credential/endpoint separation map, private-route probe contract and SQL/IAM matrix.
+## Permission boundaries
+
+The application derives authority from the active, tenant-scoped grant.
+[Membership policy](../setup/migrations/0024_revoked_erasure.sql) and
+[invitation rules](../setup/migrations/0030_membership_invitations.sql)
+serialize conflicting changes. No user role confers cloud IAM permissions.
+
+| Role | Authority |
+|---|---|
+| `viewer` | Read permitted resources within scope. No membership administration, approvals or dispatch authority. |
+| `member` | Work with personal tasks, notes, events, goals and approvals. No peer administration or escalation. |
+| `admin` | List members, manage nonprivileged users and invitations, and handle permitted erasure requests. Cannot change owners or admins. |
+| `owner` | Manage privileged roles too. The last active owner cannot be revoked, demoted or erased. |
+
+### Identity Platform access by mode
+
+The [operation record](PHASE_5_AUTH_CONTROLS.md#identity-resources) binds the
+assistant's service account, project, provider realm and API operations.
+The [runtime adapter](../productivity_intelligence/identity_provider.py)
+uses the assistant's application default credentials for both account operations.
+The browser web key is only for password and refresh exchanges.
+
+| Runtime configuration | Required Identity Platform access |
+|---|---|
+| Disabled authentication for local or demo use | None. Omit the web key secret. |
+| Identity Platform without password exchange | Account lookup for revocation, status and current claims. Omit the web key secret. |
+| Full Identity Platform with a web key secret | Account lookup and custom claim updates. Only a fresh sign-in can synchronize a changed grant or activate an invitation. A refresh cannot write claims. |
+
+The [infrastructure template](../setup/provision.sh) grants access to the
+selected secret. It does not create Identity Platform account permissions.
+An approval record documents the required access and cannot establish actual IAM
+bindings. Before live use, obtain independent least-privilege review. In a
+separately authorized Phase 11 window, verify effective access and denials
+for the exact runtime principal. Stop if lookup is unavailable, a lookup-only
+principal can write, or the claim writer has unreviewed privileges. Verify
+bootstrap operator privileges separately and keep a single claim writer active.
+
+### Principal inventory
+
+| Principal | Access to review |
+|---|---|
+| `ASSISTANT_SA` | Invokes the private assistant Toolbox without a database password. Uses the pseudonymization and web-key secrets. Review project-wide model, MCP, BigQuery job, data and connection grants, especially dataset scope. |
+| `TOOLBOX_SA` / `productivity_app` | Uses the app database secret and AlloyDB client permission. Direct task, note and event access and scoped SQL functions for membership, sessions and workflows. Deny raw activity, invitations, workflow internals, dispatch and erasure execution. |
+| `productivity_dispatch` | Dedicated login can execute `dispatch_command`. No direct job tables or assistant functions. See [worker identity and recovery](PERSISTENT_TASKS.md). |
+| `productivity_analytics` | Read-only access to activity, tenants and membership for federation. Review the connection service identity's AlloyDB scope and [reporting controls](REPORTING.md). |
+| `MIGRATION_SA` | Administrative SQL, database and pseudonymization secrets. Require an approved job scope, exclusive execution and no scheduled trigger. |
+| `PRIVACY_SA` / `productivity_privacy` | Dedicated database and pseudonymization secrets. Tokenization, rollup, erasure, failure and expiry functions only. Keep [privacy scheduling](PRIVACY_MAINTENANCE.md) disabled. |
+| `LIFECYCLE_SA` and `SCHEDULER_SA` | Review the project-scoped instance get/update role and job invocation grants against the approved resource inventory. Keep triggers paused. |
+| `DEPLOYER_MEMBER` | Review token creation on the assistant identity and use of the scheduler identity. Treat both as impersonation privileges. |
+
+[Console behavior](CONSOLE.md) covers local sign-out and retries.
+[Release readiness](RELEASE_READINESS.md) tracks qualification. GCP remains
+suspended and Phase 11 is locked.

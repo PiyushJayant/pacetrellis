@@ -21,14 +21,16 @@ STAGING_INVOKER = "staging.invoker.token"
 PAYLOADS = {
     "/api/console/overview": {"goals": [], "updated_at": "2026-12-20T00:00:00Z"},
     "/api/approvals": {"approvals": []},
-    "/api/watches": {"subscriptions": [{"source": "task", "muted": True, "timezone": "UTC"}]},
+    "/api/watches": {"subscriptions": [{
+        "source": "task", "muted": True, "timezone": "UTC", "quiet_start": None, "quiet_end": None,
+    }]},
     "/api/bookings": {"bookings": []},
     "/api/console/tasks": {"tasks": [], "next_before_id": None},
 }
 
 
 @pytest.fixture
-def staging_env(monkeypatch):
+def staging_env(approved_operation, monkeypatch):
     for name, value in {
         **staging_probe.GATES,
         "PHASE5_APPROVED_ACTION": "staging-probe",
@@ -67,6 +69,54 @@ def test_staging_plan_makes_no_network_calls(monkeypatch, capsys):
     http.assert_not_called()
 
 
+def test_staging_default_is_ignored_exclusive_and_checked_before_transport(
+    staging_env, monkeypatch, tmp_path,
+):
+    assert "staging-probe.json" in (runtime_probe.ROOT / ".gitignore").read_text().splitlines()
+    monkeypatch.setattr(runtime_probe, "ROOT", tmp_path)
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / "staging-probe.json"
+    argv = ["probe", "--check-evidence", "--evidence", path.name]
+    monkeypatch.setattr(sys, "argv", argv)
+    staging_probe.main()
+    assert not path.exists()
+    staging_env.assert_not_called()
+    argv[1] = "--execute"
+    staging_probe.main()
+    previous = path.read_bytes()
+    assert json.loads(previous)["promotion_eligible"] is False
+    assert staging_env.call_count == 5
+    for name in (path.name, "runtime-probe.json", "tracked.json"):
+        argv[-1] = name
+        with pytest.raises(SystemExit) as stop:
+            staging_probe.main()
+        assert stop.value.code == 2
+    assert path.read_bytes() == previous and staging_env.call_count == 5
+    assert not (tmp_path / "runtime-probe.json").exists()
+
+
+def test_staging_rejects_redirected_parent_before_probe(monkeypatch, tmp_path):
+    from pathlib import Path
+
+    folder = tmp_path / "directory"
+    folder.mkdir()
+    resolve = Path.resolve
+
+    def redirected(path, **kwargs):
+        # Simulate a symlinked parent even where creating symlinks requires privileges.
+        if path == folder:
+            return tmp_path
+        return resolve(path, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", redirected)
+    monkeypatch.setattr(staging_probe, "staging_probe", lambda _: pytest.fail("provider called"))
+    path = folder / "probe.json"
+    monkeypatch.setattr(sys, "argv", ["probe", "--execute", "--evidence", str(path)])
+    with pytest.raises(SystemExit) as stop:
+        staging_probe.main()
+    assert stop.value.code == 2 and not path.exists()
+
+
 def test_staging_execute_checks_all_five_paths_without_leaking_secrets(staging_env):
     result = staging_probe.staging_probe(True)
     assert result["passed"] is True and result["failure"] is None
@@ -90,6 +140,10 @@ def test_staging_execute_checks_all_five_paths_without_leaking_secrets(staging_e
     ("COST_PROFILE", "production"),
     ("STAGING_PROJECT", "other-project"),
     ("PRODUCTION_PROJECT", "staging-project"),
+    ("PRODUCTION_PROJECT", ""),
+    ("PRODUCTION_ASSISTANT_HOST", ""),
+    ("STAGING_ASSISTANT_INVOKER_TOKEN", ""),
+    ("STAGING_ASSISTANT_INVOKER_TOKEN", STAGING_TOKEN),
     ("STAGING_ASSISTANT_HOST", PROD_HOST),
     ("STAGING_ASSISTANT_HOST", "https://" + STAGING_HOST),
     ("STAGING_SMOKE_ID_TOKEN", "bad token"),
@@ -142,6 +196,7 @@ def test_staging_evidence_is_ineligible_for_production_promotion(
     manifest.write_text(
         f"{SHA}\n" + "".join(f"{registry}/{name}@{DIGEST}\n" for name in names),
         encoding="utf-8",
+        newline="\n",
     )
     monkeypatch.setattr(runtime_probe, "ROOT", tmp_path)
     monkeypatch.setattr(runtime_release, "release_manifest", lambda _: (

@@ -2,13 +2,15 @@
 # Sole entry point for billing-dependent deployment, migration and cloud tests.
 set -euo pipefail
 
+# Strip credentials before even the directory and configuration helpers run.
+export -n ASSISTANT_INVOKER_TOKEN SMOKE_ID_TOKEN STAGING_SMOKE_ID_TOKEN STAGING_ASSISTANT_INVOKER_TOKEN
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=setup/common.sh
 source "${SCRIPT_DIR}/common.sh"
 
 # Billing and project lookups do not need the synthetic end-user credential.
-export -n SMOKE_ID_TOKEN
-unset PHASE5_ACTIVE PHASE5_APPROVED_PROJECT PHASE5_APPROVED_ACTION
+export -n SMOKE_ID_TOKEN ASSISTANT_INVOKER_TOKEN STAGING_SMOKE_ID_TOKEN STAGING_ASSISTANT_INVOKER_TOKEN
+unset PHASE5_TARGET PHASE5_ACTIVE PHASE5_APPROVED_PROJECT PHASE5_APPROVED_ACTION
 
 require_phase5_acknowledgement() {
   [[ "${ENABLE_BILLABLE_PHASE}" == "true" ]] || {
@@ -20,6 +22,20 @@ require_phase5_acknowledgement() {
     exit 1
   }
   validate_config
+  verify_operation "${ACTION}" || exit 1
+  if [[ "${ACTION}" == runtime-probe ]]; then
+    [[ "${SMOKE_ID_TOKEN:-}" =~ ^[A-Za-z0-9_.-]+$ && "${#SMOKE_ID_TOKEN}" -le 8192 &&
+       "${ASSISTANT_INVOKER_TOKEN:-}" =~ ^[A-Za-z0-9_.-]+$ &&
+       "${#ASSISTANT_INVOKER_TOKEN}" -le 8192 &&
+       "${SMOKE_ID_TOKEN}" != "${ASSISTANT_INVOKER_TOKEN}" ]] || {
+      echo "A distinct private invoker and end-user credential are required." >&2
+      exit 1
+    }
+  fi
+  if [[ "${ACTION}" == runtime-probe || "${ACTION}" == staging-probe ]]; then
+    (cd "${REPO_ROOT}" &&
+      "${PYTHON_BIN}" -m "setup.${ACTION//-/_}" --check-evidence --evidence "$1") || exit 2
+  fi
   local enabled
   if ! enabled="$(gcloud billing projects describe "${PROJECT_ID}" \
     --format='value(billingEnabled)' 2>/dev/null)" ||
@@ -55,14 +71,19 @@ case "${ACTION}" in
       echo "Expected reviewed bundle, build ID, approved percent and two independent hashes." >&2
       exit 2
     }
-    for evidence in baseline change probe restore load; do
+    for evidence in baseline change probe restore load cleanup; do
       [[ -f "$2/$evidence.json" && ! -L "$2/$evidence.json" ]] || {
         echo "Missing or unsafe rollout evidence file." >&2; exit 2;
       }
     done
     ;;
-  runtime-probe) [[ $# -le 2 ]] || { echo "Expected at most one output path." >&2; exit 2; } ;;
+  staging-probe|runtime-probe) [[ $# -le 2 ]] || { echo "Expected at most one output path." >&2; exit 2; } ;;
   *) [[ $# -le 1 ]] || { echo "Unexpected Phase 5 arguments." >&2; exit 2; } ;;
+esac
+case "${ACTION}" in
+  rollback|privacy-erase) export PHASE5_TARGET="$2" ;;
+  runtime-promote) export PHASE5_TARGET="$3/$4" ;;
+  cdc-reconcile) export PHASE5_TARGET="$2/$3" ;;
 esac
 case "${ACTION}" in
   help)
@@ -76,9 +97,12 @@ Usage: setup/phase5.sh ACTION
   provision  provision networking, data and security resources
   build      build immutable images
   migrate    run authenticated database migrations
+  bootstrap-assistant  first private install only after verified absence
   deploy     deploy candidate revisions without bypassing checks
+  analytics-connection  create a separate reporting connection with a pinned credential
   toolbox, assistant, lifecycle, analytics  run the named deployment step
   verify     run authenticated cloud smoke tests
+  staging-probe [OUTPUT_PATH]  rehearse private staging reads only
   runtime-probe [OUTPUT_PATH]  check the approved candidate's authenticated runtime reads
   runtime-promote BUNDLE BUILD_RUN_ID PERCENT  validate and execute one approved stage
   promote    smoke and promote a non-production candidate only
@@ -104,7 +128,7 @@ Usage: setup/phase5.sh ACTION
   full       provision, configure identity, build, migrate, deploy and verify
              production traffic stays on its baseline until runtime-promote
 
-All cloud-changing or authenticated actions can incur GCP charges and require both:
+Authenticated actions require an independently installed PHASE5_APPROVAL_SHA256 and both:
   ENABLE_BILLABLE_PHASE=true
   BILLING_ACK=I_ACKNOWLEDGE_GCP_CHARGES
 EOF
@@ -136,24 +160,33 @@ EOF
     require_phase5_acknowledgement
     SMOKE_ID_TOKEN="${SMOKE_ID_TOKEN:-}" bash "${SCRIPT_DIR}/deploy.sh" runtime-promote "$2" "$3" "$4"
     ;;
+  staging-probe)
+    require_command gcloud
+    require_phase5_acknowledgement "${2:-staging-probe.json}"
+    (
+      cd "${REPO_ROOT}"
+      export STAGING_SMOKE_ID_TOKEN STAGING_ASSISTANT_INVOKER_TOKEN
+      "${PYTHON_BIN}" -m setup.staging_probe --execute --evidence "${2:-staging-probe.json}"
+    )
+    ;;
   runtime-probe)
     export -n SMOKE_ID_TOKEN
     require_command gcloud
-    require_phase5_acknowledgement
+    require_phase5_acknowledgement "${2:-runtime-probe.json}"
     (
       cd "${REPO_ROOT}"
-      export SMOKE_ID_TOKEN
+      export SMOKE_ID_TOKEN ASSISTANT_INVOKER_TOKEN
       "${PYTHON_BIN}" -m setup.runtime_probe --execute --evidence "${2:-runtime-probe.json}"
     )
     ;;
-  identity|provision|build|migrate|deploy|verify|promote|rollback|security|privacy|privacy-erase|native|cdc-provision|cdc-start|cdc-pause|cdc-reconcile|load|monitoring-validate|monitoring-apply|dr-ha|dr-pitr|dr-cleanup|full|preflight|resume|cleanup|toolbox|assistant|lifecycle|analytics)
+  identity|provision|build|migrate|deploy|verify|promote|rollback|security|privacy|privacy-erase|native|cdc-provision|cdc-start|cdc-pause|cdc-reconcile|load|monitoring-validate|monitoring-apply|dr-ha|dr-pitr|dr-cleanup|full|preflight|resume|cleanup|toolbox|assistant|lifecycle|analytics|analytics-connection|bootstrap-assistant)
     require_command gcloud
     require_phase5_acknowledgement
     if [[ "${ACTION}" =~ ^(verify|promote|full)$ ]]; then
       export SMOKE_ID_TOKEN
     fi
     case "${ACTION}" in
-      preflight|resume|toolbox|assistant|lifecycle|analytics)
+      preflight|resume|toolbox|assistant|lifecycle|analytics|analytics-connection|bootstrap-assistant)
         bash "${SCRIPT_DIR}/deploy.sh" "${ACTION}"
         ;;
       cleanup) bash "${SCRIPT_DIR}/../cleanup/cleanup_all.sh" ;;

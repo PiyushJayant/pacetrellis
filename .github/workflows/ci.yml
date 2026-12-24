@@ -10,21 +10,24 @@ permissions:
 
 jobs:
   test:
+    name: test
     runs-on: ubuntu-latest
     services:
       postgres:
         image: postgres:16-alpine
         env:
+          POSTGRES_DB: postgres
+          POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
         ports:
-          - 5432:5432
+          - '127.0.0.1:5432:5432'
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
     env:
-      TEST_POSTGRES_HOST: localhost
+      TEST_POSTGRES_HOST: 127.0.0.1
       TEST_POSTGRES_PORT: 5432
       TEST_POSTGRES_DATABASE: postgres
       TEST_POSTGRES_USER: postgres
@@ -36,18 +39,33 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.11'
+          python-version: '3.15'
           cache: pip
-      - run: pip install -r requirements-dev.txt
+      - run: python -I -B setup/check_python.py
+      - run: python -m pip install -r requirements-dev.txt
       - run: python -m pip check
       - run: python -m setup.verify_environment
       - run: ruff check .
       - run: mypy main.py productivity_intelligence setup
       - name: Run regression suite with headless Chrome
+        shell: bash
+        env:
+          POSTGRES_ID: ${{ job.services.postgres.id }}
+          PYTHON_DOTENV_DISABLED: '1'
         run: |
+          set -euo pipefail
           TEST_CHROMIUM="$(command -v google-chrome)"
+          [[ -f "$TEST_CHROMIUM" && -x "$TEST_CHROMIUM" ]]
           export TEST_CHROMIUM
-          python -m pytest
+          # The SQL tests create databases and roles. Require this job's service on loopback.
+          [[ "$TEST_POSTGRES_HOST" == 127.0.0.1 && "$TEST_POSTGRES_PORT" == 5432 ]]
+          [[ "$TEST_POSTGRES_DATABASE" == postgres && "$TEST_POSTGRES_USER" == postgres ]]
+          [[ "$TEST_POSTGRES_PASSWORD" == postgres ]]
+          [[ "$(docker inspect --format '{{.State.Health.Status}}' "${POSTGRES_ID:?}")" == healthy ]]
+          [[ "$(docker port "$POSTGRES_ID" 5432/tcp)" == "$TEST_POSTGRES_HOST:$TEST_POSTGRES_PORT" ]]
+          scratch="$(mktemp -d "${RUNNER_TEMP:?}/pytest.XXXXXXXX")"
+          trap 'rm -rf -- "$scratch"' EXIT
+          python -m pytest -ra --basetemp "$scratch/tests" -p setup.ci_pytest
       - name: Build offline Phase 3 delivery evidence
         run: python -m setup.phase3_validate --evidence phase3-evidence.json
       - name: Publish Phase 3 delivery evidence
@@ -59,12 +77,16 @@ jobs:
           retention-days: 30
       - name: Validate deterministic agent evaluation manifest
         run: python setup/evaluate_contracts.py
-      - name: Dependency vulnerability scan
-        run: pip-audit -r requirements.txt
-      - name: ShellCheck
-        uses: ludeeus/action-shellcheck@2.0.0
-        with:
-          scandir: './setup ./cleanup'
+      - name: Audit development, runtime, setup and migration dependencies
+        # The development requirements include all three deployment requirement sets.
+        run: pip-audit --strict -r requirements-dev.txt
+      - name: Validate shell scripts and console JavaScript
+        shell: bash
+        run: |
+          set -euo pipefail
+          for script in setup/*.sh cleanup/*.sh; do bash -n "$script"; done
+          shellcheck -x setup/*.sh cleanup/*.sh
+          node --check productivity_intelligence/console/console.js
       - name: Secret scan
         uses: gitleaks/gitleaks-action@v3
         env:
@@ -79,19 +101,14 @@ jobs:
       - run: docker build -f Dockerfile.toolbox -t productivity-toolbox:test .
       - run: docker build -f Dockerfile.dispatch-toolbox -t productivity-dispatch-toolbox:test .
       - run: docker build -f Dockerfile.migrate -t productivity-migrate:test .
-      - name: Inspect the assistant and migration images offline
+      - name: Inspect all four local images without running them
+        run: python -m setup.image_contract
+      - name: Check both Python images and the migration manifest with networking disabled
         run: |
-          docker run --rm --network none --entrypoint python productivity-intelligence:test -c '
-          from pathlib import Path
-          assert [p.name for p in Path("agents").iterdir() if p.is_dir()] == ["productivity_intelligence"]
-          assert Path("agents/productivity_intelligence/agent.py").is_file()
-          assert not Path(".env").exists()'
-          expected="$(python -c 'from pathlib import Path; from setup.migration_runner import discover_migrations, migration_manifest_sha256; print(migration_manifest_sha256(discover_migrations(Path("setup"))))')"
-          docker run --rm --network none productivity-migrate:test -c '
-          import sys
-          from pathlib import Path
-          from setup import migrate, privacy_job, lifecycle, cdc_database, cdc_contract
-          from setup.migration_runner import discover_migrations, migration_manifest_sha256
-          assert migration_manifest_sha256(discover_migrations(Path("setup"))) == sys.argv[1]
-          assert Path("setup/seed_demo.sql").is_file()
-          assert not Path(".env").exists()' "$expected"
+          python - <<'PY'
+          from setup import image_contract as images
+          from setup.offline_images import smoke
+
+          for tag in (images.ASSISTANT, images.MIGRATE):
+              smoke(tag, tag)
+          PY

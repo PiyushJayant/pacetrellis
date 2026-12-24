@@ -6,10 +6,12 @@ import argparse
 import ast
 import hashlib
 import json
+import platform
 import re
 from datetime import UTC, datetime
 from pathlib import Path
 
+from setup.check_python import check_runtime
 from setup.dr_contract import DrPlan
 from setup.load_test import LoadTestContract
 from setup.migration_runner import discover_migrations, migration_manifest_sha256
@@ -18,6 +20,17 @@ from setup.observability_contract import ObservabilityContract
 
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _executable_nodes(function: ast.FunctionDef):
+    """Ignore guard calls inside unused inner functions and classes."""
+    pending: list[ast.AST] = list(function.body)
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            continue
+        yield node
+        pending.extend(ast.iter_child_nodes(node))
 
 
 def verify_operator_guard(path: Path, entry: str) -> None:
@@ -29,7 +42,7 @@ def verify_operator_guard(path: Path, entry: str) -> None:
             and isinstance(node.value.func, ast.Name) and node.value.func.id == "require_phase5"
             for function in ast.parse(source).body
             if isinstance(function, ast.FunctionDef) and function.name == entry
-            for node in ast.walk(function)
+            for node in _executable_nodes(function)
         )
     else:
         guarded = bool(re.search(r"(?m)^\s*require_phase5(?:\s|$)", source))
@@ -59,10 +72,13 @@ def build_evidence(root: Path) -> dict[str, object]:
         "load_test.py", "dr_drill.sh", "monitoring.sh", "observability_inventory.py",
         "bigquery_setup.py", "native_bigquery_setup.py", "identity_setup.py",
         "smoke_test.py", "cdc_reconcile.py", "runtime_probe.py", "monitoring_apply.py",
-        "stage_gate.py",
+        "stage_gate.py", "staging_probe.py",
     )]
     for script in guarded_scripts:
-        entry = {"identity_setup": "configure", "runtime_probe": "probe"}.get(script.stem, "main")
+        entry = {
+            "identity_setup": "configure", "runtime_probe": "probe",
+            "staging_probe": "staging_probe", "load_test": "_run",
+        }.get(script.stem, "main")
         verify_operator_guard(script, entry)
     guarded_scripts.extend(root / "setup" / name for name in (
         "cloud_guard.py", "job_guard.py", "phase5.sh", "common.sh", "monitoring_spec.py",
@@ -71,6 +87,8 @@ def build_evidence(root: Path) -> dict[str, object]:
         "schema_version": 1,
         "evidence_type": "phase3_offline_release_contract",
         "generated_at": datetime.now(UTC).isoformat(),
+        "python_version": platform.python_version(),
+        "python_role": check_runtime(),
         "cloud_accessed": False,
         "cloud_change_performed": False,
         "status": "pass",

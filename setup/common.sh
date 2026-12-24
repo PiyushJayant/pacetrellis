@@ -15,31 +15,27 @@ if [[ ! -f "${ENV_FILE}" ]]; then
 fi
 
 # Configuration must not mint or change a wrapper's per-invocation authorization.
-phase5_scope=("${PHASE5_ACTIVE-}" "${PHASE5_APPROVED_PROJECT-}" "${PHASE5_APPROVED_ACTION-}"
-  "${ROLLOUT_BASELINE_SHA256-}" "${ROLLOUT_CHANGE_SHA256-}" "${SHUTDOWN_DRAIN_SHA256-}"
-  "${APPROVED_JOB_SCOPE-}" "${CLOUD_RUN_JOB-}" "${CLOUD_RUN_EXECUTION-}"
-  "${GITHUB_SHA-}" "${RELEASE_SHA-}" "${SMOKE_ID_TOKEN-}" "${ASSISTANT_INVOKER_TOKEN-}")
+phase5_scope=(PHASE5_ACTIVE PHASE5_APPROVED_PROJECT PHASE5_APPROVED_ACTION PHASE5_TARGET
+  PHASE5_APPROVAL_SHA256 ROLLOUT_BASELINE_SHA256 ROLLOUT_CHANGE_SHA256 SHUTDOWN_DRAIN_SHA256
+  APPROVED_JOB_SCOPE CLOUD_RUN_JOB CLOUD_RUN_EXECUTION GITHUB_SHA RELEASE_SHA
+  GITHUB_ACTIONS GITHUB_ACTOR GITHUB_TRIGGERING_ACTOR
+  SMOKE_ID_TOKEN ASSISTANT_INVOKER_TOKEN STAGING_SMOKE_ID_TOKEN STAGING_ASSISTANT_INVOKER_TOKEN
+  CLEANUP_INVENTORY_PATH CLEANUP_INVENTORY_SHA256 ANALYTICS_SNAPSHOT_DIR ANALYTICS_OPERATION
+  ANALYTICS_CONNECTION_USER ANALYTICS_CONNECTION_SECRET ANALYTICS_CONNECTION_SECRET_VERSION
+  ANALYTICS_APPROVAL_SHA256 LOAD_INVENTORY_PATH LOAD_INVENTORY_SHA256)
+declare -A original_scope=()
+for key in "${phase5_scope[@]}"; do original_scope[$key]="${!key-}"; done
 set -a
 # shellcheck disable=SC1090
 source "${ENV_FILE}"
 set +a
-if [[ "${PHASE5_ACTIVE-}" != "${phase5_scope[0]}" ||
-      "${PHASE5_APPROVED_PROJECT-}" != "${phase5_scope[1]}" ||
-      "${PHASE5_APPROVED_ACTION-}" != "${phase5_scope[2]}" ||
-      "${ROLLOUT_BASELINE_SHA256-}" != "${phase5_scope[3]}" ||
-      "${ROLLOUT_CHANGE_SHA256-}" != "${phase5_scope[4]}" ||
-      "${SHUTDOWN_DRAIN_SHA256-}" != "${phase5_scope[5]}" ||
-      "${APPROVED_JOB_SCOPE-}" != "${phase5_scope[6]}" ||
-      "${CLOUD_RUN_JOB-}" != "${phase5_scope[7]}" ||
-      "${CLOUD_RUN_EXECUTION-}" != "${phase5_scope[8]}" ||
-      "${GITHUB_SHA-}" != "${phase5_scope[9]}" ||
-      "${RELEASE_SHA-}" != "${phase5_scope[10]}" ||
-      "${SMOKE_ID_TOKEN-}" != "${phase5_scope[11]}" ||
-      "${ASSISTANT_INVOKER_TOKEN-}" != "${phase5_scope[12]}" ]]; then
-  echo "Error: Phase 5 execution markers cannot be set by deployment configuration." >&2
-  exit 1
-fi
-unset phase5_scope
+for key in "${phase5_scope[@]}"; do
+  if [[ "${!key-}" != "${original_scope[$key]}" ]]; then
+    echo "Error: Phase 5 execution markers cannot be set by deployment configuration." >&2
+    exit 1
+  fi
+done
+unset phase5_scope original_scope key
 
 if [[ -x "${REPO_ROOT}/.venv/Scripts/python.exe" ]]; then
   PYTHON_BIN="${REPO_ROOT}/.venv/Scripts/python.exe"
@@ -145,6 +141,16 @@ LIFECYCLE_SA="${LIFECYCLE_SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
 PRIVACY_SA="${PRIVACY_SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
 SCHEDULER_SA="${SCHEDULER_SA_NAME}@${PROJECT_ID}.iam.gserviceaccount.com"
 
+verify_operation() {
+  if [[ "$1" == staging-probe ]]; then
+    STAGING_SMOKE_ID_TOKEN="${STAGING_SMOKE_ID_TOKEN:-}" \
+      STAGING_ASSISTANT_INVOKER_TOKEN="${STAGING_ASSISTANT_INVOKER_TOKEN:-}" \
+      "${PYTHON_BIN}" -I "${SCRIPT_DIR}/cloud_guard.py" "$1"
+  else
+    "${PYTHON_BIN}" -I "${SCRIPT_DIR}/cloud_guard.py" "$1"
+  fi
+}
+
 require_command() {
   command -v "$1" >/dev/null 2>&1 || {
     echo "Error: required command '$1' was not found." >&2
@@ -162,6 +168,7 @@ require_phase5() {
         "${PROJECT_ID}" == "${GOOGLE_CLOUD_PROJECT}" ]]; then
     for allowed in "$@"; do
       if [[ -n "${allowed}" && "${PHASE5_APPROVED_ACTION:-}" == "${allowed}" ]]; then
+        verify_operation "${allowed}" || exit 1
         return 0
       fi
     done
@@ -187,7 +194,18 @@ require_nonnegative_integer() {
   }
 }
 
+validate_release_profile() {
+  # Production and staging controls must apply together, including the cost limits.
+  [[ ( "${ENVIRONMENT}" == "${COST_PROFILE}" && "${COST_PROFILE}" =~ ^(production|staging)$ ) ||
+     ( "${COST_PROFILE}" =~ ^(demo|lean)$ && ! "${ENVIRONMENT,,}" =~ ^(production|staging)$ &&
+       ! "${ENVIRONMENT}" =~ [[:space:]] ) ]] || {
+    echo "Error: ENVIRONMENT and COST_PROFILE must match for production or staging. Otherwise use a demo or lean cost profile." >&2
+    return 1
+  }
+}
+
 validate_config() {
+  validate_release_profile || return 1
   [[ "${PROJECT_ID}" != *"your-project"* && "${PROJECT_ID}" != *"change-me"* ]] || {
     echo "Error: set GOOGLE_CLOUD_PROJECT to a real billing-enabled project ID." >&2
     exit 1
@@ -259,7 +277,7 @@ validate_config() {
     echo "Error: TAXONOMY_VERSION must be a valid SQL identifier." >&2
     return 1
   }
-  if [[ ( "${ENVIRONMENT,,}" == "production" || "${COST_PROFILE,,}" == "production" ) &&
+  if [[ ( "${ENVIRONMENT,,}" =~ ^(production|staging)$ || "${COST_PROFILE,,}" =~ ^(production|staging)$ ) &&
         "${AUTH_MODE}" != "identity_platform" ]]; then
     echo "Error: production requires AUTH_MODE=identity_platform." >&2
     return 1
@@ -289,7 +307,7 @@ validate_config() {
     return 1
   }
   "${PYTHON_BIN}" -c \
-    'import os; p95=float(os.environ["LOAD_TEST_P95_LIMIT_SECONDS"]); p99=float(os.environ["LOAD_TEST_P99_LIMIT_SECONDS"]); errors=float(os.environ["LOAD_TEST_MAX_ERROR_RATE_PERCENT"]); assert 0 < p95 <= p99 and 0 <= errors <= 100' || {
+    'import os; p95=float(os.environ["LOAD_TEST_P95_LIMIT_SECONDS"]); p99=float(os.environ["LOAD_TEST_P99_LIMIT_SECONDS"]); errors=float(os.environ["LOAD_TEST_MAX_ERROR_RATE_PERCENT"]); import math,sys; sys.exit(0 if 0 < p95 <= p99 and math.isfinite(p99) and 0 <= errors <= 100 else 1)' || {
     echo "Error: load-test latency or error-rate limits are invalid." >&2
     return 1
   }
@@ -303,7 +321,7 @@ validate_config() {
     echo "Error: BOOTSTRAP_IDP_SUBJECT is still a placeholder." >&2
     return 1
   fi
-  if [[ ( "${ENVIRONMENT,,}" == "production" || "${COST_PROFILE,,}" == "production" ) &&
+  if [[ ( "${ENVIRONMENT,,}" =~ ^(production|staging)$ || "${COST_PROFILE,,}" =~ ^(production|staging)$ ) &&
         "${AUTH_MODE}" == "identity_platform" && "${APP_MODE}" == "full" ]]; then
     [[ "${IDENTITY_PLATFORM_WEB_API_KEY_SECRET:-}" =~ ^[A-Za-z0-9_-]{1,255}$ ]] || {
       echo "Error: production full Identity Platform mode requires IDENTITY_PLATFORM_WEB_API_KEY_SECRET." >&2
@@ -313,16 +331,11 @@ validate_config() {
   if [[ "${AUTH_MODE}" == "identity_platform" &&
         "${IDENTITY_CONTROLLED_REGISTRATION}" == "true" ]]; then
     "${PYTHON_BIN}" -c \
-      'import os, urllib.parse; u=urllib.parse.urlsplit(os.getenv("IDENTITY_BEFORE_CREATE_URL","").strip()); assert u.scheme=="https" and bool(u.hostname) and u.username is None' || {
+      'import os, urllib.parse; u=urllib.parse.urlsplit(os.getenv("IDENTITY_BEFORE_CREATE_URL","").strip()); import sys; sys.exit(0 if u.scheme=="https" and u.hostname and u.username is None and u.password is None and u.port != 0 and not u.fragment and not any(c.isspace() for c in u.netloc) else 1)' || {
       echo "Error: IDENTITY_CONTROLLED_REGISTRATION=true requires an HTTPS IDENTITY_BEFORE_CREATE_URL without credentials." >&2
       return 1
     }
   fi
-  [[ "${COST_PROFILE}" == "demo" || "${COST_PROFILE}" == "lean" ||
-      "${COST_PROFILE}" == "production" ]] || {
-    echo "Error: COST_PROFILE must be demo, lean, or production." >&2
-    exit 1
-  }
   [[ "${ALLOYDB_AVAILABILITY_TYPE}" == "ZONAL" ||
       "${ALLOYDB_AVAILABILITY_TYPE}" == "REGIONAL" ]] || {
     echo "Error: ALLOYDB_AVAILABILITY_TYPE must be ZONAL or REGIONAL." >&2
@@ -540,7 +553,7 @@ validate_config() {
     exit 1
   }
   "${PYTHON_BIN}" -c \
-    'import ipaddress,os; network=ipaddress.ip_network(os.environ["DATASTREAM_PEERING_CIDR"], strict=True); assert network.version == 4 and network.prefixlen == 29 and network.is_private' || {
+    'import ipaddress,os; network=ipaddress.ip_network(os.environ["DATASTREAM_PEERING_CIDR"], strict=True); import sys; sys.exit(0 if network.version == 4 and network.prefixlen == 29 and any(network.subnet_of(ipaddress.ip_network(c)) for c in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16")) else 1)' || {
     echo "Error: DATASTREAM_PEERING_CIDR must be a canonical private IPv4 /29." >&2
     exit 1
   }
@@ -610,7 +623,7 @@ validate_config() {
   }
 
   case "${COST_PROFILE}" in
-    demo)
+    demo|staging)
       [[ "${ALLOYDB_AVAILABILITY_TYPE}" == "ZONAL" ]] || {
         echo "Error: demo profile requires zonal AlloyDB." >&2
         exit 1

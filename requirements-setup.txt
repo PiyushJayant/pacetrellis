@@ -1,2 +1,5 @@
 google-cloud-bigquery==3.35.1
 toolbox-core==1.0.0
+# Keep the Toolbox HTTP stack on the audited releases.
+aiohttp==3.14.5
+multidict==7.3.0

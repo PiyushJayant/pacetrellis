@@ -79,7 +79,8 @@ def test_names_cannot_prove_deployed_controls(monkeypatch):
 
 def test_disabling_log_metrics_removes_dependent_alerts():
     contract = ObservabilityContract(300, 0, 2000, 80, 70, False, False, False)
-    assert len(contract.manifest()["required_alert_policies"]) == 4
+    required = contract.manifest()["required_alert_policies"]
+    assert isinstance(required, list) and len(required) == 5
     assert contract.manifest()["required_log_metrics"] == []
 
 

@@ -13,7 +13,7 @@ from productivity_intelligence import analytics_tools, context_policy, runtime_s
 from productivity_intelligence.observability import JsonLogFormatter
 from setup import monitoring_apply
 from setup.observability_contract import from_environment
-from setup.runtime_monitoring import main, manifest
+from setup.runtime_monitoring import backlog_event, main, manifest
 
 TARGET = ("workflow-dispatch", "task-progress", "us-central1")
 
@@ -25,7 +25,7 @@ def test_runtime_dashboard_has_scoped_metrics_and_no_sensitive_dimensions():
     assert "cloudtasks.googleapis.com/queue/depth" in dashboard
     assert "task_attempt_delays" in dashboard and "task_attempt_count" in dashboard
     assert "ALIGN_PERCENTILE_95" in dashboard and "ALIGN_RATE" in dashboard
-    assert len(plan["log_metrics"]) == 10
+    assert len(plan["log_metrics"]) == 12
     for resource in plan["log_metrics"]:
         assert "logging.googleapis.com/user/" + resource["name"] in dashboard
         assert "workflow-dispatch" in resource["filter"] and "us-central1" in resource["filter"]
@@ -47,7 +47,7 @@ def test_runtime_dashboard_has_scoped_metrics_and_no_sensitive_dimensions():
         ("service", "queue", "us-central1/other"),
     ],
 )
-def test_untrusted_filters_are_rejected(target):
+def test_untrusted_filters_are_rejected(target: tuple[str, str, str]):
     with pytest.raises(ValueError):
         manifest(*target, from_environment())
 
@@ -142,14 +142,23 @@ def deployment_filters(monkeypatch):
         patch.setattr(monitoring_apply.inventory, "fetch_inventory", lambda _: deepcopy(actual))
         patch.setattr(monitoring_apply.subprocess, "run", command)
         monitoring_apply.main([])
-        assert len(set(writes)) == len(writes) == 4
+        assert len(set(writes)) == len(writes) == 6
         monitoring_apply.main([])
-        assert len(writes) == 4
+        assert len(writes) == 6
         return {metric["name"]: metric["filter"] for metric in actual["metrics"]}
 
 
-def test_deployed_selectors_match_real_dependency_failures(caplog, monkeypatch):
+def test_deployed_selectors_match_real_dependency_failures(caplog, monkeypatch, approved_operation):
     filters = deployment_filters(monkeypatch)
+    quota = filters["productivity_tenant_quota_denials"]
+    assert 'jsonPayload.message="Tenant quota stopped request"' in quota
+    assert 'jsonPayload.budget_limit="tenant_quota"' in quota
+    assert 'jsonPayload.budget_limit="quota_unavailable"' in quota
+    model = filters["productivity_model_budget_exhaustion"]
+    assert 'jsonPayload.message="model budget exhausted"' in model
+    for selector in (model, quota):
+        assert 'jsonPayload.logger="productivity.model"' in selector
+        assert 'resource.labels.service_name="assistant"' in selector
     mcp = filters["productivity_mcp_failures"]
     query = filters["productivity_bigquery_errors"]
     assert all('resource.labels.service_name="assistant"' in f for f in (mcp, query))
@@ -180,6 +189,25 @@ def test_deployed_selectors_match_real_dependency_failures(caplog, monkeypatch):
     assert 'jsonPayload.status=503' in mcp
     auth = filters["productivity_toolbox_authorization_failures"]
     assert "httpRequest.status=401 OR httpRequest.status=403" in auth
+
+
+def test_backlog_snapshot_accepts_only_three_aggregate_integers(tmp_path, monkeypatch, capsys):
+    data = {"oldest_pending_seconds": 310, "expired_goal_leases": 2, "expired_workflow_leases": 1}
+    for change in ({"tenant_id": "private"}, {"expired_goal_leases": True},
+                   {"oldest_pending_seconds": -1}, {"expired_workflow_leases": 1.5}):
+        with pytest.raises(ValueError):
+            backlog_event(data | change, *TARGET)
+    snapshot = tmp_path / "backlog.json"
+    snapshot.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr("sys.argv", [
+        "runtime_monitoring", "--service", TARGET[0], "--queue", TARGET[1], "--region", TARGET[2],
+        "--backlog-snapshot", str(snapshot),
+    ])
+    main()
+    assert json.loads(capsys.readouterr().out) == {
+        **data, "logger": "productivity.dispatch.backlog", "service": TARGET[0],
+        "queue": TARGET[1], "region": TARGET[2],
+    }
 
 
 def test_offline_cli_without_log_metrics(tmp_path, monkeypatch, capsys):

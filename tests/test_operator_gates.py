@@ -65,7 +65,7 @@ def test_stale_or_incomplete_authority_prevents_contact(monkeypatch, gate, modul
     monkeypatch.setattr(monitoring_apply, "_execute", forbidden)
     monkeypatch.setattr(runtime_probe, "_command", forbidden)
     monkeypatch.setattr(smoke_test, "identity_token", forbidden)
-    monkeypatch.setattr(smoke_test, "ToolboxSyncClient", forbidden)
+    monkeypatch.setattr("toolbox_core.ToolboxSyncClient", forbidden)
     monkeypatch.setattr(sys, "argv", ["command", *args.split()])
     for key, value in {**APPROVED, "PHASE5_APPROVED_ACTION": action,
                        "ENABLE_DATASTREAM": "true"}.items():
@@ -126,12 +126,12 @@ def test_load_override_cannot_redirect_approved_project(monkeypatch):
     for key, value in {**APPROVED, "PHASE5_APPROVED_ACTION": "load"}.items():
         monkeypatch.setenv(key, value)
     monkeypatch.setattr(sys, "argv", ["load", "--execute", "--project", "other-project"])
-    monkeypatch.setattr(load_test.bigquery, "Client", Mock(side_effect=AssertionError))
+    monkeypatch.setattr("google.cloud.bigquery.Client", Mock(side_effect=AssertionError))
     with pytest.raises(RuntimeError, match="Phase 5"):
         load_test.main()
 
 
-def test_approved_analytics_action_invokes_intended_target_only(monkeypatch):
+def test_approved_analytics_action_invokes_intended_target_only(monkeypatch, approved_operation):
     for key, value in APPROVED.items():
         monkeypatch.setenv(key, value)
     monkeypatch.setattr(sys, "argv", ["analytics"])
@@ -144,6 +144,7 @@ def test_approved_analytics_action_invokes_intended_target_only(monkeypatch):
 @pytest.mark.parametrize("name,source", [
     ("run.py", "def main():\n    # require_phase5()\n    print('PHASE5_ACTIVE')"),
     ("run.py", "def other(): require_phase5()\ndef main(): pass"),
+    ("run.py", "def main():\n    def unused(): require_phase5()\n    return 1"),
     ("run.sh", "# require_phase5\necho PHASE5_ACTIVE"),
 ])
 def test_evidence_refuses_comment_only_or_unrelated_guards(tmp_path, name, source):

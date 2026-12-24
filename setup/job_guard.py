@@ -21,6 +21,7 @@ def require_job(action: str) -> str:
         not re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", project)
         or not re.fullmatch(RESOURCE_NAME, job)
         or not re.fullmatch(RESOURCE_NAME, execution)
+        or execution.rpartition("-")[0] != job
         or os.getenv("APPROVED_JOB_SCOPE") != f"{project}/{job}/{action}"
     ):
         raise RuntimeError("Cloud Run job approval is missing or mismatched")

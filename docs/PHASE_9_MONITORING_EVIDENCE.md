@@ -1,88 +1,96 @@
-# Phase 9 — Monitoring, performance and evidence
+# Phase 9 monitoring and evidence
 
-Updated 23 December 2026. **HOLD pending independent review and sign-off.** Branched `codex/phase-9-monitoring-evidence` from merged `master` (`6dee774`, [PR #12](https://github.com/PiyushJayant/productivity-intelligence-platform/pull/12)). Records the telemetry, monitoring, load-evidence, and staging-probe audit, security fixes, Phase 11 preparation artifacts (fixture inventory, load profiles, cleanup manifest, and measurement worksheet), and offline verification required by [IMPLEMENTATION_PHASES.md](IMPLEMENTATION_PHASES.md#phase-9--monitoring-performance-and-evidence). All GCP services remain suspended; migrations 0001–0038 are unchanged (`8dab73cb2d8d1f7b1718bc0a86fc2f3f3feafbca68ce60dfbbff69f9e791b428`).
+**Hold all live measurements.** Keep services suspended and Phase 11 locked pending independent approval of live measurements. Use synthetic data, fake transports and local files for [offline validation](IMPLEMENTATION_PHASES.md#local-acceptance-sequence). See [release readiness](RELEASE_READINESS.md) for results.
 
-See also: [telemetry policy](TELEMETRY.md), [Phase 8 console & user journey](PHASE_8_CONSOLE_JOURNEY.md), [operator checklist](OPERATOR_CHECKLIST.md), [rollout guide](ROLLOUT.md) and [release readiness](RELEASE_READINESS.md).
+## Signals and alerts
 
-## Audit findings and changes
+Follow the [telemetry policy](TELEMETRY.md) before enabling an exporter or changing monitoring. Protect both bearer credentials from child processes and logs. Never include response bodies, raw queries, user identifiers or secrets in a measurement worksheet.
 
-- **Fixed CLI token-stripping inconsistency (Phase 9.1):**
-  - [observability_inventory.py](../setup/observability_inventory.py#L142-L145) and [monitoring_apply.py](../setup/monitoring_apply.py#L41-L44) previously removed only `SMOKE_ID_TOKEN` from subprocess `env`, leaving `ASSISTANT_INVOKER_TOKEN` exposed to child CLI processes (unlike [runtime_probe.py](../setup/runtime_probe.py#L53-L56)). Both now strip `{"SMOKE_ID_TOKEN", "ASSISTANT_INVOKER_TOKEN"}`.
-  - Extended [test_inventory_drift.py](../tests/test_inventory_drift.py) (`test_gcloud_json_strips_tokens_and_redacts_errors`) and [test_monitoring_apply.py](../tests/test_monitoring_apply.py) (`test_create_missing_resources_from_full_spec_in_dependency_order`) to assert both tokens are stripped and subprocess errors never leak secrets or raw `__cause__`.
-- **Cross-path log redaction coverage (Phase 9.1):** Added `test_phase9_path_redaction_across_runtime_paths` in [test_observability.py](../tests/test_observability.py) exercising success, failure, and `TimeoutError` redaction across API (`productivity.request`), model (`productivity.model`), Toolbox (`productivity_intelligence.tools`), reporting (`productivity_intelligence.analytics_tools`), worker (`productivity_intelligence.dispatch`), and privacy (`setup.privacy_job`, mapped to `"dependency"` / `"diagnostic details withheld"`) loggers.
-- **Added non-promotable staging read probe (Phase 9.3):** Created [staging_probe.py](../setup/staging_probe.py) leaving [runtime_probe.py](../setup/runtime_probe.py) completely untouched and strict. Reuses `runtime_probe.PATHS`, `_read`, and `_shape` with separate `ENVIRONMENT=staging`, `COST_PROFILE=staging`, `STAGING_PROJECT`, `STAGING_ASSISTANT_HOST`, `STAGING_SMOKE_ID_TOKEN`, and optional `STAGING_ASSISTANT_INVOKER_TOKEN`, rejects collisions with `PRODUCTION_PROJECT` / `PRODUCTION_ASSISTANT_HOST`, never falls back to `SMOKE_ID_TOKEN`, and hardcodes `"evidence_type": "staging_runtime_probe"`, `"environment": "staging"`, `"promotion_eligible": False`. Verified in [test_staging_probe.py](../tests/test_staging_probe.py) including proving `runtime_release._probe(...)` rejects staging output even with copied matching release SHA, manifest SHA-256, and revision.
-
-## Phase 9.1 — Telemetry, alerts and redaction matrix
-
-| Signal area | Current coverage | Open gap / Phase 11 gate |
+| Signal area | Signals to inspect | Independent check in Phase 11 |
 |---|---|---|
-| Readiness & startup | `productivity_startup_failures` (`STARTUP TCP probe failed`) across assistant, Toolbox, and optional worker ([monitoring_spec.py](../setup/monitoring_spec.py#L57-L59)). | External alert channel delivery untested. |
-| Latency & 5xx | `p95 latency` (`run.googleapis.com/request_latencies`) and `5xx rate` (`run.googleapis.com/request_count`, `5xx`). | Real Cloud Run distribution alignment unverified. |
-| Authorization | `productivity_toolbox_authorization_failures` (Toolbox `401`/`403`). | Cross-service IAM denial alerts unverified live. |
-| Query & MCP failures | `productivity_bigquery_errors` and `productivity_mcp_failures` matched to real emitted logs ([test_runtime_monitoring.py](../tests/test_runtime_monitoring.py)). | Live log-based metric ingestion unverified. |
-| Database saturation | `AlloyDB connections` (`total_connections`) and `analytics read pool CPU` (`maximum_utilization`). | Real instance metrics unverified while suspended. |
-| Worker & dispatch | 10 dispatch log metrics + Cloud Tasks queue depth, attempt count, and delay p95 in [runtime_monitoring.py](../setup/runtime_monitoring.py). | No dedicated alert policy yet for stalled queue age / expired-lease backlog. |
-| Quota stops & privacy jobs | `observability.py` allows `"Tenant quota stopped request"` and `"model budget exhausted"`; `runtime_monitoring.py` tracks `tool_calls`, `blocked_tool_calls`, and `blocked_repeated_read`. | No dedicated Cloud Monitoring alert policies yet for `tenant_quota` / `quota_unavailable`, `model budget exhausted`, or `setup.privacy_job` failures. |
+| Readiness & startup | `productivity_startup_failures` (`STARTUP TCP probe failed`) across assistant, Toolbox, and optional worker ([monitoring_spec.py](../setup/monitoring_spec.py)). | Verify alert delivery, acknowledgement and recovery. |
+| Latency & 5xx | `p95 latency` (`run.googleapis.com/request_latencies`) and `5xx rate` (`run.googleapis.com/request_count`, `5xx`). | Verify scope and distribution alignment. |
+| Authorization | `productivity_toolbox_authorization_failures` (Toolbox `401`/`403`). | Trigger controlled denials in both directions. |
+| Query & MCP failures | `productivity_bigquery_errors` and `productivity_mcp_failures` checked against emitted log formats ([test_runtime_monitoring.py](../tests/test_runtime_monitoring.py)). | Verify log ingestion and alert routing. |
+| Database saturation | `AlloyDB connections` (`total_connections`) and `analytics read pool CPU` (`maximum_utilization`). | Check both instance identities and measurement units. |
+| Worker & dispatch | Alert on sustained positive queue depth and excessive delivery delay. A read-only [SQL snapshot](../setup/runtime_metrics.sql) measures queue age and expired goal/workflow leases. | Use `python -m setup.runtime_monitoring --service NAME --queue QUEUE --region REGION --backlog-snapshot FILE` on the numeric dispatch backlog column. A separately approved global-resource log ingestion path is required for snapshot alerts. The formatter does not upload. |
+| Quota stops & privacy jobs | Policies select structured tenant quota, unavailable quota and model budget denials, plus failed Cloud Run privacy job executions. | Verify delivery and recovery separately. |
 | Redaction & exporters | Allowlisted JSON/text log fields, hashed `request_id`, constant span names, ADK/GenAI content capture disabled ([test_runtime_tracing.py](../tests/test_runtime_tracing.py), [test_observability.py](../tests/test_observability.py)). | External OTLP and provider exporters remain off pending collector-side verification in Phase 11. |
 
-## Phase 9.2 — Evidence separation, fixture inventory, load profiles and measurement worksheet
+## Evidence boundaries
 
-### Evidence-class separation
+- Liveness paths `/healthz` and `/health` show process availability. Check `/readyz` and the expected agent set separately. Registration alone supplies no evidence of a working user journey.
+- A [smoke run](../setup/smoke_test.py) can write synthetic data. Verify Toolbox authorization, synthetic ledger exclusion, optional chat and cleanup receipts. A passing smoke check cannot establish throughput or recovery.
+- [Candidate probes](#candidate-probes) exercise five bounded reads. Only the production report can enter the [stage bundle](ROLLOUT.md#review-the-next-stage). The gate also needs an independent restore, measured load, cleanup receipt and approved state records.
+- The [load runner](../setup/load_test.py) checks reporting output for one isolated owner. A count match cannot establish physical ledger size, index choice, bytes scanned or seven sustained days of CDC evidence. Preserve base-table and query-job readback separately.
 
-| Class | Source | Proves | Promotion eligible? |
-|---|---|---|---|
-| Liveness & readiness | `/health`, `/healthz`, `/readyz` | Process and DB readiness only. | No |
-| Registered agents | App/ADK agent registry | Loaded agent graph metadata only. | No |
-| Staging 5-read rehearsal | [staging_probe.py](../setup/staging_probe.py) | Five protected reads on separate staging target (`staging_runtime_probe`). | **No** (`promotion_eligible: false`) |
-| Production 5-read probe | [runtime_probe.py](../setup/runtime_probe.py) | Pinned production candidate before/after 5 authenticated reads (`runtime_probe` v2, ≤1 h old). | Yes (paired with restore + load) |
-| End-to-end smoke | [smoke_test.py](../setup/smoke_test.py) | Direct Toolbox CRUD, synthetic ledger (`is_synthetic=true`), optional chat check. | No (infrastructure check only) |
-| Diagnostic load | [load_test.py](../setup/load_test.py) default (`20` samples) | Runner wiring and rough local timing only. | **No** (rejected by [rollout.py](../setup/rollout.py#L155)) |
-| Sustained load | [load_test.py](../setup/load_test.py) with promotion profile | Exact 1M or 10M personal events, ≥100 successes / ≤200 attempts, peak ≥5, elapsed ≥30 s, p95 ≤5 s, p99 ≤10 s, error rate ≤1%, ≤1 h old. | Yes (validated by [rollout.py](../setup/rollout.py#L130-L175)) |
+## Independent owner inventory and promotion checks
 
-### Owner-scoped fixture generator & independent inventory template (Phase 11)
+1. Obtain separate approval for the project, region, release, reporting timezone, inclusive date range, fixture size, owner, spend cap and cleanup. Bind `RELEASE_SHA` or the protected `GITHUB_SHA`. Use three distinct nonzero canonical UUIDs for run, tenant and subject. Exclude demo and bootstrap identities. Keep raw identifiers in restricted inputs and the cleanup ledger.
+2. Generate the [fixture plan](../setup/load_inventory.py) with `fixture_plan(run, tenant, subject, start, end, size)`. This function makes no inserts. An independent fixture operator verifies zero rows before seeding. Only isolated load rows eligible for personal reporting may use `is_synthetic=false`. Preserve `is_synthetic=true` on smoke rows.
+3. Independently read the four base counts. Each of `tasks_created`, `tasks_completed`, `notes_created` and `events_scheduled` must equal exactly one quarter of the fixture size. Status cohorts overlap and are excluded. Matching the total with a different mix fails.
+4. Provide an absolute, canonical, regular file outside the checkout at `LOAD_INVENTORY_PATH`. Pin the exact file bytes with `LOAD_INVENTORY_SHA256` through the [independent operation record](PHASE_5_AUTH_CONTROLS.md#operation-records) for both `load` and `runtime-promote`. Use at most 64 KiB of UTF-8 JSON, unique keys, finite numbers and timezone-aware timestamps.
 
-- **Isolation:** Dedicated synthetic `tenant_id` (UUID) and `subject_id` (UUID) provisioned solely for the approved load window. Set `is_synthetic=false` only on isolated fixture rows eligible for personal reporting; keep smoke rows marked `is_synthetic=true`.
-- **Independent pre-run inventory:** Record before running `load_test.py`: `seed_run_id`, `release_sha`, `project`, `region`, `tenant_id` (stored out-of-band, never in evidence JSON), `subject_id` (out-of-band), `date_window_start`, `date_window_end`, `timezone`, expected counts by `event_type` (`task_created`, `task_completed`, `note_created`, `event_scheduled`), total `expected_fixture_events` (`1_000_000` or `10_000_000`), and SHA-256 of the seed manifest.
-- **Evidence rejection rules enforced offline:** [rollout.py](../setup/rollout.py#L130-L175) and [runtime_release.py](../setup/runtime_release.py#L41-L89) reject missing files, symlinks, duplicate JSON keys, extra/missing fields, non-finite numbers, wrong commit/manifest/migration SHA, wrong fixture size, `<100` or `>200` samples, peak concurrency `<5`, elapsed `<30 s`, inconsistent `mean_seconds * ok <= peak * elapsed`, `p95 > p99`, expired timestamps (`>1 h` for probe/load, `>30 d` for restore), and future timestamps.
-
-### Load profiles & cleanup manifest template
-
-| Profile | `fixture_events` | `samples` | `concurrency` | `range_days` | `p95 / p99` limit | `max_error_rate_percent` | `maximum_bytes_billed` |
-|---|---|---|---|---|---|---|---|
-| Diagnostic (non-promoting) | `1_000_000` | `20` | `5` | `90` | `5.0 s / 10.0 s` | `1.0%` | `1 GiB` (`1073741824`) |
-| Sustained 1M (promotion) | `1_000_000` | `100–200` | `5–20` | `90` | `≤5.0 s / ≤10.0 s` | `≤1.0%` | `≤10 GiB` |
-| Sustained 10M (promotion) | `10_000_000` | `100–200` | `5–20` | `90` | `≤5.0 s / ≤10.0 s` | `≤1.0%` | `≤10 GiB` |
-
-- **Run-owned cleanup manifest (never use bulk cleanup):** Record exact `seed_run_id`, `tenant_id`, `subject_id`, created table rows per entity (`tasks`, `notes`, `events`, `activity_events`), BigQuery evidence job IDs, and temporary storage paths; verify post-cleanup zero-row readback (`SELECT count(*) ... WHERE tenant_id = $1 AND subject_id = $2` = `0`) before closing the window.
-
-### Phase 11 measurement worksheet (template — unpopulated)
-
-| Field | Value / Target | Observed | Verified by / Timestamp |
-|---|---|---|---|
-| `release_sha` / `release_manifest_sha256` | exact 40-hex / 64-hex | *(pending Phase 11)* | *(pending)* |
-| `migration_manifest_sha256` | `8dab73cb…9e791b428` | *(pending Phase 11)* | *(pending)* |
-| Staging 5-read rehearsal (`staging_probe.py`) | 5× HTTP 200, valid, `promotion_eligible=false` | *(pending Phase 11)* | *(pending)* |
-| Production 5-read probe (`runtime_probe.py`) | 5× HTTP 200, ≤ configured ms, ≤1 h | *(pending Phase 11)* | *(pending)* |
-| Sustained load (`load_test.py` + `rollout.py`) | 1M or 10M exact, ≥100 ok, p95 ≤5 s, p99 ≤10 s, err ≤1% | *(pending Phase 11)* | *(pending)* |
-| BigQuery bytes billed / query cost | ≤ `maximum_bytes_billed`, budget approved | *(pending Phase 11)* | *(pending)* |
-| Alert delivery & acknowledgement | all required policies fired/acked/recovered | *(pending Phase 11)* | *(pending)* |
-| Collector/exporter redaction review | 0 IDs/tokens/URLs/prompts/exceptions | *(pending Phase 11)* | *(pending)* |
-| Independent fixture cleanup readback | 0 rows remaining for `seed_run_id` | *(pending Phase 11)* | *(pending)* |
-
-## Phase 9.3 — Production vs staging probes
-
-- **Production probe unchanged:** [runtime_probe.py](../setup/runtime_probe.py) still enforces `ENVIRONMENT=production`, `COST_PROFILE=production`, `AUTH_MODE=identity_platform`, `APP_MODE=full`, pinned 4-image `release-manifest.txt`, clean checkout SHA, candidate revision before/after reads, and `evidence_type="runtime_probe"` schema v2.
-- **Staging probe isolated:** [staging_probe.py](../setup/staging_probe.py) requires `ENVIRONMENT=staging`, `COST_PROFILE=staging`, distinct `STAGING_PROJECT` and `STAGING_ASSISTANT_HOST`, and `STAGING_SMOKE_ID_TOKEN`; emits `evidence_type="staging_runtime_probe"` schema v1 with `environment="staging"` and `promotion_eligible=False`, which `runtime_release._probe` unconditionally rejects.
-
-## Offline verification record · 23 December 2026
-
-| Check | Result |
+| Inventory field | Required value |
 |---|---|
-| Environment & static analysis | Isolated Python 3.11.18 venv (159 packages, `PYTHON_DOTENV_DISABLED=1`, suspension flags set, `GOOGLE_APPLICATION_CREDENTIALS=/nonexistent`, proxy/metadata blackholed to `127.0.0.1:9`); disposable PostgreSQL 16.16 (`127.0.0.1:47179`, `pid=169703`, ownership verified). `pip check`, `setup.verify_environment`, `ruff check .` (`All checks passed!`), `mypy main.py productivity_intelligence setup` (`Success: no issues found in 81 source files`). |
-| Targeted Phase 9 pytest (`task-1062`) | **474 passed, 0 failed, 0 errors, 0 skips, 4 expected warnings in 18.63s** (`StarletteDeprecationWarning`, loopback HTTP `toolbox_core` warning, and 2 experimental ADK credential-service warnings) across `test_inventory_drift.py`, `test_runtime_tracing.py`, `test_runtime_probe.py`, `test_staging_probe.py`, `test_load_evidence.py`, `test_runtime_load.py`, `test_runtime_monitoring.py`, `test_monitoring_spec.py`, `test_monitoring_apply.py`, `test_observability.py`, `test_runtime_release.py`, `test_rollout.py`, `test_stage_gate.py`, and `test_operator_gates.py`. Full suite runs in PR #13 GitHub Actions CI. |
-| Contracts, probes & source checks | `setup.evaluate_contracts` (22 cases OK); `setup.phase3_validate` (`pass`, 38 migrations, SHA-256 `8dab73cb2d8d1f7b1718bc0a86fc2f3f3feafbca68ce60dfbbff69f9e791b428`, `cloud_accessed=False`); `setup.runtime_probe` (`mode=plan`, `passed=False`, `cloud_accessed=False`); `setup.staging_probe` (`mode=plan`, `environment=staging`, `promotion_eligible=False`, `passed=False`, `cloud_accessed=False`); YAML (8/8); `bash -n` & `shellcheck -x` (9/9); `node --check productivity_intelligence/console/console.js` (OK); `git diff --check` (OK); `gitleaks` (91 commits: `no leaks found`). |
+| `schema_version`, `evidence_type`, `generated_at` | Integer `1`, `base_table_inventory` and a time no more than one hour before the measurement. |
+| `project`, `region`, `release_sha`, `timezone` | Exact reviewed target and reporting settings. |
+| `isolated_owner`, `before_rows` | Boolean `true` and integer `0`. |
+| `plan`, `seed_sha256` | The plan object and SHA-256 over its compact, key-sorted JSON bytes. |
+| `observed` | Independently measured counts matching `plan.expected` in every category. |
 
-## Open live gates
+## Load profiles and cleanup
 
-- Real load measurement (1M/10M fixture), live alert delivery/acknowledgement, external exporter collector-side redaction checks, live staging/production probes, and dedicated alert policies for tenant-quota/model-budget exhaustion, privacy job failures, and stalled queue age remain open under Phase 11.
-- No local run above is reported as real load, successful alert delivery, or model accuracy. Independent review and sign-off remain open; Phase 10 has not started.
+For a saved report, supply a new JSON file outside the checkout using
+`--evidence` or `LOAD_TEST_EVIDENCE_PATH`. Keep it separate from the approved
+inventory. The runner reserves a private file before submitting any query,
+rejects existing files and redirected parents, and verifies the original
+handle before reporting success. Treat an empty or partial file as a failed
+run. If no path is supplied, the report goes to standard output.
+
+The default diagnostic uses 20 samples, concurrency 5, a 90-day window, a 60-second timeout and a 1 GiB query ceiling. It cannot qualify for promotion. Even diagnostic provider queries require approval. The contract permits 1–730 days, a 1–300 second timeout and at most 10 GiB billed per query. Apply any tighter retention, byte, latency and spending limits.
+
+Approve the 1,000,000 and 10,000,000 event profiles separately. Each qualifying run must last at least 30 seconds, reach peak concurrency of at least five and stay within 20 configured workers. Require 100 or more successes in at most 200 attempts, error rate at most 1%, p95 at most 5 seconds and p99 at most 10 seconds. Check successful samples, elapsed time, mean latency, peak concurrency, nearest-rank percentiles and the independently observed fixture counts. Reject failed or inconsistent results. See [the rollout validator](../setup/rollout.py) for the exact checks.
+
+Record each run-owned table, row count, query job ID and temporary path. Remove only those fixtures and verify absence for the isolated tenant and subject. Never use full teardown. An independent observer must supply `cleanup.json` after measurement and before approval. Pin the SHA-256 of its exact bytes as `load_cleanup_sha256` in the change record. Every stage rechecks the inventory, measurement and cleanup.
+
+| Cleanup field | Required value |
+|---|---|
+| `schema_version`, `evidence_type`, `generated_at` | Integer `1`, `load_cleanup` and a time within one hour before change approval, no earlier than the load report. |
+| `inventory_sha256`, `load_sha256`, `run` | Exact inventory and load file digests and the same run UUID. |
+| `removed` | Integer counts for `tasks`, `notes` and `events` equal to one quarter each. `activity_events` equals the full fixture size. |
+| `remaining` | The same four keys, each with integer zero. |
+| `open_jobs`, `temporary_paths_remaining` | Integer zero for each. |
+
+## Candidate probes
+
+Use a fresh, private output file and an independent approval per action. Both probes require `APP_MODE=full`, `AUTH_MODE=identity_platform`, distinct private invoker and end-user credentials and the configured latency ceiling of at most 5,000 ms per request. Keep both credentials out of deployment configuration and evidence. Each read requires HTTP 200 and UTF-8 JSON within 256 KiB. Both probes reject duplicate JSON keys, repeated item identifiers, unrecognized fields and invalid projections. The checks include goal limits, approval targets and status, and watch timezones and quiet-hour pairs. Evidence excludes response bodies.
+
+| Approved action | Scope | Output |
+|---|---|---|
+| [`staging-probe`](../setup/staging_probe.py) | `ENVIRONMENT` and `COST_PROFILE` both `staging`. Bind `STAGING_PROJECT` and `STAGING_ASSISTANT_HOST` separately from `PRODUCTION_PROJECT` and `PRODUCTION_ASSISTANT_HOST`. Pin both `STAGING_SMOKE_ID_TOKEN` and `STAGING_ASSISTANT_INVOKER_TOKEN` by digest in the approval. | `staging_runtime_probe` schema 1. Always `promotion_eligible=false`. |
+| [`runtime-probe`](../setup/runtime_probe.py) | Both settings `production`. Supply `SMOKE_ID_TOKEN` and `ASSISTANT_INVOKER_TOKEN`. Verify clean source, the four-image manifest and the tagged candidate before and after the reads. | `runtime_probe` schema 2. Bind the exact revision, release and migration digests. Maximum age one hour. |
+
+| Authenticated GET | Expected projection |
+|---|---|
+| `/api/console/overview` | Up to 100 scoped goals and an update timestamp |
+| `/api/approvals` | Up to 50 pending decisions |
+| `/api/watches` | Up to two subscriptions |
+| `/api/bookings` | Up to 50 pending calendar proposals |
+| `/api/console/tasks` | Up to 20 open tasks and a nullable cursor |
+
+## Measurement worksheet
+
+Use a separate private copy for each authorized run. Record the observer and UTC time for every row. Missing evidence blocks the decision.
+
+| Item | Observed value or protected evidence reference | Observer and UTC time |
+|---|---|---|
+| Release SHA, exact release manifest and migration digests | | |
+| Staging and production reads, status, shape and latency by target | | |
+| Isolated owner inventory digest, scale, date range and four counts | | |
+| Attempts, successes, peak, elapsed, mean, p95, p99 and error rate | | |
+| BigQuery job IDs, billed bytes, cost and remaining spend allowance | | |
+| Alert delivery, acknowledgement, recovery and collector redaction | | |
+| Restore ID, RTO, RPO, marker and reconciliation | | |
+| Removed rows, residuals, open jobs, temporary paths and receipt digest | | |
+| Decision, escalation and [shutdown readback](SHUTDOWN.md) | | |

@@ -4,6 +4,7 @@ Point TEST_CHROMIUM at a Chromium headless shell to run these tests. The loopbac
 server exposes only the static console and test code. All API data is synthetic.
 """
 
+import json
 import os
 import subprocess
 import threading
@@ -112,6 +113,7 @@ def run_console(tmp_path, scenario, *, two_tabs=False):
             media, content = assets[self.path]
             self.send_response(200)
             self.send_header("Content-Type", media + "; charset=utf-8")
+            self.send_header("Content-Security-Policy", "default-src 'self'; connect-src 'none'")
             self.send_header("Content-Length", str(len(content)))
             self.end_headers()
             self.wfile.write(content)
@@ -123,6 +125,8 @@ def run_console(tmp_path, scenario, *, two_tabs=False):
             result = subprocess.run(
                 [
                     os.environ["TEST_CHROMIUM"], "--headless", "--disable-background-networking",
+                    "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+                    "--disable-component-update", "--disable-quic", "--no-pings",
                     "--no-first-run", "--disable-sync", "--dump-dom", "--virtual-time-budget=3000",
                     *extra_args,
                     f"--user-data-dir={tmp_path / 'profile'}",
@@ -516,6 +520,28 @@ def test_expired_signin_and_rejected_refresh_fail_closed(tmp_path):
     """)
 
 
+def test_unsafe_final_model_text_yields_only_safe_failure(tmp_path, monkeypatch):
+    from test_console_api import unsafe_chat_responses
+
+    frames = unsafe_chat_responses(monkeypatch)
+    run_console(tmp_path, "const frames = " + json.dumps(frames) + ";\n" + """
+    await signIn();
+    const sessions = '/apps/productivity_intelligence/users/' + login.subject_id + '/sessions';
+    routes[sessions] = {id: crypto.randomUUID()};
+    for (const raw of frames) {
+      routes['/run_sse'] = () => new Response(raw, {
+        headers: {'Content-Type': 'text/event-stream'}
+      });
+      el('message').value = 'List tasks';
+      await click('send');
+      check(!el('reply').textContent && !document.body.textContent.includes('canary')
+        && el('notice').textContent ===
+          'Reply interrupted. Refresh to verify changes before retrying.',
+        'unsafe output or missing safe failure');
+    }
+    """)
+
+
 def test_keyboard_stream_final_text_retry_and_signout_mid_turn(tmp_path):
     run_console(tmp_path, r"""
     await signIn();
@@ -593,6 +619,11 @@ def test_stream_rejects_partial_malformed_and_oversize_responses(tmp_path):
       stream(frame.trimEnd()),
       stream(frame + 'data: [broken]\n\n'),
       stream(frame.replace('{"content"', '{"partial":true,"content"')),
+      stream(frame + 'data: {"partial":true}\n\n'),
+      stream(frame + 'data: {"error_code":"private"}\n\n'),
+      stream(frame + 'data: {"error_message":"private"}\n\n'),
+      stream(frame.replace('{"content"', '{"finishReason":"MAX_TOKENS","content"')),
+      stream(frame.replace('{"text"', '{"function_call":{"name":"secret"},"text"')),
       stream(':' + 'x'.repeat(1024 * 1024) + '\n\n' + frame)
     ]) {
       routes['/run_sse'] = options => {
@@ -603,7 +634,7 @@ def test_stream_rejects_partial_malformed_and_oversize_responses(tmp_path):
       check(!el('reply').textContent && !el('notice').textContent.includes('private')
         && el('message').value, 'accepted an invalid stream');
     }
-    check(attempts.length === 5 && new Set(attempts).size === 1, 'unexpected retry keys');
+    check(attempts.length === 10 && new Set(attempts).size === 1, 'unexpected retry keys');
     window.dispatchEvent(new PageTransitionEvent('pagehide', {persisted: true}));
     check(el('workspace').hidden && !el('message').value, 'page cache retained workspace');
     await signIn();
@@ -657,12 +688,15 @@ def test_legacy_time_requires_explicit_zone_offset_and_confirmation(tmp_path):
       choose(zone, offset);
       check(!el('decision').open && list.querySelector('[role=alert]').textContent,
         'nonexistent local time accepted');
+      check(document.activeElement === list.querySelector('[name=offset]'), 'missing gap focus');
     }
     await click('legacy-older');
     check(calls.join(',') === 'first,older' && !el('legacy-older'), 'wrong cursor');
     for (const [name, offset] of [['Unknown/City', '-04:00'], [zone, ''], [zone, '-03:00']]) {
       choose(name, offset);
       check(!el('decision').open, 'accepted unknown zone or wrong offset');
+      check(document.activeElement.name === (name === zone ? 'offset' : 'timezone'),
+        'wrong time zone error focus');
     }
     for (const [offset, utc] of [['-04:00', '05:30:00'], ['-05:00', '06:30:00']]) {
       choose(zone, offset);
@@ -713,19 +747,32 @@ def test_error_focus_and_live_status_announcements(tmp_path):
       && el('reply').getAttribute('aria-atomic') === 'true', 'missing reply live region');
     await signIn();
     await click('new');
-    el('outcome').value = 'Focus check';
+    check(el('deadline-zone').textContent === Intl.DateTimeFormat().resolvedOptions().timeZone
+      && el('deadline').labels[0].contains(el('deadline-zone')), 'missing local time zone');
+    el('outcome').value = '   ';
     el('ids').value = '1, 1';
     el('deadline').value = '2030-02-12T12:30';
+    el('ids').focus();
+    el('new-goal').requestSubmit();
+    check(document.activeElement === el('outcome'), 'missing goal error focus');
+    el('outcome').value = 'Focus check';
     el('new-goal').requestSubmit();
     check(el('create').open && el('create').querySelector('[role=alert]').textContent,
       'missing duplicate-ID error alert inside create dialog');
     check(el('ids').value === '1, 1', 'lost user input on validation error');
+    check(document.activeElement === el('ids'), 'missing task ID error focus');
     el('create').querySelector('[data-dismiss]').click();
     routes['/api/console/overview'] = new Response('internal detail', {status: 503});
     el('refresh').focus();
     await click('refresh');
     check(el('notice').classList.contains('error')
+      && el('notice').getAttribute('role') === 'alert'
+      && el('notice').getAttribute('aria-live') === 'assertive'
       && el('notice').textContent.includes('unavailable')
       && !el('notice').textContent.includes('internal detail'), 'unsanitized 503 notice');
     check(document.activeElement === el('refresh'), 'lost keyboard focus after refresh error');
+    routes['/api/console/overview'] = {updated_at: '2030-01-01T12:00:00Z', goals: []};
+    await click('refresh');
+    check(el('notice').getAttribute('role') === 'status'
+      && el('notice').getAttribute('aria-live') === 'polite', 'status stayed assertive');
     """)

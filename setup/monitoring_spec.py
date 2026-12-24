@@ -17,8 +17,12 @@ _LOG_POLICIES = {
     "toolbox_authorization_failures": _PREFIX + "Toolbox authorization failures",
     "mcp_failures": _PREFIX + "MCP failures",
     "bigquery_errors": _PREFIX + "BigQuery errors",
+    "tenant_quota_denials": _PREFIX + "tenant quota denials",
+    "model_budget_exhaustion": _PREFIX + "model budget exhaustion",
 }
 LOG_POLICY_NAMES = frozenset(_LOG_POLICIES.values())
+LOG_METRICS = frozenset("productivity_" + suffix for suffix in _LOG_POLICIES)
+PRIVACY_FAILURES = _PREFIX + "privacy job failures"
 _SERVICE = r"[a-z](?:[a-z0-9-]{0,47}[a-z0-9])?"
 _INSTANCE = r"[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?"
 _REGION = r"[a-z]+-[a-z]+[0-9]+"
@@ -80,6 +84,16 @@ def _dependency_filters(run: str, assistant: str, toolbox: str, worker: str) -> 
             'textPayload:"Bounded productivity analytics query failed" OR '
             '(severity>=ERROR AND (textPayload:"BigQuery" OR jsonPayload.message:"BigQuery")))'
         ),
+        "tenant_quota_denials": (
+            f'{app} AND severity>=WARNING AND jsonPayload.logger="productivity.model" '
+            'AND jsonPayload.message="Tenant quota stopped request" AND '
+            '(jsonPayload.budget_limit="tenant_quota" '
+            'OR jsonPayload.budget_limit="quota_unavailable")'
+        ),
+        "model_budget_exhaustion": (
+            f'{app} AND severity>=WARNING AND jsonPayload.logger="productivity.model" '
+            'AND jsonPayload.message="model budget exhausted"'
+        ),
     }
 
 
@@ -99,6 +113,7 @@ def desired_resources(
     db_region = _identifier("ALLOYDB_REGION", _REGION, region)
     assistant = _identifier("ASSISTANT_SERVICE_NAME", _SERVICE)
     toolbox = _identifier("TOOLBOX_SERVICE_NAME", _SERVICE)
+    privacy = _identifier("PRIVACY_JOB_NAME", _SERVICE)
     primary = _identifier("ALLOYDB_INSTANCE", _INSTANCE)
     analytics = _identifier("ANALYTICS_ALLOYDB_INSTANCE", _INSTANCE)
     channels = _channels(project, contract.notification_channels_required)
@@ -111,6 +126,7 @@ def desired_resources(
 
     def policy(
         display: str, condition: str, selector: str, threshold: int, align: str, reduce: str,
+        duration: str = "300s",
     ) -> None:
         resources["policies"].append({
             "displayName": display,
@@ -128,7 +144,7 @@ def desired_resources(
                     }],
                     "comparison": "COMPARISON_GT",
                     "thresholdValue": threshold,
-                    "duration": "300s",
+                    "duration": duration,
                     "trigger": {"count": 1},
                 },
             }],
@@ -170,6 +186,14 @@ def desired_resources(
         'AND metric.type="alloydb.googleapis.com/instance/cpu/maximum_utilization"',
         contract.alloydb_cpu_threshold_percent, "MAX", "MAX",
     )
+    # One failed execution matters even when the privacy job runs only once a day.
+    policy(
+        PRIVACY_FAILURES, "Failed privacy job execution",
+        f'resource.type="cloud_run_job" AND resource.labels.location="{region}" '
+        f'AND resource.labels.job_name="{privacy}" '
+        'AND metric.type="run.googleapis.com/job/completed_execution_count" '
+        'AND metric.labels.result="failed"', 0, "RATE", "SUM", "0s",
+    )
     if contract.log_metrics_enabled:
         for suffix, selector in _dependency_filters(run, assistant, toolbox, worker).items():
             name = "productivity_" + suffix
@@ -181,6 +205,7 @@ def desired_resources(
             policy(
                 display, display,
                 f'{run} AND metric.type="logging.googleapis.com/user/{name}"', 0, "RATE", "SUM",
+                "0s" if suffix in {"tenant_quota_denials", "model_budget_exhaustion"} else "300s",
             )
 
     if worker:
@@ -190,6 +215,8 @@ def desired_resources(
         runtime = manifest(worker, queue, region, contract, assistant_service=assistant)
         resources["metrics"].extend(runtime["log_metrics"])
         resources["dashboards"].append(runtime["dashboard"])
+        for display, signal in runtime["alert_signals"].items():
+            policy(display, display, **signal)
 
     if contract.uptime_enabled:
         if not isinstance(host, str) or len(host) > 253 or not re.fullmatch(

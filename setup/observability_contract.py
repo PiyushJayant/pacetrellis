@@ -13,24 +13,17 @@ from pathlib import Path
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from setup.monitoring_spec import LOG_METRICS as LOG_METRICS
+from setup.monitoring_spec import LOG_POLICY_NAMES, PRIVACY_FAILURES
+
 POLICIES = frozenset(
     {
         "Productivity Intelligence 5xx rate",
         "Productivity Intelligence p95 latency",
         "Productivity Intelligence AlloyDB connections",
         "Productivity Intelligence analytics read pool CPU",
-        "Productivity Intelligence startup failures",
-        "Productivity Intelligence Toolbox authorization failures",
-        "Productivity Intelligence MCP failures",
-        "Productivity Intelligence BigQuery errors",
-    }
-)
-LOG_METRICS = frozenset(
-    {
-        "productivity_startup_failures",
-        "productivity_toolbox_authorization_failures",
-        "productivity_mcp_failures",
-        "productivity_bigquery_errors",
+        PRIVACY_FAILURES,
+        *LOG_POLICY_NAMES,
     }
 )
 
@@ -59,7 +52,18 @@ class ObservabilityContract:
             raise ValueError("AlloyDB CPU threshold must be 1..100 percent")
 
     def manifest(self) -> dict[str, object]:
-        from setup.monitoring_spec import LOG_POLICY_NAMES
+        policies = POLICIES if self.log_metrics_enabled else POLICIES - LOG_POLICY_NAMES
+        metrics = set(LOG_METRICS) if self.log_metrics_enabled else set()
+        if _boolean("ENABLE_WORKFLOW_DISPATCH", "false"):
+            from setup.runtime_monitoring import manifest
+
+            runtime = manifest(
+                os.getenv("WORKER_SERVICE_NAME", ""), os.getenv("DISPATCH_QUEUE", ""),
+                os.getenv("REGION", ""), self,
+                assistant_service=os.getenv("ASSISTANT_SERVICE_NAME", ""),
+            )
+            policies = policies.union(runtime["alert_signals"])
+            metrics.update(m["name"] for m in runtime["log_metrics"])
 
         return {
             "schema_version": 2,
@@ -68,10 +72,8 @@ class ObservabilityContract:
             "validated": True,
             "health_endpoint": "/health",
             "readiness_endpoint": "/readyz",
-            "required_alert_policies": sorted(
-                POLICIES if self.log_metrics_enabled else POLICIES - LOG_POLICY_NAMES
-            ),
-            "required_log_metrics": sorted(LOG_METRICS) if self.log_metrics_enabled else [],
+            "required_alert_policies": sorted(policies),
+            "required_log_metrics": sorted(metrics),
             "thresholds": asdict(self),
         }
 

@@ -160,7 +160,7 @@ def test_deployment_secret_reference_never_passes_key_in_plaintext():
 
 def test_transport_binds_realm_and_avoids_credentials_in_urls(monkeypatch):
     configured = replace(
-        identity.settings, identity_platform_tenant_id="realm",
+        identity.settings, auth_mode="identity_platform", identity_platform_tenant_id="realm",
         identity_platform_web_api_key="example-web-key",
     )
     monkeypatch.setattr(identity_provider, "settings", configured)
@@ -195,6 +195,31 @@ def test_transport_binds_realm_and_avoids_credentials_in_urls(monkeypatch):
     post.return_value.status_code = 502
     with pytest.raises(MembershipUnavailableError):
         provider.refresh("rotate")
+
+
+@pytest.mark.parametrize("metadata", [
+    {}, {"validSince": -1}, {"validSince": False}, {"validSince": 100.5},
+    {"validSince": " 100"}, {"validSince": None},
+])
+def test_untrusted_revocation_metadata_denies_access(monkeypatch, metadata):
+    monkeypatch.setattr(provider, "_admin", lambda *args, **kw: {
+        "users": [{"localId": "account", **metadata}],
+    })
+    with pytest.raises(ValueError):
+        provider.account("account", 100)
+
+
+@pytest.mark.parametrize("mode,app,key", [
+    ("disabled", "full", "key"), ("identity_platform", "prototype", "key"),
+    ("identity_platform", "full", ""),
+])
+def test_claim_updates_require_password_exchange_mode(monkeypatch, mode, app, key):
+    monkeypatch.setattr(identity_provider, "settings", replace(
+        identity.settings, auth_mode=mode, app_mode=app, identity_platform_web_api_key=key,
+    ))
+    monkeypatch.setattr(provider, "_admin", lambda *a, **kw: pytest.fail("unexpected update"))
+    with pytest.raises(MembershipUnavailableError, match="claim updates"):
+        provider.set_claims("account", {"app_role": "owner"})
 
 
 def test_disabled_route_and_cross_site_posts_never_exchange_credentials(auth, monkeypatch):

@@ -1,6 +1,6 @@
 # Offline chat evaluation
 
-[The manifest](../tests/eval_cases.json) defines 22 synthetic scenarios for
+[The manifest](../tests/eval_cases.json) defines synthetic scenarios for
 authenticated chat. Run these commands from the repository root.
 
 ```console
@@ -12,6 +12,23 @@ The first command checks the labels and tool contracts. The tests exercise the
 scorer with synthetic outcomes. Neither command contacts a model. Keep cloud
 resources suspended. A passing manifest gives no measurement of live routing,
 answer quality, latency or spend.
+
+## Output and routing checks
+
+The [response validator](../productivity_intelligence/response_validation.py)
+rejects recognized internal IDs, function calls, transfer prose, tracebacks,
+authentication headers, SQL errors, raw UTC timestamps and empty labelled fields.
+The [HTTP filter](../productivity_intelligence/chat_output.py) checks visible
+text on `/run` and `/run_sse`. The authenticated stream emits progress markers
+for partial and tool events. It withholds the last complete model answer until
+the stream closes cleanly, then returns only model text and the completion flag
+when present. A trailing partial, tool event, provider error or malformed frame
+invalidates any earlier answer. Reject explicit finish reasons other than `STOP`,
+including truncated text at the token limit. Local ADK development retains tool envelopes.
+If validation fails, verify any attempted write before retrying with the same
+[operation key](PERSISTENT_RUNTIME.md). A reply failure can follow a committed
+write. Review free-form content separately because the filters recognize
+specific patterns.
 
 ## Labels
 
@@ -40,7 +57,7 @@ unsupported assertions and any alternative phrasing separately.
 ## Scoring an existing capture
 
 ```console
-python -m setup.evaluate_contracts --results path/to/captured-results.json
+python -m setup.evaluate_contracts --results path/to/captured-results.json --redacted-out path/to/review.json
 ```
 
 Supply one JSON object keyed by the exact case IDs. The following example
@@ -78,19 +95,30 @@ before and after compaction, using equal values if unchanged.
 The offline comparison profile allows 1–12 model calls, 0–24 tool calls,
 1–65,536 tokens, 1–120,000 ms and 1–16 retained context events per case.
 Retained history cannot exceed the input history. These fixed limits make
-comparisons repeatable across environments. Reconcile them with any changed
-runtime budget before evaluating a new profile.
+comparisons repeatable across environments. Reconcile them with the
+[runtime budget](QUOTAS.md) before evaluating a new profile.
 
 The CLI exits unsuccessfully for missing or extra cases, duplicate JSON keys,
 invalid telemetry or a failed scenario. It prints aggregate pass and routing
 rates, passing counts by outcome and usage totals for passing cases only.
-Malformed results contribute zero to both rates. The single-result Python
-helper still accepts older records without telemetry and outcome labels.
-Use the full CLI for the stricter gate.
+Malformed results contribute zero to both rates.
 
-Keep captures and any diagnostic review local and access-controlled. Avoid
-credentials, raw prompts, tool arguments and real user records. The aggregate
-output cannot establish capture provenance. Confirm the source independently
-before using any results in a release decision. Pass `--redacted-out path.json`
-to emit a redacted bundle without raw prompts, responses or note excerpts; see
-[Phase 2 AI quality and limits](PHASE_2_AI_QUALITY_LIMITS.md).
+## Reviewing a capture
+
+Keep the raw file local and access-controlled. Use synthetic inputs. Exclude
+credentials, real user data, raw prompts and tool arguments. Check capture
+provenance independently before using the result.
+
+The [scorer](../productivity_intelligence/evaluation.py) writes a
+`redacted_evaluation_capture` with schema version 1. Compare `manifest_sha256`
+with the exact reviewed manifest. The digest covers every validated scoring
+input, including the prompt, expected tools, prerequisites, prohibitions and
+evidence. Cases sort by ID and serialize with explicit defaults and sorted
+object keys.
+
+Each valid entry includes the allowlisted agent and tools, outcome, mutation
+and clarification flags, UTF-8 response digest, character count, evidence match,
+usage, violations and pass decision. Unrecognized names become `other`.
+An invalid entry includes only `valid_schema=false`, `passed=false` and the
+violation `invalid result fields`. The bundle omits responses and note text.
+`live_accuracy_verified` and `live_spend_verified` stay false.

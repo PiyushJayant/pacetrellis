@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 
 from setup import runtime_release
 from setup.dr_contract import RESOURCE_ID
+from setup.load_inventory import require_cleanup
 from setup.load_test import LoadTestContract
 from setup.runtime_probe import release_manifest
 from setup.runtime_release import _exact_fields, _require
@@ -28,12 +29,13 @@ _BUILD_FIELDS = {
 }
 _STAGE_FIELDS = {
     "percent", "traffic", "windows", "release_manifest_sha256", "probe_sha256",
-    "restore_sha256", "load_sha256",
+    "restore_sha256", "load_sha256", "load_cleanup_sha256",
 }
 _LOAD_FIELDS = {
     "status", "samples_attempted", "samples_succeeded", "samples_failed", "error_rate_percent",
     "mean_seconds", "p95_seconds", "p99_seconds", "violations", "contract", "project", "region",
     "reporting_timezone", "start_date", "end_date", "release_sha", "dataset", "procedure",
+    "inventory_sha256", "observed_counts",
     "fixture_size_verified", "fixture_events_observed", "elapsed_seconds", "peak_concurrency",
 }
 
@@ -189,6 +191,10 @@ def _stage(bundle: Path, data: dict, scope: dict, old: dict, percent: int, now: 
         "analytics_load_test", now, HOUR, 1, _LOAD_FIELDS,
     )
     _load_result(load, scope, sha)
+    require_cleanup(
+        _verified_bytes(bundle / "cleanup.json", data["load_cleanup_sha256"]),
+        load, data["load_sha256"], _timestamp(data["generated_at"]),
+    )
 
     history = STAGES[:STAGES.index(percent)]
     current = history[-1]

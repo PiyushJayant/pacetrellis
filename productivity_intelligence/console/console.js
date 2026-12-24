@@ -55,6 +55,10 @@
   function notice(message, error = false) {
     const dialog = document.querySelector('dialog[open]');
     const where = dialog ? dialog.querySelector('[role=alert]') : el('notice');
+    if (!dialog) {
+      where.setAttribute('role', error ? 'alert' : 'status');
+      where.setAttribute('aria-live', error ? 'assertive' : 'polite');
+    }
     where.classList.toggle('error', error);
     where.textContent = message;
   }
@@ -235,13 +239,23 @@
             .map(line => line.slice(5)).join('\n');
           if (!data) continue;
           const event = JSON.parse(data);
-          if (event.error || event.errorCode || event.errorMessage) throw interrupted;
+          if (event.error || event.errorCode || event.errorMessage ||
+              event.error_code || event.error_message) throw interrupted;
+          // The HTTP filter replaces model deltas with content-free progress markers.
+          // A marker starts a new reply even if the stream ends before its final text.
+          reply = '';
+          if (event.partial) {
+            notice('Receiving reply…');
+            continue;
+          }
+          if ([event.finishReason, event.finish_reason].some(reason =>
+              reason != null && reason !== 'STOP')) throw interrupted;
           const parts = event.content?.parts;
           if (event.content?.role !== 'model' || !Array.isArray(parts)) continue;
           notice('Receiving reply…');
-          reply = '';
-          if (event.partial || parts.some(p => p.functionCall || p.functionResponse ||
-              p.executableCode || p.codeExecutionResult)) continue;
+          if (parts.some(p => p.functionCall || p.functionResponse ||
+              p.executableCode || p.codeExecutionResult || p.function_call ||
+              p.function_response || p.executable_code || p.code_execution_result)) continue;
           reply = parts.filter(p => !p.thought && typeof p.text === 'string')
             .map(p => p.text).join('').trim();
         }
@@ -603,10 +617,13 @@
     el('legacy-toggle').setAttribute('aria-expanded', 'false');
     el('legacy-toggle').textContent = 'Review missing time zones';
   }
+  function validLegacyZone(zone) {
+    return /^(UTC|[A-Za-z_]+\/[A-Za-z_0-9+/-]+)$/.test(zone) && validZone(zone);
+  }
   function legacyTime(wall, zone, offset) {
     // Round-trip the explicitly chosen instant. Both occurrences of a repeated
     // hour are valid, but a skipped hour cannot round-trip with any offset.
-    if (!/^(UTC|[A-Za-z_]+\/[A-Za-z_0-9+/-]+)$/.test(zone) ||
+    if (!validLegacyZone(zone) ||
         !/^[+-](?:[01]\d|2[0-3]):[0-5]\d$/.test(offset) || offset === '-00:00') return;
     const instant = new Date(wall + offset);
     try {
@@ -651,6 +668,7 @@
       const utc = legacyTime(entry.wall_time, timezone, offset);
       if (!utc) {
         error.textContent = 'Check the zone and offset. The local time must exist in that zone.';
+        (validLegacyZone(timezone) ? form.elements.offset : form.elements.timezone).focus();
         return;
       }
       error.replaceChildren();
@@ -829,6 +847,7 @@
   el('create').addEventListener('close', resetPicker);
   el('new').onclick = () => {
     resetPicker();
+    el('deadline-zone').textContent = Intl.DateTimeFormat().resolvedOptions().timeZone;
     el('create').querySelector('[role=alert]').replaceChildren();
     el('create').showModal();
   };
@@ -838,10 +857,27 @@
     const task_ids = selectedTasks();
     if (!outcome || !task_ids?.length) {
       notice('Enter a goal and up to 32 distinct, positive task IDs.', true);
+      el(outcome ? 'ids' : 'outcome').focus();
+      return;
+    }
+    const deadline = new Date(el('deadline').value);
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (zone !== el('deadline-zone').textContent) {
+      el('deadline-zone').textContent = zone;
+      notice('The browser time zone changed. Review the deadline before creating your goal.', true);
+      el('deadline').focus();
+      return;
+    }
+    // The Date constructor silently moves a skipped hour past a DST gap.
+    const wall = new Date(deadline.getTime() - deadline.getTimezoneOffset() * 60000);
+    if (!Number.isFinite(wall.getTime()) ||
+        wall.toISOString().slice(0, 16) !== el('deadline').value.slice(0, 16)) {
+      notice('Choose a deadline that exists in your local time zone.', true);
+      el('deadline').focus();
       return;
     }
     const body = { outcome, source_request: outcome, task_ids, max_checks: Number(el('checks').value),
-      deadline: new Date(el('deadline').value).toISOString() };
+      deadline: deadline.toISOString() };
     action(async () => {
       const goal = await api('task-goals', body, true);
       el('create').close();

@@ -244,7 +244,8 @@ def test_deployment_requires_an_explicit_project_and_installs_monitoring():
     assert '"${SCRIPT_DIR}/monitoring.sh"' in full_block
     build_tag_actions = (
         '"${ACTION}" =~ '
-        "^(toolbox|migrate|assistant|lifecycle|privacy|deploy|verify|promote|runtime-promote)$"
+        "^(toolbox|migrate|assistant|bootstrap-assistant|lifecycle|privacy|deploy|verify|promote|"
+        "runtime-promote)$"
     )
     assert build_tag_actions + " ]]; then\n  verify_release" in deploy
 
@@ -304,8 +305,9 @@ def test_budget_lookup_and_cleanup_compare_exact_display_names():
     provision = (ROOT / "setup" / "provision.sh").read_text(encoding="utf-8")
     cleanup = (ROOT / "cleanup" / "cleanup_all.sh").read_text(encoding="utf-8")
 
-    assert 'item.get("displayName") == target' in provision
-    assert 'item.get("displayName") == target' in cleanup
+    assert 'teardown_inventory.py" provision-budget' in provision
+    assert 'inspect_managed "${phase}" budget' in cleanup
+    assert 'displayName' not in cleanup
     assert "--filter=\"displayName=" not in provision
 
 

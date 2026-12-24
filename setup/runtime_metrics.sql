@@ -20,6 +20,15 @@ SELECT
   (SELECT count(*) FROM dispatch_jobs WHERE state='queued') AS queued_jobs,
   (SELECT max(extract(epoch FROM now()-created_at)) FROM dispatch_jobs WHERE state='queued')
     AS oldest_pending_seconds,
+  -- Only this numeric aggregate is eligible for the separately approved log collector.
+  jsonb_build_object(
+    'oldest_pending_seconds', (SELECT greatest(0, floor(extract(epoch FROM now()-min(created_at))))
+                               FROM dispatch_jobs WHERE state='queued'),
+    'expired_goal_leases', (SELECT count(*) FROM task_goals
+                            WHERE state='active' AND lease_until<=now()),
+    'expired_workflow_leases', (SELECT count(*) FROM workflow_steps s JOIN workflow_runs r USING(run_id)
+                               WHERE r.state='active' AND s.state='running' AND s.lease_until<=now())
+  ) AS dispatch_backlog,
   (SELECT count(*) FROM recent) AS jobs_24h,
   (SELECT count(*) FROM recent WHERE state='failed') AS failed_jobs_24h,
   (SELECT avg((attempts>1)::int) FROM recent) AS reissued_fraction_24h,

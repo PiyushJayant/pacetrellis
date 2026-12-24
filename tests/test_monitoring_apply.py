@@ -29,6 +29,7 @@ def configure(monkeypatch, **overrides):
         "ALLOYDB_INSTANCE": "primary",
         "ANALYTICS_ALLOYDB_INSTANCE": "analytics",
         "ASSISTANT_SERVICE_NAME": "assistant",
+        "PRIVACY_JOB_NAME": "privacy",
         "TOOLBOX_SERVICE_NAME": "toolbox",
         "ENABLE_WORKFLOW_DISPATCH": "true",
         "WORKER_SERVICE_NAME": "worker",
@@ -48,7 +49,7 @@ def configure(monkeypatch, **overrides):
 
 
 @pytest.fixture
-def offline(monkeypatch):
+def offline(approved_operation, monkeypatch):
     # A missing or unexpectedly repeated mock must never reach a command-line client.
     host = Mock(return_value=HOST)
     fetch = Mock(side_effect=AssertionError("unexpected inventory read"))
@@ -106,7 +107,7 @@ def test_create_missing_resources_from_full_spec_in_dependency_order(monkeypatch
     monkeypatch.setenv("SMOKE_ID_TOKEN", "private")
     monkeypatch.setenv("ASSISTANT_INVOKER_TOKEN", "private-invoker")
     _, fetch, run = offline
-    existing = {kind: [] for kind in expected}
+    existing: dict[str, list] = {kind: [] for kind in expected}
     existing["channels"] = [dict(name=CHANNEL, enabled=True, verificationStatus="VERIFIED")]
     fetch.side_effect = [existing, expected]
     operations = []

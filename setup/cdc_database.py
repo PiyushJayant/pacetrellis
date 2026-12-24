@@ -34,71 +34,101 @@ def _connect(action: str):
     return connector, connection
 
 
-def prepare(connection) -> None:
+def _settings() -> tuple[str, str, str]:
     publication = _identifier(os.environ["DATASTREAM_PUBLICATION"])
     slot = _identifier(os.environ["DATASTREAM_REPLICATION_SLOT"])
-    schema = _identifier(os.environ["DATASTREAM_SOURCE_SCHEMA"])
-    table = _identifier(os.environ["DATASTREAM_SOURCE_TABLE"])
-    created_publication = False
+    if (os.environ["DATASTREAM_SOURCE_SCHEMA"], os.environ["DATASTREAM_SOURCE_TABLE"]) != (
+        "public", "analytics_export_events"
+    ):
+        raise ValueError("CDC is restricted to the sanitized export table")
+    run_id = os.environ.get("CDC_RUN_ID", "")
+    if not re.fullmatch(r"[a-f0-9]{32}", run_id):
+        raise ValueError("invalid CDC activation run ID")
+    return publication, slot, run_id
+
+
+def _inventory(cursor, publication: str, slot: str) -> tuple[str | None, str | None]:
+    # Serialize cooperating preparation and recovery jobs for this pair.
+    cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s),hashtext(%s))", (publication, slot))
+    cursor.execute(
+        "SELECT obj_description(oid, 'pg_publication'), puballtables FROM pg_publication "
+        "WHERE pubname = %s", (publication,),
+    )
+    pub = cursor.fetchone()
+    if pub:
+        cursor.execute(
+            "SELECT schemaname, tablename FROM pg_publication_tables WHERE pubname = %s",
+            (publication,),
+        )
+        if pub[1] or [tuple(row) for row in cursor.fetchall()] != [
+            ("public", "analytics_export_events")
+        ]:
+            raise RuntimeError("CDC publication scope drift detected")
+    cursor.execute(
+        "SELECT plugin, active, database = current_database(), confirmed_flush_lsn::text "
+        "FROM pg_replication_slots WHERE slot_name = %s", (slot,),
+    )
+    row = cursor.fetchone()
+    if row and (row[0] != "pgoutput" or row[1] or not row[2] or not row[3]):
+        raise RuntimeError("refusing active, foreign or unverified CDC slot")
+    return (pub[0] or "") if pub else None, row[3] if row else None
+
+
+def _marker(run_id: str, slot: str, lsn: str) -> str:
+    if not re.fullmatch(r"[0-9A-F]+/[0-9A-F]+", lsn):
+        raise RuntimeError("invalid CDC slot position")
+    return f"cdc:{run_id}:{slot}:{lsn}"
+
+
+def prepare(connection) -> None:
+    publication, slot, run_id = _settings()
+    mode = os.environ.get("CDC_PREPARE_MODE")
     try:
         with closing(connection.cursor()) as cursor:
             cursor.execute("SHOW alloydb.logical_decoding")
             if str(cursor.fetchone()[0]).lower() not in {"on", "true", "1"}:
-                raise RuntimeError(
-                    "alloydb.logical_decoding is disabled; enable it through an "
-                    "approved maintenance change before CDC activation"
-                )
-            cursor.execute(
-                "SELECT schemaname, tablename FROM pg_publication_tables "
-                "WHERE pubname = %s",
-                (publication,),
-            )
-            published = {(row[0], row[1]) for row in cursor.fetchall()}
-            expected = {(schema, table)}
-            if published and published != expected:
-                raise RuntimeError("CDC publication scope drift detected")
-            if not published:
-                cursor.execute(
-                    f'CREATE PUBLICATION "{publication}" '
-                    f'FOR TABLE "{schema}"."{table}"'
-                )
+                raise RuntimeError("alloydb.logical_decoding is disabled")
+            marker, lsn = _inventory(cursor, publication, slot)
+            if mode == "existing":
+                if marker is None or lsn is None:
+                    raise RuntimeError("pre-existing stream requires both database objects")
                 connection.commit()
-                created_publication = True
+                return
+            if mode != "fresh" or marker is not None or lsn is not None:
+                raise RuntimeError("refusing to adopt existing CDC objects")
+            # Logical slot creation cannot follow a write in the same transaction.
+            # It survives rollback. Never guess ownership when readback fails.
             cursor.execute(
-                "SELECT plugin, active FROM pg_replication_slots WHERE slot_name = %s",
+                "SELECT lsn::text FROM pg_create_logical_replication_slot(%s, 'pgoutput')",
                 (slot,),
             )
-            row = cursor.fetchone()
-            if row and row[0] != "pgoutput":
-                raise RuntimeError("CDC replication slot uses an unexpected plugin")
-            if not row:
-                cursor.execute(
-                    "SELECT pg_create_logical_replication_slot(%s, 'pgoutput')", (slot,)
-                )
-        connection.commit()
+            expected = _marker(run_id, slot, cursor.fetchone()[0])
+            cursor.execute(
+                f'CREATE PUBLICATION "{publication}" FOR TABLE "public"."analytics_export_events"'
+            )
+            cursor.execute(f"""COMMENT ON PUBLICATION "{publication}" IS '{expected}'""")
+            connection.commit()
+            marker, lsn = _inventory(cursor, publication, slot)
+            if not lsn or marker != expected or _marker(run_id, slot, lsn) != expected:
+                raise RuntimeError("unconfirmed CDC preparation")
+            connection.commit()
     except Exception:
         connection.rollback()
-        if created_publication:
-            with closing(connection.cursor()) as cursor:
-                cursor.execute(f'DROP PUBLICATION IF EXISTS "{publication}"')
-            connection.commit()
         raise
 
 
 def cleanup(connection) -> None:
-    publication = _identifier(os.environ["DATASTREAM_PUBLICATION"])
-    slot = _identifier(os.environ["DATASTREAM_REPLICATION_SLOT"])
+    publication, slot, run_id = _settings()
     with closing(connection.cursor()) as cursor:
-        cursor.execute(
-            "SELECT active FROM pg_replication_slots WHERE slot_name = %s", (slot,)
-        )
-        row = cursor.fetchone()
-        if row and row[0]:
-            raise RuntimeError("refusing to drop an active CDC replication slot")
-        if row:
-            cursor.execute("SELECT pg_drop_replication_slot(%s)", (slot,))
-        cursor.execute(f'DROP PUBLICATION IF EXISTS "{publication}"')
-    connection.commit()
+        marker, lsn = _inventory(cursor, publication, slot)
+        if not lsn or marker != _marker(run_id, slot, lsn):
+            raise RuntimeError("refusing unowned or changed CDC objects")
+        cursor.execute("SELECT pg_drop_replication_slot(%s)", (slot,))
+        cursor.execute(f'DROP PUBLICATION "{publication}"')
+        connection.commit()
+        if _inventory(cursor, publication, slot) != (None, None):
+            raise RuntimeError("CDC cleanup could not be confirmed")
+        connection.commit()
 
 
 def main() -> None:

@@ -135,9 +135,10 @@ def test_invalid_timezone_and_observability_values_are_rejected(monkeypatch):
 
 
 @pytest.mark.parametrize("field", ["ENVIRONMENT", "COST_PROFILE"])
-def test_no_demo_identity_under_either_production_setting(monkeypatch, field):
+@pytest.mark.parametrize("profile", ["Production", "Staging"])
+def test_no_demo_identity_under_either_private_setting(monkeypatch, field, profile):
     with pytest.raises(ValueError, match="forbidden in production"):
-        reload_config(monkeypatch, **{field: "Production", "AUTH_MODE": "disabled"})
+        reload_config(monkeypatch, **{field: profile, "AUTH_MODE": "disabled"})
 
 
 def test_identity_configuration_fails_closed(monkeypatch):

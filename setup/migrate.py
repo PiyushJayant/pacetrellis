@@ -52,6 +52,8 @@ def main() -> None:
     cdc_user = required("CDC_DB_USER")
     if DISPATCH_ROLE in {admin_user, app_user, analytics_user, privacy_user, cdc_user}:
         raise ValueError("The dispatch group cannot be used as a database login")
+    if analytics_user in {admin_user, app_user, privacy_user, cdc_user}:
+        raise ValueError("The reporting login must be distinct from other database roles")
     taxonomy_version = required("TAXONOMY_VERSION")
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", taxonomy_version):
         raise ValueError("TAXONOMY_VERSION must be a valid SQL identifier")
@@ -140,10 +142,13 @@ def main() -> None:
             cdc_user: quote_identifier(cdc_user, "CDC_DB_USER"),
             DISPATCH_ROLE: quote_identifier(DISPATCH_ROLE, "dispatch group"),
         }
+        created_analytics_role = False
         for role, identifier in role_identifiers.items():
             cursor.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,))
             if cursor.fetchone() is None:
                 cursor.execute(f"CREATE ROLE {identifier} NOLOGIN")
+                if role == analytics_user:
+                    created_analytics_role = True
 
         # Never take over an existing login, privileged group or indirect grant.
         # The dispatch login and its secret are separate release-time decisions.
@@ -204,10 +209,13 @@ def main() -> None:
             f"ALTER ROLE {role_identifiers[app_user]} "
             f"LOGIN PASSWORD {quote_literal(app_password)}"
         )
-        cursor.execute(
-            f"ALTER ROLE {role_identifiers[analytics_user]} LOGIN PASSWORD "
-            f"{quote_literal(analytics_password)}"
-        )
+        # An upgrade must preserve both the prior credential and any intentional
+        # NOLOGIN state. Rollover uses a separately approved candidate login.
+        if created_analytics_role:
+            cursor.execute(
+                f"ALTER ROLE {role_identifiers[analytics_user]} LOGIN PASSWORD "
+                f"{quote_literal(analytics_password)}"
+            )
         cursor.execute(
             f"ALTER ROLE {role_identifiers[privacy_user]} LOGIN PASSWORD "
             f"{quote_literal(privacy_password)}"

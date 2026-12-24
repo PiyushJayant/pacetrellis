@@ -104,7 +104,9 @@ def run_functions(tmp_path, script):
         input="set -euo pipefail\nENVIRONMENT=demo COST_PROFILE=demo\n"
         + functions + rollback + "\n" + script,
         cwd=tmp_path,
-        env={**os.environ, "TEST_PYTHON": Path(sys.executable).as_posix()},
+        env={**os.environ, "TMPDIR": tmp_path.as_posix(),
+             "SCRIPT_DIR": (Path.cwd() / "setup").as_posix(),
+             "TEST_PYTHON": Path(sys.executable).as_posix()},
         text=True,
         capture_output=True,
         # Git Bash launches several native Python processes for a successful promotion.
@@ -196,11 +198,13 @@ def test_billing_lookups_never_receive_the_user_token(tmp_path, action):
     script = f"set -- {action}\n" + """
 SCRIPT_DIR=fixture
 PROJECT_ID=test ENABLE_BILLABLE_PHASE=true BILLING_ACK=I_ACKNOWLEDGE_GCP_CHARGES
-export SMOKE_ID_TOKEN=synthetic
+export SMOKE_ID_TOKEN=synthetic ASSISTANT_INVOKER_TOKEN=private
+verify_operation() { :; }
 require_command() { :; }
 validate_config() { :; }
 gcloud() {
   if printenv SMOKE_ID_TOKEN >/dev/null; then return 42; fi
+  if printenv ASSISTANT_INVOKER_TOKEN >/dev/null; then return 42; fi
   if [[ "$1" == billing ]]; then echo true; else echo test; fi
 }
 bash() {
@@ -234,21 +238,32 @@ promote
     assert "update-traffic" not in result.stdout
 
 
-@pytest.mark.parametrize("baseline", ["absent", "empty", "split", "ready"])
+@pytest.mark.parametrize("baseline", ["absent", "empty", "split", "public", "drift", "ready"])
 def test_no_first_traffic_without_a_ready_production_baseline(tmp_path, baseline):
     script = f"baseline={baseline}\n" + """
 ASSISTANT_SERVICE_NAME=assistant REGION=region PROJECT_ID=test PYTHON_BIN="$TEST_PYTHON"
 gcloud() {
   if [[ "$baseline" == absent ]]; then return 1; fi
-  if [[ "$baseline" == ready ]]; then
-    echo '{"status":{"traffic":[{"revisionName":"assistant-001","percent":100}]}}'
+  if [[ "$*" == *get-iam-policy* ]]; then
+    if [[ "$baseline" == public ]]; then
+      echo '{"bindings":[{"role":"roles/run.invoker","members":["allUsers"]}]}'
+    else echo '{"bindings":[]}'; fi
+    return
+  fi
+  if [[ "$baseline" == ready || "$baseline" == public || "$baseline" == drift ]]; then
+    echo '{"metadata":{"name":"assistant","generation":3},
+      "status":{"observedGeneration":3,"conditions":[{"type":"Ready","status":"True"}],
+      "traffic":[{"revisionName":"assistant-001","percent":100}]}}'
   elif [[ "$baseline" == split ]]; then
-    echo '{"status":{"traffic":[{"revisionName":"assistant-001","percent":90},
+    echo '{"metadata":{"name":"assistant","generation":3},
+      "status":{"observedGeneration":3,"conditions":[{"type":"Ready","status":"True"}],
+      "traffic":[{"revisionName":"assistant-001","percent":90},
                                {"revisionName":"assistant-002","percent":10}]}}'
   else
     echo '{"status":{"traffic":[]}}'
   fi
 }
+if [[ "$baseline" == drift ]]; then ASSISTANT_BASELINE=assistant-000; fi
 require_assistant_baseline
 """
     result = run_functions(tmp_path, script)
@@ -272,7 +287,9 @@ ASSISTANT_SERVICE_NAME=assistant REGION=region PROJECT_ID=test PYTHON_BIN="$TEST
 candidate_target() { echo "assistant-002 https://candidate---app.run.app"; }
 gcloud() {
   if [[ "$*" == *"services describe"* ]]; then
-    echo '{"status":{"traffic":[{"revisionName":"assistant-001","percent":100,"tag":"rollback"},
+    echo '{"metadata":{"name":"assistant","generation":3},
+      "status":{"observedGeneration":3,"conditions":[{"type":"Ready","status":"True"}],
+      "traffic":[{"revisionName":"assistant-001","percent":100,"tag":"rollback"},
                                {"revisionName":"assistant-002","tag":"candidate"}]}}'
   else
     echo "$*"
@@ -282,6 +299,39 @@ gcloud() {
     result = run_functions(tmp_path, script)
     assert (result.returncode == 0) == allowed, result.stderr
     assert ("update-traffic" in result.stdout) == allowed
+
+
+@pytest.mark.parametrize("result", ["recovered", "stale", "unready", "wrong_split", "failed"])
+def test_rollback_requires_verified_readback(tmp_path, result):
+    script = "result=" + result + "\n" + r"""
+ENVIRONMENT=production COST_PROFILE=production
+ASSISTANT_SERVICE_NAME=assistant REGION=region PROJECT_ID=test PYTHON_BIN="$TEST_PYTHON"
+gcloud() {
+  if [[ "$*" == *"services update-traffic"* ]]; then
+    echo wrote >>changes
+    [[ "$result" != failed ]]
+  else
+    local generation=5 observed=5 ready=False baseline=5
+    if [[ -e changes ]]; then
+      generation=6
+      if [[ "$result" != stale ]]; then observed=6; fi
+      if [[ "$result" != unready ]]; then ready=True; fi
+      if [[ "$result" != wrong_split ]]; then baseline=100; fi
+    fi
+    printf '{"metadata":{"name":"assistant","generation":%d},' "$generation"
+    printf '"status":{"observedGeneration":%d,"conditions":[{"type":"Ready","status":"%s"}],' \
+      "$observed" "$ready"
+    printf '"traffic":[{"revisionName":"assistant-001","percent":%d,"tag":"rollback"},' "$baseline"
+    printf '{"revisionName":"assistant-002","percent":%d,"tag":"candidate"}]}}' "$((100-baseline))"
+  fi
+}
+rollback assistant-001
+"""
+    run = run_functions(tmp_path, script)
+    assert (run.returncode == 0) == (result == "recovered"), run.stderr
+    assert (tmp_path / "changes").read_text().splitlines() == ["wrote"]
+    if result not in {"failed", "recovered"}:
+        assert "Rollback outcome uncertain" in run.stderr
 
 
 def test_digest_handoff_rejects_retagged_images_and_missing_manifests(tmp_path):
@@ -320,7 +370,14 @@ gcloud() { printf 'sha256:%064d\\n' 2; }
 verify_release
 """
     assert "does not match" in run_functions(tmp_path, check).stderr
-    (tmp_path / "release-manifest.txt").unlink()
+    path = tmp_path / "release-manifest.txt"
+    original = path.read_bytes()
+    exact = check.replace("d\\n' 2", "d\\n' 1")
+    assert run_functions(tmp_path, exact).returncode == 0
+    for altered in (original.rstrip(b"\n"), original + b"\n", original + b"\x00"):
+        path.write_bytes(altered)
+        assert "does not match" in run_functions(tmp_path, exact).stderr
+    path.unlink()
     assert "is required" in run_functions(tmp_path, check).stderr
 
 
@@ -370,6 +427,8 @@ def test_smoke_requires_verified_tenant_and_owner_before_writes(monkeypatch):
 
 @pytest.mark.parametrize("marker", ["smoke-test-value", None])
 def test_conversational_smoke_authenticates_every_request_and_cleans_up(monkeypatch, marker):
+    import json
+
     calls = []
 
     def request(endpoint, *, method, token, payload=None):
@@ -378,12 +437,19 @@ def test_conversational_smoke_authenticates_every_request_and_cleans_up(monkeypa
         if endpoint.endswith("/run"):
             assert payload["userId"] == "owner"
             assert "smoke-test-value" not in str(payload)
-            return [{"content": {"parts": [
-                {"functionCall": {
-                    "name": "search_notes_semantic" if marker else "get_productivity_trends",
-                }},
-                {"text": "### Notes\nsmoke-test-value" if marker else "### Productivity analytics"},
-            ]}}]
+            name = "search_notes_semantic" if marker else "get_productivity_trends"
+            result = (
+                [{"id": 42, "title": f"{marker} launch note"}] if marker
+                else {"scope": "own_activity", "rows": []}
+            )
+            text = "### Notes\nsmoke-test-value" if marker else "### Productivity analytics"
+            return [
+                {"content": {"role": "model", "parts": [{"functionCall": {"name": name}}]}},
+                {"content": {"role": "user", "parts": [{"functionResponse": {
+                    "name": name, "response": {"result": json.dumps(result)},
+                }}]}},
+                {"content": {"role": "model", "parts": [{"text": text}]}},
+            ]
         assert "/users/owner/sessions/" in endpoint
 
     monkeypatch.setattr(smoke_test, "request_json", request)
@@ -522,8 +588,9 @@ gcloud() {
         assert "--to-revisions=" + split == result.stdout.splitlines()[0].split()[-1]
 
 
-def test_production_verify_candidate_uses_serverless_invoker_header(tmp_path):
-    script = r"""
+@pytest.mark.parametrize("anonymous", ["403", "200", "000"])
+def test_production_verify_candidate_uses_serverless_invoker_header(tmp_path, anonymous):
+    script = f"anonymous={anonymous}\n" + r"""
 ENVIRONMENT=production COST_PROFILE=production
 PROJECT_ID=test REGION=region ASSISTANT_SERVICE_NAME=assistant ASSISTANT_SA=app-sa
 APP_MODE=full AUTH_MODE=identity_platform SMOKE_ID_TOKEN=synthetic-user-token
@@ -539,7 +606,9 @@ gcloud() {
     echo "$ASSISTANT_IMAGE"
   elif [[ "$*" == "auth print-identity-token --impersonate-service-account="* ]]; then
     echo synthetic-toolbox-token
-  elif [[ "$*" == "auth print-identity-token --audiences=https://candidate---assistant"* ]]; then
+  elif [[ "$*" == "run services describe assistant "* && "$*" == *"value(status.url)" ]]; then
+    echo https://assistant.example.run.app
+  elif [[ "$*" == "auth print-identity-token --audiences=https://assistant.example.run.app" ]]; then
     echo synthetic-invoker-token
   else echo https://toolbox.run.app
   fi
@@ -555,6 +624,8 @@ curl() {
     header="$(cat)"
     [[ "$header" == "X-Serverless-Authorization: Bearer synthetic-invoker-token" ]] || exit 90
     echo 404
+  elif [[ "$*" == *"/health"* && "$*" != *"-H @-"* ]]; then
+    echo "$anonymous"
   elif [[ "$*" == *"/health"* ]]; then
     header="$(cat)"
     [[ "$header" == "X-Serverless-Authorization: Bearer synthetic-invoker-token" ]] || exit 91
@@ -567,6 +638,7 @@ python_stub() {
   if [[ "$1" == stub/smoke_test.py ]]; then
     [[ "$*" != *"synthetic-user-token"* && "$*" != *"synthetic-invoker-token"* ]]
     [[ "${ASSISTANT_INVOKER_TOKEN:-}" == "synthetic-invoker-token" ]]
+    [[ "$*" == *"--assistant-url=https://candidate---assistant.example.run.app"* ]]
   else "$TEST_PYTHON" "$@"
   fi
 }
@@ -574,6 +646,9 @@ verify_candidate
 [[ -z "${assistant_invoker_token:-}" ]]
 """
     result = run_functions(tmp_path, script)
+    if anonymous != "403":
+        assert result.returncode and "did not deny anonymous" in result.stderr
+        return
     assert result.returncode == 0, result.stderr
     assert "synthetic-invoker-token" not in result.stdout + result.stderr
     assert "synthetic-user-token" not in result.stdout + result.stderr

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
@@ -99,10 +100,12 @@ class IdentityPlatform:
         if not isinstance(users, list) or len(users) != 1 or not isinstance(users[0], dict):
             raise ValueError("account unavailable")
         user = users[0]
+        valid_since = str(user.get("validSince", ""))
         if (
             user.get("localId") != uid or user.get("disabled", False) is not False
             or user.get("tenantId", "") != settings.identity_platform_tenant_id
-            or authenticated_at < int(user["validSince"] if "validSince" in user else 0)
+            or not re.fullmatch("[0-9]+", valid_since)
+            or authenticated_at < int(valid_since)
         ):
             raise ValueError("account disabled or revoked")
         claims = json.loads(user.get("customAttributes", "{}"))
@@ -111,6 +114,9 @@ class IdentityPlatform:
         return claims
 
     def set_claims(self, uid: str, claims: dict[str, Any]) -> None:
+        if (settings.auth_mode != "identity_platform" or settings.app_mode != "full"
+                or not settings.identity_platform_web_api_key):
+            raise MembershipUnavailableError("claim updates unavailable")
         encoded = json.dumps(claims, separators=(",", ":"), allow_nan=False)
         if len(encoded) > 1000:
             raise ValueError("provider claims too large")

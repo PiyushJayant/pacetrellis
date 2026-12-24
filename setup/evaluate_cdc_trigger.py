@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 MINIMUM_SAMPLES = 100
 SUSTAINED_DAYS = 7
 MAX_EVIDENCE_AGE_HOURS = 24
@@ -97,6 +97,16 @@ class Metrics:
             raise ValueError(f"sample_count must be at least {MINIMUM_SAMPLES}")
 
 
+def _breaches(metrics: Metrics) -> dict[str, bool]:
+    return {
+        "p95_sustained": metrics.p95_seconds > 5,
+        "p99_sustained": metrics.p99_seconds > 10,
+        "read_pool_cpu_sustained": metrics.read_pool_cpu_percent > 70,
+        "crud_degradation_sustained": metrics.crud_degradation_percent > 10,
+        "concurrency_sustained": metrics.concurrent_users >= 10,
+    }
+
+
 def decision(metrics: Metrics) -> dict[str, object]:
     metrics.validate()
     sustained = metrics.sustained_days >= SUSTAINED_DAYS
@@ -107,15 +117,7 @@ def decision(metrics: Metrics) -> dict[str, object]:
         "crud_degradation": metrics.crud_degradation_percent > 5,
         "concurrency": metrics.concurrent_users >= 5,
     }
-    hard = {
-        "p95_sustained": metrics.p95_seconds > 5 and sustained,
-        "p99_sustained": metrics.p99_seconds > 10 and sustained,
-        "read_pool_cpu_sustained": metrics.read_pool_cpu_percent > 70 and sustained,
-        "crud_degradation_sustained": (
-            metrics.crud_degradation_percent > 10 and sustained
-        ),
-        "concurrency_sustained": metrics.concurrent_users >= 10 and sustained,
-    }
+    hard = {key: value and sustained for key, value in _breaches(metrics).items()}
     return {
         "recommendation": (
             "migrate_to_native"
@@ -130,6 +132,40 @@ def decision(metrics: Metrics) -> dict[str, object]:
     }
 
 
+def _check_days(metrics: Metrics, days: Any, start: datetime, end: datetime) -> None:
+    if not isinstance(days, list) or len(days) != metrics.sustained_days:
+        raise ValueError("daily_metrics must document every sustained day")
+    if end - start != timedelta(days=len(days)):
+        raise ValueError("daily_metrics must cover the exact measurement window")
+    fields = (set(asdict(metrics)) - {"sustained_days"}) | {"window_start"}
+    triggers = {key for key, value in _breaches(metrics).items() if value}
+    samples = 0
+    for index, row in enumerate(days):
+        if not isinstance(row, dict) or set(row) != fields:
+            raise ValueError("invalid daily_metrics fields")
+        values = row.copy()
+        timestamp = _parse_timestamp(values.pop("window_start"), "daily window_start")
+        if timestamp != start + timedelta(days=index):
+            raise ValueError("daily_metrics must cover consecutive 24-hour periods")
+        daily = Metrics(**values, sustained_days=1)
+        daily.validate()
+        samples += daily.sample_count
+        breaches = _breaches(daily)
+        if any(not breaches[key] for key in triggers):
+            raise ValueError("each claimed hard trigger must be sustained every day")
+    if samples != metrics.sample_count:
+        raise ValueError("aggregate sample_count does not match daily_metrics")
+
+
+def _check_freshness(end: datetime, measured: datetime, current: datetime) -> None:
+    if measured < end:
+        raise ValueError("measured_at must not precede window_end")
+    if measured > current:
+        raise ValueError("CDC evidence timestamp is in the future")
+    if current - end > timedelta(hours=MAX_EVIDENCE_AGE_HOURS):
+        raise ValueError("CDC evidence measurement window is stale")
+
+
 def build_evidence(
     metrics: Metrics,
     *,
@@ -140,6 +176,8 @@ def build_evidence(
     reviewer: str | None = None,
     reviewed_at: datetime | None = None,
     measured_at: datetime | None = None,
+    daily_metrics: list[dict[str, Any]] | None = None,
+    now: datetime | None = None,
 ) -> dict[str, Any]:
     metrics.validate()
     validated_source = _require_identifier(source, _SOURCE_RE, "source")
@@ -150,21 +188,20 @@ def build_evidence(
         raise ValueError("window_end must be after window_start")
     if end - start < timedelta(days=metrics.sustained_days):
         raise ValueError("measurement window is shorter than sustained_days")
-    measured = _parse_timestamp(
-        (measured_at or datetime.now(UTC)).isoformat(), "measured_at"
-    )
-    if measured < end:
-        raise ValueError("measured_at must not precede window_end")
+    current = now or datetime.now(UTC)
+    measured = _parse_timestamp((measured_at or current).isoformat(), "measured_at")
+    _check_freshness(end, measured, current)
+    _check_days(metrics, daily_metrics, start, end)
     if (reviewer is None) != (reviewed_at is None):
         raise ValueError("reviewer and reviewed_at must be provided together")
     review: dict[str, str | None]
     if reviewer is not None and reviewed_at is not None:
         validated_reviewer = _require_identifier(reviewer, _ACTOR_RE, "reviewer")
-        if validated_reviewer == validated_producer:
+        if validated_reviewer.casefold() == validated_producer.casefold():
             raise ValueError("independent reviewer must differ from producer")
         review_ts = _parse_timestamp(reviewed_at.isoformat(), "reviewed_at")
-        if review_ts < end:
-            raise ValueError("reviewed_at must not precede window_end")
+        if not measured <= review_ts <= current:
+            raise ValueError("CDC evidence review timestamp is invalid")
         review = {
             "status": "approved",
             "producer": validated_producer,
@@ -187,6 +224,7 @@ def build_evidence(
         "measured_at": measured.isoformat(),
         "review": review,
         "metrics": asdict(metrics),
+        "daily_metrics": daily_metrics,
         **decision(metrics),
     }
 
@@ -210,7 +248,8 @@ def verify_evidence(
 ) -> None:
     if not isinstance(payload, dict):
         raise ValueError("CDC evidence payload must be an object")
-    if payload.get("schema_version") != SCHEMA_VERSION:
+    version = payload.get("schema_version")
+    if type(version) is not int or version != SCHEMA_VERSION:
         raise ValueError("unsupported CDC evidence schema")
     if payload.get("evidence_type") != "cdc_migration_trigger":
         raise ValueError("invalid CDC evidence type")
@@ -219,20 +258,15 @@ def verify_evidence(
     if evidence_sha256(payload) != expected_sha256.lower():
         raise ValueError("CDC evidence checksum mismatch")
     source = _require_identifier(payload.get("source"), _SOURCE_RE, "source")
-    if expected_source is not None and source != expected_source:
+    if source != expected_source:
         raise ValueError("CDC evidence source mismatch")
     window_start = _parse_timestamp(payload.get("window_start"), "window_start")
     window_end = _parse_timestamp(payload.get("window_end"), "window_end")
     measured_at = _parse_timestamp(payload.get("measured_at"), "measured_at")
     if window_end <= window_start:
         raise ValueError("window_end must be after window_start")
-    if measured_at < window_end:
-        raise ValueError("measured_at must not precede window_end")
     current = now or datetime.now(UTC)
-    if measured_at > current + timedelta(minutes=5):
-        raise ValueError("CDC evidence timestamp is in the future")
-    if current - measured_at > timedelta(hours=MAX_EVIDENCE_AGE_HOURS):
-        raise ValueError("CDC evidence is stale")
+    _check_freshness(window_end, measured_at, current)
     raw_metrics = payload.get("metrics")
     expected_metric_fields = {
         "p95_seconds", "p99_seconds", "read_pool_cpu_percent",
@@ -242,12 +276,15 @@ def verify_evidence(
         raise ValueError("CDC evidence metrics fields are invalid")
     metrics = Metrics(**raw_metrics)
     metrics.validate()
-    if window_end - window_start < timedelta(days=metrics.sustained_days):
-        raise ValueError("measurement window is shorter than sustained_days")
     expected_decision = decision(metrics)
-    for key, value in expected_decision.items():
-        if payload.get(key) != value:
-            raise ValueError("CDC evidence decision does not match its metrics")
+    if set(payload) != {
+        "schema_version", "evidence_type", "source", "window_start", "window_end",
+        "measured_at", "metrics", "daily_metrics", "review", *expected_decision,
+    }:
+        raise ValueError("invalid CDC evidence fields")
+    recorded_decision = {key: payload[key] for key in expected_decision}
+    if canonical_bytes(recorded_decision) != canonical_bytes(expected_decision):
+        raise ValueError("CDC evidence decision does not match its metrics")
     review = payload.get("review")
     if not isinstance(review, dict) or set(review) != {
         "status", "producer", "reviewer", "reviewed_at"
@@ -255,17 +292,14 @@ def verify_evidence(
         raise ValueError("CDC evidence review metadata is invalid")
     producer = _require_identifier(review.get("producer"), _ACTOR_RE, "producer")
     reviewer = _require_identifier(review.get("reviewer"), _ACTOR_RE, "reviewer")
-    if review.get("status") != "approved" or reviewer == producer:
+    if review.get("status") != "approved" or reviewer.casefold() == producer.casefold():
         raise ValueError("CDC evidence requires independent review approval")
     reviewed_at = _parse_timestamp(review.get("reviewed_at"), "reviewed_at")
-    if reviewed_at < window_end or reviewed_at > current + timedelta(minutes=5):
+    if reviewed_at < measured_at or reviewed_at > current:
         raise ValueError("CDC evidence review timestamp is invalid")
-    if current - reviewed_at > timedelta(hours=MAX_EVIDENCE_AGE_HOURS):
-        raise ValueError("CDC evidence review is stale")
     if payload["recommendation"] != "migrate_to_native":
         raise ValueError("measured thresholds do not justify CDC activation")
-    if not any(payload["hard_triggers"].values()):
-        raise ValueError("CDC evidence contains no hard trigger")
+    _check_days(metrics, payload["daily_metrics"], window_start, window_end)
 
 
 def main() -> None:
@@ -276,6 +310,7 @@ def main() -> None:
     evaluate.add_argument("--source", required=True)
     evaluate.add_argument("--window-start", required=True)
     evaluate.add_argument("--window-end", required=True)
+    evaluate.add_argument("--measured-at")
     evaluate.add_argument("--producer", required=True)
     evaluate.add_argument("--reviewer")
     evaluate.add_argument("--reviewed-at")
@@ -283,14 +318,17 @@ def main() -> None:
     verify = subparsers.add_parser("verify")
     verify.add_argument("evidence_json", type=Path)
     verify.add_argument("--expected-sha256", required=True)
-    verify.add_argument("--expected-source")
+    verify.add_argument("--expected-source", required=True)
     args = parser.parse_args()
 
     source_path = args.metrics_json if args.command == "evaluate" else args.evidence_json
     payload = _parse_strict_json(source_path.read_text(encoding="utf-8"))
     if args.command == "evaluate":
+        daily_metrics = payload.pop("daily_metrics", None)
         evidence = build_evidence(
             Metrics(**payload),
+            daily_metrics=daily_metrics,
+            measured_at=_parse_timestamp(args.measured_at or args.window_end, "measured_at"),
             source=args.source,
             window_start=_parse_timestamp(args.window_start, "window_start"),
             window_end=_parse_timestamp(args.window_end, "window_end"),

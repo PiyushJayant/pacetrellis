@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -22,21 +23,36 @@ BOOKING = {
     "study": {"goal_id": "22222222-2222-4222-8222-222222222222", "task_id": 123456, "version": 1},
 }
 TASK = {"task_id": 5195904627639181, "title": "private lesson", "status": "in_progress"}
+GOAL = {
+    "goal_id": "33333333-3333-4333-8333-333333333333", "run_id": None, "version": 1,
+    "outcome": "private outcome", "state": "active", "deadline": "2027-01-14T03:00:00Z",
+    "done_count": 0, "total": 3, "blocker": None, "checks_left": 4,
+}
+APPROVAL = {
+    "approval_id": "44444444-4444-4444-8444-444444444444", "operation": "update_tasks_status",
+    "ids": [7, 9], "state": "pending", "status": "done", "expires_at": "2027-01-01T00:05:00Z",
+}
+WATCH = {
+    "source": "task", "muted": True, "timezone": "UTC",
+    "quiet_start": "21:00", "quiet_end": "07:00",
+}
 PAYLOADS = {
-    "/api/console/overview": {"goals": [], "updated_at": "2026-12-20T00:00:00Z"},
-    "/api/approvals": {"approvals": []},
-    "/api/watches": {"subscriptions": [{"source": "task", "muted": True, "timezone": "UTC"}]},
+    "/api/console/overview": {"goals": [GOAL], "updated_at": "2026-12-20T00:00:00Z"},
+    "/api/approvals": {"approvals": [APPROVAL]},
+    "/api/watches": {"subscriptions": [WATCH]},
     "/api/bookings": {"bookings": [BOOKING]},
     "/api/console/tasks": {"tasks": [TASK], "next_before_id": None},
 }
 
 
 @pytest.fixture
-def fake(monkeypatch, tmp_path):
+def fake(approved_operation, monkeypatch, tmp_path):
     for name, value in {
         **probe.GATES,
         "PHASE5_APPROVED_ACTION": "runtime-probe", "PHASE5_APPROVED_PROJECT": "test-project",
-        "SMOKE_ID_TOKEN": TOKEN,
+        "SMOKE_ID_TOKEN": TOKEN, "ASSISTANT_INVOKER_TOKEN": "synthetic.invoker",
+        "STAGING_SMOKE_ID_TOKEN": "synthetic.staging",
+        "STAGING_ASSISTANT_INVOKER_TOKEN": "synthetic.staging.invoker",
         "GOOGLE_CLOUD_PROJECT": "test-project",
         "REGION": "us-central1",
         "AR_REPO": "test-repo",
@@ -50,13 +66,17 @@ def fake(monkeypatch, tmp_path):
     registry = "us-central1-docker.pkg.dev/test-project/test-repo"
     names = ("assistant", "toolbox", "migrate", "toolbox-dispatch")
     images = "".join(f"{registry}/{name}@{DIGEST}\n" for name in names)
-    (tmp_path / "release-manifest.txt").write_text(f"{SHA}\n{images}")
+    (tmp_path / "release-manifest.txt").write_text(f"{SHA}\n{images}", newline="\n")
     monkeypatch.setattr(probe, "ROOT", tmp_path)
     monkeypatch.setattr(probe, "discover_migrations", lambda _: [])
     candidate = {"revisionName": "assistant-001", "url": f"https://{HOST}", "tag": "candidate"}
 
     def command(args, **kwargs):
-        assert "SMOKE_ID_TOKEN" not in kwargs["env"] and TOKEN not in str(args)
+        assert TOKEN not in str(args)
+        assert not {
+            "SMOKE_ID_TOKEN", "ASSISTANT_INVOKER_TOKEN",
+            "STAGING_SMOKE_ID_TOKEN", "STAGING_ASSISTANT_INVOKER_TOKEN",
+        }.intersection(kwargs["env"])
         if args[0] == "git":
             return MagicMock(stdout=SHA if "HEAD" in args else "")
         assert "--project=test-project" in args
@@ -82,6 +102,68 @@ def test_plan_has_no_cloud_or_credential_dependency(monkeypatch, capsys):
     result = json.loads(capsys.readouterr().out)
     assert result["mode"] == "plan" and not result["cloud_accessed"] and not result["passed"]
     assert result["checks"] == [] and len(result["migration_manifest_sha256"]) == 64
+
+
+def test_probe_preflights_and_reserves_external_evidence_before_execution(monkeypatch, tmp_path):
+    path = tmp_path / "probe.json"
+
+    def run(execute):
+        assert execute and path.read_bytes() == b""
+        if os.name == "posix":
+            assert path.stat().st_mode & 0o777 == 0o600
+        return {"passed": True}
+
+    called = MagicMock(side_effect=run)
+    monkeypatch.setattr(probe, "probe", called)
+    argv = ["probe", "--check-evidence", "--evidence", str(path)]
+    monkeypatch.setattr(sys, "argv", argv)
+    probe.main()
+    called.assert_not_called()
+    assert not path.exists()
+    argv[1] = "--execute"
+    probe.main()
+    assert json.loads(path.read_text()) == {"passed": True}
+    previous = path.read_bytes()
+    with pytest.raises(SystemExit) as stop:
+        probe.main()
+    assert stop.value.code == 2 and path.read_bytes() == previous
+    called.assert_called_once_with(True)
+
+
+def test_probe_does_not_overwrite_a_file_claimed_after_preflight(monkeypatch, tmp_path):
+    path = tmp_path / "raced.json"
+    validate = probe._destination
+
+    def race(output, name):
+        result = validate(output, name)
+        result.write_text("pre-existing")
+        return result
+
+    monkeypatch.setattr(probe, "_destination", race)
+    monkeypatch.setattr(probe, "probe", lambda _: pytest.fail("provider called"))
+    monkeypatch.setattr(sys, "argv", ["probe", "--execute", "--evidence", str(path)])
+    with pytest.raises(SystemExit) as stop:
+        probe.main()
+    assert stop.value.code == 2 and path.read_text() == "pre-existing"
+
+
+@pytest.mark.parametrize("name", [
+    ".env", "subdir/new.json", "staging-probe.json", ".git/config.json", "../escape.json",
+    "runtime-restore.json", "release-manifest.txt",
+])
+def test_probe_rejects_unsafe_checkout_outputs_before_any_command(monkeypatch, tmp_path, name):
+    root = tmp_path / "checkout"
+    (root / "subdir").mkdir(parents=True)
+    (root / ".git").mkdir()
+    monkeypatch.setattr(probe, "ROOT", root)
+    monkeypatch.setattr(probe, "probe", lambda _: pytest.fail("provider called"))
+    path = root / name
+    for flag in ("--execute", "--check-evidence"):
+        monkeypatch.setattr(sys, "argv", ["probe", flag, "--evidence", str(path)])
+        with pytest.raises(SystemExit) as stop:
+            probe.main()
+        assert stop.value.code == 2
+    assert not path.exists()
 
 
 def test_probe_pins_target_and_emits_only_sanitized_measurements(fake, tmp_path):
@@ -142,8 +224,47 @@ def test_empty_lists_chat_booking_and_task_page_cursor_are_supported():
         assert probe._shape("/api/console/tasks", body)
 
 
+@pytest.mark.parametrize("key,rows", [
+    ("goals", [dict(GOAL, tenant_id="private")]),
+    ("goals", [dict(GOAL, deadline="2027-01-01")]),
+    ("goals", [dict(GOAL, checks_left=True)]),
+    ("goals", [GOAL, GOAL]),
+    ("approvals", [dict(APPROVAL, ids=[True])]),
+    ("approvals", [dict(APPROVAL, ids=[5, 5])]),
+    ("approvals", [dict(APPROVAL, operation="update_task_status")]),
+    ("approvals", [dict(APPROVAL, operation="delete_tasks")]),
+    ("approvals", [dict(APPROVAL, status="unknown")]),
+    ("approvals", [dict(APPROVAL, expires_at="2027-01-01")]),
+    ("approvals", [dict(APPROVAL, subject="private")]),
+    ("subscriptions", [WATCH, WATCH]),
+    ("subscriptions", [dict(WATCH, timezone="Invalid/Test")]),
+    ("subscriptions", [dict(WATCH, quiet_start=None)]),
+    ("subscriptions", [dict(WATCH, quiet_end="24:00")]),
+    ("bookings", [BOOKING, BOOKING]),
+])
+def test_invalid_scoped_rows_fail_without_recording_contents(fake, key, rows):
+    path, = [path for path, payload in PAYLOADS.items() if key in payload]
+    responses = {**PAYLOADS, path: {**PAYLOADS[path], key: rows}}
+    fake[1].return_value.getresponse.return_value.read.side_effect = [
+        json.dumps(data).encode() for data in responses.values()
+    ]
+    result = probe.probe(True)
+    assert not result["passed"] and result["failure"] == "response"
+    assert result["checks"][-1]["path"] == path
+    assert "private" not in str(result) and APPROVAL["approval_id"] not in str(result)
+
+
+def test_ambiguous_json_never_qualifies(fake):
+    fake[1].return_value.getresponse.return_value.read.side_effect = [
+        b'{"goals":"private","goals":[],"updated_at":"2026-12-20T00:00:00Z"}'
+    ]
+    result = probe.probe(True)
+    assert not result["passed"] and result["failure"] == "response"
+    assert len(result["checks"]) == 1 and "private" not in str(result)
+
+
 @pytest.mark.parametrize("gate", [
-    *probe.GATES, "SMOKE_ID_TOKEN", "MONITORING_P95_LATENCY_MS",
+    *probe.GATES, "SMOKE_ID_TOKEN", "ASSISTANT_INVOKER_TOKEN", "MONITORING_P95_LATENCY_MS",
     "PHASE5_APPROVED_PROJECT", "PHASE5_APPROVED_ACTION",
 ])
 def test_missing_gate_rejects_before_network(fake, monkeypatch, gate):
@@ -170,7 +291,7 @@ def test_untrusted_target_is_never_contacted(fake, bad):
 @pytest.mark.parametrize("key", [SHA, DIGEST])
 def test_different_release_or_registry_digest_blocks_token_forwarding(fake, tmp_path, key):
     manifest = tmp_path / "release-manifest.txt"
-    manifest.write_text(manifest.read_text().replace(key, key[:-1] + "c"))
+    manifest.write_text(manifest.read_text().replace(key, key[:-1] + "c"), newline="\n")
     assert probe.probe(True)["failure"] == "candidate"
     fake[1].assert_not_called()
 
@@ -216,7 +337,7 @@ def test_dispatch_image_is_part_of_the_release_contract(fake, tmp_path, change):
         lines[-1] = lines[1]
     else:
         lines[-1] = lines[-1][:-1] + "c"
-    manifest.write_text("\n".join(lines))
+    manifest.write_text("\n".join(lines) + "\n", newline="\n")
     assert probe.probe(True)["failure"] == "candidate"
     fake[1].assert_not_called()
 
@@ -232,7 +353,7 @@ def test_oversized_body_fails_without_storing_user_content(fake):
 
 def test_redirect_is_rejected_and_evidence_has_no_sensitive_details(fake, monkeypatch, tmp_path):
     fake[1].return_value.getresponse.return_value.status = 302
-    path = tmp_path / "probe.json"
+    path = tmp_path / "runtime-probe.json"
     monkeypatch.setattr(sys, "argv", ["probe", "--execute", "--evidence", str(path)])
     with pytest.raises(SystemExit) as stop:
         probe.main()
@@ -248,6 +369,17 @@ def test_rejects_tag_change_between_requests(fake):
 
     fake[1].return_value.close.side_effect = change
     assert probe.probe(True)["failure"] == "candidate_changed"
+
+
+def test_rejects_crlf_manifest_before_registry_lookup(fake, tmp_path, monkeypatch):
+    manifest = tmp_path / "release-manifest.txt"
+    manifest.write_bytes(manifest.read_bytes().replace(b"\n", b"\r\n"))
+    lookup = MagicMock()
+    monkeypatch.setattr(probe, "_command", lookup)
+    with pytest.raises(ValueError):
+        probe._candidate(SHA)
+    lookup.assert_not_called()
+    fake[1].assert_not_called()
 
 
 def test_rejects_manifest_byte_drift_even_if_digests_match(fake, tmp_path):

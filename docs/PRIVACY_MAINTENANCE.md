@@ -1,10 +1,9 @@
-# Privacy maintenance and receipt recovery
+# Privacy maintenance and recovery
 
-Apply [migration 0033](../setup/migrations/0033_privacy_maintenance.sql)
-before updating the [privacy job](../setup/privacy_job.py). The older job can
-continue calling its existing SQL functions. Keep the scheduler disabled and
-the database suspended until a separately approved live window. See the
-[Phase 4A retention matrix, key-version policy and restore checklist](PHASE_4A_PRIVACY_MAINTENANCE.md).
+Keep `ENABLE_SCHEDULED_PRIVACY=false`. GCP remains suspended and Phase 11
+is locked. The [privacy job](../setup/privacy_job.py) uses its dedicated
+`productivity_privacy` role. Its [maintenance functions](../setup/migrations/0033_privacy_maintenance.sql)
+must be present before the worker is eligible to run.
 
 ## Reconfirming an erasure
 
@@ -28,32 +27,41 @@ submits self-erasure and then loses access, keep that access revoked.
    replication validation. Reconcile completed erasures before allowing
    writers against a restored database.
 
-## Chat retention
+## Retention and retry rules
 
-[Migration 0035](../setup/migrations/0035_chat_retention.sql) removes automatic chat deletes from owner requests and idle scans. Reads exclude sessions, shared state and artifact versions older than 720 elapsed hours. The owner can still retrieve a younger artifact by its original scope until that version expires. An expired session rejects appends, new artifacts and ID reuse until the privacy job removes the parent. Choose a fresh ID. The job drains events in batches and waits for all children before removing the session. Explicit deletion and membership erasure still cascade.
+Routine expiry uses database time. A strict 720-hour cutoff includes the
+boundary in the retention window. Expiry, deletion, revocation and subject
+erasure have distinct effects. Explicit deletion and membership erasure can
+remove data before the routine cutoff.
 
-## Expiry and safe retries
-
-| State | Earliest routine cleanup | Effect |
-|---|---|---|
-| Individual or ordered batch task and note receipts | More than 720 elapsed hours after creation | The receipt expires as one unit. Source records survive. Reconcile the original effect before retrying outside the window. A removed key can create another effect. |
-| Action and calendar decision records | More than 720 hours after proposal expiry | Approval remains available for five minutes. Stored decisions support retries. Losing authority invalidates pending decisions immediately. |
-| Pending invitations | At expiry | Replacing or cancelling an invitation invalidates its prior ID immediately. |
-| Quota receipts and daily counters | Earlier than the current UTC date minus seven days | Cleanup removes receipts first, then daily counters with no remaining receipt. |
-| Chat sessions, shared state, artifacts and watch inbox | Older than 720 hours under their respective update, creation or receipt clocks | Cleanup drains expired event histories in pages before removing empty sessions. Active sessions and current watch subscriptions survive. |
-| Scoped memory | At its stored expiry | Expired values are already excluded from reads. |
-| Goal and workflow receipts | With their durable parent | Keep them for restart and duplicate delivery. Membership erasure cascades to owner-scoped data. |
-
-These are normal maintenance windows. Explicit deletion, loss of authority or
-erasure may remove state sooner. Old backups require separate reconciliation.
+| Records | Routine cleanup and recovery |
+|---|---|
+| Tasks, notes including embeddings, events | Remain until deleted or erased. Expiring a creation receipt leaves the source record intact. |
+| `create_receipts` | More than 720 hours after creation. An ordered batch expires as one unit. Reconcile the original effect before retrying because a removed key can create another effect. |
+| `action_approvals`, `calendar_bookings` | Proposals are valid for five minutes. Retain records until more than 720 hours after proposal expiry. Loss of authority invalidates pending decisions immediately. Calendar revision counters follow membership lifetime. |
+| `membership_invitations` | At expiry. Replacement, cancellation or grant changes invalidate earlier IDs. Check both actor and target references on erasure. |
+| `quota_receipts`, `quota_days` | Keep the current UTC day and the seven preceding days. Drain receipts before deleting empty expired buckets. Subject erasure leaves tenant totals and policy intact. |
+| `scoped_memories` | Exclude at stored expiry. Maintenance or consolidation removes expired values. Explicit forgetting removes the value immediately. |
+| Watches | Remove subscriptions on unsubscribe or loss of authority. Inbox entries expire more than 720 hours after receipt. Inbox cleanup leaves active subscriptions and source activity intact. |
+| Chat state and sessions | Hide state and sessions more than 720 hours after update. The [chat retention rules](../setup/migrations/0035_chat_retention.sql) leave deletion to maintenance. Drain events in batches before deleting an expired session with no remaining artifacts. Use a fresh ID while an expired session blocks reuse, appends and new artifacts. |
+| Chat artifacts | Each version expires more than 720 hours after creation. A younger version stays readable in its original scope even after the session expires. |
+| Goals and workflows | The scanner removes completed, cancelled or failed goals more than 90 days after update. Runs, steps, reviews, observations, notifications and receipts follow their durable parent. Active and paused goals survive. |
+| Dispatch | The scanner consumes transient wakeups and removes finished jobs older than 30 days. Reconcile the queue before resuming work after restore. |
+| Activity and analytics export | Roll up activity older than `PRIVACY_RETENTION_DAYS` (1–3,650). Exclude synthetic rows from aggregates. Source deletion cascades to export rows. Export skips expired backlog. Tenant aggregate counts survive individual erasure. |
+| Membership and subject | Revocation blocks access. Erasure deletes the target membership and its dependent records. Anonymize and disable the subject only after the final membership is gone. Preserve unrelated tenants. |
+| Erasure requests | Keep the audit ledger, original requester and reconfirmation time, including failed requests. Tenant configuration, topics and migration checksums also survive subject erasure. |
 
 ## Checking a maintenance run
 
 Activity rollup, token export and state cleanup each have a budget of
-`PRIVACY_MAX_BATCHES` transactions. Each cleanup transaction can remove up to
-`PRIVACY_BATCH_SIZE` rows **per state table** across 12 tables. Locked rows
+`PRIVACY_MAX_BATCHES` transactions (1–1,000). Each cleanup transaction can remove up to
+`PRIVACY_BATCH_SIZE` rows (1–10,000) **per state table** across 12 tables. Locked rows
 remain eligible on the next run. A failed transaction rolls back independently.
 Only the privacy role can invoke the maintenance function among runtime roles.
+The job checks the activity purge count against the batch limit, verifies that
+every selected export row was updated and requires counts for all 12 state
+tables before committing. Missing, extra, noninteger or out-of-range results
+abort the affected transaction.
 
 Inspect `purged`, `exported`, `batches` (nonempty export batches),
 `expired_state`, `state_batches` and `state_limit_reached`. A value of 1 for
@@ -63,6 +71,47 @@ maintenance time. A partial batch can still leave locked rows. Capture counts
 only. Stop on unexpected deletion, authorization failure or repeated backlogs
 and review workload and retention settings before changing schedules.
 
-Local checks cover [real PostgreSQL expiry boundaries](../tests/test_privacy_maintenance_postgres.py),
-[reconfirmation](../tests/test_membership_postgres.py), [worker errors](../tests/test_privacy_job.py)
-and [activity rollups](../tests/test_retention_postgres.py).
+The job reports the operation and status plus retention counts where applicable.
+It omits erasure request IDs and provider errors. A timeout or failure exits
+nonzero. Use the restricted request ledger to reconcile an interrupted erasure
+before resubmitting it.
+
+## Subject tokens and secret versions
+
+[Tokenization](../productivity_intelligence/tokenization.py) computes HMAC-SHA256
+with `PSEUDONYMIZATION_KEY` over UTF-8 `tenant:v1:{tenant_id}` or
+`subject:v1:{tenant_id}:{subject_id}`. Each result is 64 lowercase hex characters.
+Including the tenant in the subject input scopes the identifier to that tenant.
+
+Never rotate the shared key to erase an individual. Rotation changes reporting
+joins across tenants and leaves personal source rows intact. Use the authorized
+erasure flow. Any deliberate key transition needs a separate versioned domain,
+a pinned numeric secret version, a reviewed cutover time and an export and
+consumer migration plan. Preserve existing tokens and key versions until all
+dependent readers have moved.
+
+## Reconciliation after an isolated restore
+
+1. Keep user traffic and all writers off. Disable workflow dispatch, lifecycle
+   scheduling, scheduled privacy and Datastream. Leave task queues and
+   scheduler jobs paused. Restore to an isolated target.
+2. Obtain the protected erasure ledger, revocation records and audit events
+   after the restore point. Account for pending and completed erasures,
+   disabled accounts, role reductions, revoked memberships, forgotten memories,
+   removed watches and deleted accounts. Stop if the record is incomplete.
+3. Verify the numeric pseudonymization secret version for the recovery window.
+   Reapply erasures and access restrictions. Reconfirm interrupted requests
+   through an authorized reviewer. Never restore access to facilitate a retry.
+4. Check for surviving personal records across the table groups above,
+   including embeddings, invitation references, quota receipts, export rows,
+   watch data, chat artifacts and workflow history. Reconcile replication
+   tombstones and downstream backups separately where applicable.
+5. Invalidate stale approvals and bookings. Pause ambiguous goals and
+   reconcile dispatch jobs, receipts and pending erasure state. Never infer
+   fresh consent from restored records.
+6. Require denial for erased identities and verify that peer and unrelated
+   tenant data survived. Record recovery time and data loss against the
+   approved targets. Obtain independent sign-off before any cutover.
+
+See [identity](IDENTITY.md), [reporting](REPORTING.md) and
+[workflow recovery](PERSISTENT_TASKS.md) for related controls.

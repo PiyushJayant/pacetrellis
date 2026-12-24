@@ -1,6 +1,18 @@
-# Shared tenant allowance
+# Turn limits and shared tenant allowance
 
-The root agent and four specialists use [request-local checks](../productivity_intelligence/context_policy.py) before [shared admission](../productivity_intelligence/tenant_quota.py). This keeps the existing limits on elapsed time, model calls, estimated cost, tokens, 24 tools and two identical reads per request. Authenticated runs require a successful private Toolbox reservation. A development run with authentication disabled uses only the request limits.
+The orchestrator and four specialists apply [request limits](../productivity_intelligence/context_policy.py) before [shared admission](../productivity_intelligence/tenant_quota.py). Authenticated runs require a successful private Toolbox reservation. Local development with authentication disabled uses only the request limits.
+
+## Per-turn limits
+
+| Control | Default and behavior |
+|---|---|
+| `AGENT_MAX_MODEL_CALLS` | 12 model attempts. |
+| `AGENT_MAX_ELAPSED_SECONDS` | 120 seconds. The remaining allowance limits each model request timeout. |
+| `AGENT_MAX_TOTAL_TOKENS` | 65,536 tokens. This also sets the shared hold for each model attempt. |
+| `AGENT_MAX_COST_USD` | Optional cost estimate. Configure both `MODEL_INPUT_USD_PER_MILLION` and `MODEL_OUTPUT_USD_PER_MILLION` for cost accounting. |
+| Tool and repeat limits | 24 tool reservations. A third identical recognized read stops the turn and blocks later calls and proposals. |
+
+See [runtime configuration](../productivity_intelligence/config.py) for overrides and [evaluation](EVALUATION.md) for the fixed comparison profile.
 
 After shared admission, the callback checks elapsed time, token and cost totals and any concurrent stop again. It does not count the call twice. An intercepted tool consumes its attempt. A model intercepted before dispatch consumes its attempt and settles the unused token hold at zero. Uncertain outcomes retain the full hold. The SDK gets a single HTTP attempt with a timeout capped by the remaining turn allowance. This limits transport waits and avoids hidden retries. It is not proof of a provider-side cancellation or a wall-clock limit for a continuously active stream.
 
@@ -20,7 +32,3 @@ The specialist context window must contain a real user message when compacted. W
 | Late usage and deletion | A late report must identify an existing model reservation for the same tenant and active subject. The original UTC date and next seven UTC dates are eligible. Older reports fail even before physical cleanup. New admissions retire up to 16 expired receipts and 16 empty old buckets. Membership erasure cascades to receipts and leaves tenant totals in force. |
 
 The shared guard covers ADK calls and tool attempts. It cannot prevent provider-side retries, cap a response already in flight, infer missing provider totals after a process crash, or measure unrelated embedding and database charges. Never treat the allowance as a provider billing guarantee. Review actual model usage, workload size, contention and cancellation rates in a separately authorized environment.
-
-## Local verification
-
-[Callback tests](../tests/test_quota_callbacks.py) exercise an offline ADK model, denied tool effects, retries, cancellation and late same-agent reports. [PostgreSQL tests](../tests/test_quota_postgres.py) use two independent processes and subjects for the last unit, then check role grants, cumulative settlement, tenant isolation, erasure and expiry. The [agent registration checks](../tests/test_model_budget.py) require both guard layers ahead of mutation and booking callbacks. See [Phase 2 AI quality and limits](PHASE_2_AI_QUALITY_LIMITS.md) for the offline review record, token contention, UTC day rollover and interrupted-stream checks.

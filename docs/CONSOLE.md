@@ -1,0 +1,98 @@
+# Console and user journey
+
+The [console](../productivity_intelligence/console/index.html) at `/console`
+uses [same-origin requests](../productivity_intelligence/console/console.js).
+Keep production ingress closed while GCP is suspended. The [identity guide](IDENTITY.md)
+describes sign-in, invitations and the separate service and user credentials.
+
+## Using the console
+
+1. Sign in to the intended tenant. A rejected refresh or expired session
+   requires sign-in again. Sign-out clears in-memory credentials, timers,
+   requests and displayed state. It does not revoke all provider sessions.
+2. Choose existing task IDs in the order you want the workflow to use them.
+   Review the outcome and deadline. The deadline label identifies the browser's
+   IANA zone. If it changes, review the deadline again. Correct skipped local
+   times before continuing.
+3. Launch the goal and review remaining tasks and calendar conflicts.
+   A study preview leaves the calendar unchanged. Check the proposed time,
+   duration and zone, then find the matching pending proposal in the inbox.
+4. Inspect each proposal before deciding. Confirm only the displayed slot,
+   task IDs and status. For legacy events, supply the timezone and UTC offset
+   and confirm the exact version. If another tab has already acted, refresh
+   the inbox. Never approve a substituted or malformed pending item.
+5. Review the final answer after streaming completes. An interruption or
+   invalid answer can follow a committed action. Check the current state
+   before retrying. The console retains the key for an unverified operation
+   during the session. Keep the same payload and key for that retry.
+
+See [workflow recovery](PERSISTENT_TASKS.md), [consent and scheduling](PERSISTENT_RUNTIME.md)
+and [reporting](REPORTING.md) for the underlying API contracts.
+
+## Session and retry behavior
+
+- `GET /api/console/overview` returns up to 100 owner-scoped goals. The
+  task picker reads 20 open tasks per page from `GET /api/console/tasks`
+  with `before_id`. Legacy events load only on explicit review.
+- The browser keeps tokens in page memory. Within 30 seconds of expiry,
+  the next request first calls `POST /auth/refresh` and checks tenant and
+  subject. A rejected identity or sign-out clears the workspace. An aborted
+  request can still have committed.
+- Use **Send** or **Ctrl/⌘ + Enter** to start a turn. The browser creates
+  the chat session under the authenticated user and sends `POST /run_sse`.
+  It limits the stream to 120 seconds and 1 MiB, then refreshes the inbox
+  after a complete answer. A progress marker after an earlier answer requires
+  a fresh final answer. If the stream ends there, the console keeps the draft
+  and retry key and displays an interruption. The operation key protects supported creates.
+  A repeated turn can still consume model usage.
+- Approval dialogs initially focus **Go back**. Closing sends no decision.
+  Check that the returned ID, action and state match what was displayed.
+  A booking approval must return a positive event ID. A decline must leave
+  it empty. An identical retry in the same tab uses its prior key until a
+  receipt is verified. Other tabs have independent keys.
+
+## Browser and accessibility checks
+
+The [browser fixture](../tests/test_console_browser.py) uses sandboxed
+Chromium with synthetic routes. Check keyboard navigation, task selection
+across pages, competing approvals, malformed receipts, interrupted streams,
+token expiry and sign-out during a request. Include the authenticated HTTP
+response fixture so the rendered output also exercises the server's filter.
+This scope does not establish Firefox, WebKit, mobile or assistive-technology
+support.
+
+Errors take focus where a field can be corrected and use assertive alerts.
+Progress and completion use polite status announcements. Verify that invalid
+goals preserve input, invalid zones and offsets identify the offending field,
+and model or tool internals never appear in the final answer.
+
+## Authenticated journey and infrastructure smoke
+
+The [offline journey](../tests/test_learning_journey.py) exchanges synthetic
+credentials, checks `/auth/me`, replays lost task and note creation responses,
+retrieves context, reviews a goal and approves a proposed study booking.
+A model double exercises the real `/run` mutation callback. Task status must
+stay pending until approval. The federation double runs generated reporting
+SQL in disposable PostgreSQL to check caller isolation, synthetic exclusion
+and revocation, including replay of a captured query.
+
+[Infrastructure smoke](../setup/smoke_test.py) performs direct Toolbox writes
+and queries synthetic activity through federation. It is a live operation
+and remains locked under Phase 11.
+
+The conversation check requires the expected tool call, its matching result
+and a separate final model answer. The note title must match the run in
+the retrieved rows and the answer must include its marker. The analytics
+result must be scoped to the caller. Intermediate text, hidden thoughts
+and truncated output cannot prove success. Offline fixtures cover these checks.
+
+The smoke test registers a unique title or session ID before sending each write.
+If a creation reply is lost, only one exact title match in a caller-scoped
+lookup permits deletion. Missing or ambiguous matches leave cleanup unconfirmed.
+Require exactly one matching positive ID in update, readback and delete results.
+Check distinct completion and deletion activity for the same synthetic task,
+tenant and subject. An empty list can indicate revoked access or pagination. It cannot prove
+absence. A lost session creation response still triggers cleanup of the
+run-specific URL. An explicit HTTP 409 conflict fails the smoke and preserves
+the pre-existing session. Unknown cleanup fails the run, retains the sanitized primary
+error and suppresses the success marker.

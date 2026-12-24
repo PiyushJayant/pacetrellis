@@ -26,7 +26,8 @@ REGION=nowhere AR_REPO=repo ASSISTANT_SERVICE_NAME=assistant TOOLBOX_SERVICE_NAM
 MIGRATION_JOB_NAME=migration
 PYTHON_BIN=python_stub BQ_BIN=bq ANALYTICS_BACKEND=federated
 DATASTREAM_STREAM=fake DATASTREAM_LOCATION=nowhere
-export SMOKE_ID_TOKEN=synthetic
+export SMOKE_ID_TOKEN=synthetic ASSISTANT_INVOKER_TOKEN=private
+verify_operation() { :; }
 require_command() { :; }
 validate_config() { :; }
 preflight() { echo preflight >>calls; exit 91; }
@@ -34,6 +35,7 @@ preflight_project_access() { echo project-access >>calls; exit 92; }
 gcloud() {
   echo "gcloud $1" >>calls
   if printenv SMOKE_ID_TOKEN >/dev/null; then exit 90; fi
+  if printenv ASSISTANT_INVOKER_TOKEN >/dev/null; then exit 90; fi
   case "$1" in
     billing) echo "${BILLING_RESULT:-true}"; return "${BILLING_RC:-0}" ;;
     config) echo "${ACTIVE_PROJECT:-test-project}"; return "${CONFIG_RC:-0}" ;;
@@ -170,7 +172,11 @@ def test_plan_paths_remain_offline(tmp_path, name, args):
 
 @pytest.mark.parametrize("action", ["suspend", "cost-status"])
 def test_shutdown_and_cost_inspection_still_require_project_access(tmp_path, action):
-    result, calls = invoke(tmp_path, "setup/deploy.sh", action, "ENABLE_BILLABLE_PHASE=false")
+    result, calls = invoke(
+        tmp_path, "setup/deploy.sh", action,
+        "ENABLE_BILLABLE_PHASE=false ENVIRONMENT=production COST_PROFILE=lean\n"
+        "validate_config() { exit 99; }",
+    )
     assert result.returncode == 92 and calls == ["project-access"]
 
 
@@ -190,7 +196,9 @@ def test_shutdown_fails_closed_on_failed_project_lookup_with_stdout(tmp_path):
     "APPROVED_JOB_SCOPE=test-project/privacy/retention", "CLOUD_RUN_JOB=privacy",
     "CLOUD_RUN_EXECUTION=privacy-1", "GITHUB_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "RELEASE_SHA=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "SMOKE_ID_TOKEN=forged",
-    "ASSISTANT_INVOKER_TOKEN=forged",
+    "ASSISTANT_INVOKER_TOKEN=forged", "STAGING_SMOKE_ID_TOKEN=forged", "PHASE5_TARGET=other",
+    "PHASE5_APPROVAL_SHA256=new", "ANALYTICS_OPERATION=promote", "ANALYTICS_APPROVAL_SHA256=new",
+    "CLEANUP_INVENTORY_SHA256=new", "LOAD_INVENTORY_SHA256=new",
 ])
 def test_configuration_cannot_issue_or_change_approval(tmp_path, assignment):
     block = COMMON[COMMON.index("phase5_scope=("):COMMON.index("unset phase5_scope")]
@@ -206,7 +214,7 @@ def test_configuration_cannot_issue_or_change_approval(tmp_path, assignment):
 
 @pytest.mark.parametrize("bad", ["", "missing", "unapproved", "percent", "run", "legacy"])
 def test_promotion_wrapper_checks_full_stage_shape_before_contact(tmp_path, bad):
-    for kind in ("change", "baseline", "load", "restore", "probe"):
+    for kind in ("change", "baseline", "load", "cleanup", "restore", "probe"):
         if bad != "missing" or kind != "load":
             (tmp_path / f"{kind}.json").write_text("{}")
     hashes = f"ROLLOUT_BASELINE_SHA256={'a' * 64} ROLLOUT_CHANGE_SHA256={'b' * 64}"
@@ -223,6 +231,36 @@ def test_promotion_wrapper_checks_full_stage_shape_before_contact(tmp_path, bad)
         assert result.returncode == 0, result.stderr
         assert calls[-1] == "child fixture/deploy.sh runtime-promote . 22 25 true " \
             "test-project runtime-promote"
+
+
+@pytest.mark.parametrize("environment,profile", [
+    ("production", "demo"), ("production", "lean"), ("demo", "production"),
+    ("staging", "production"), ("production", "staging"), ("staging", "lean"),
+    ("Production", "production"), ("STAGING", "staging"), ("production", "Production"),
+    ("Staging", "demo"), ("production ", "demo"),
+])
+def test_private_profile_mismatch_stops_before_provider(tmp_path, environment, profile):
+    validators = COMMON[COMMON.index("require_boolean() {"):COMMON.index("preflight() {")]
+    result, calls = invoke(
+        tmp_path, "setup/phase5.sh", "provision",
+        validators + f"\nENVIRONMENT='{environment}' COST_PROFILE={profile}",
+    )
+    assert result.returncode and "ENVIRONMENT and COST_PROFILE" in result.stderr
+    assert not calls
+
+
+@pytest.mark.parametrize("environment,profile", [
+    ("production", "production"), ("staging", "staging"), ("demo", "demo"), ("demo", "lean"),
+])
+def test_matching_private_and_nonproduction_profiles(tmp_path, environment, profile):
+    start = COMMON.index("validate_release_profile() {")
+    check = COMMON[start:COMMON.index("validate_config() {")]
+    result, calls = invoke(
+        tmp_path, "setup/phase5.sh", "plan",
+        check + f"\nENVIRONMENT={environment} COST_PROFILE={profile}\nvalidate_release_profile",
+    )
+    assert result.returncode == 0, result.stderr
+    assert not any(command.startswith("gcloud ") for command in calls)
 
 
 @pytest.mark.parametrize("override", [
@@ -385,6 +423,7 @@ esac
         )
         assert result.returncode == 0, result.stderr
         steps = log.read_text().splitlines()
+        assert "ensure_bigquery_connection" not in steps
         assert steps.index("resume_alloydb") < steps.index("run_migration")
         assert ("promote" in steps) is expect_promote
         if mode == "full" and env_name == "production":
@@ -404,3 +443,190 @@ def test_emergency_suspend_fails_closed_when_network_denied(tmp_path):
     )
     assert result.returncode != 0
     assert calls == ["gcloud projects"]
+
+
+@pytest.mark.parametrize("failure", ["", "present", "denied", "interrupted", "public", "drift"])
+def test_private_bootstrap_requires_absence_and_readback(tmp_path, failure):
+    import sys
+
+    deploy = (ROOT / "setup/deploy.sh").read_text(encoding="utf-8")
+    definitions = deploy[deploy.index("production_release() {"):deploy.index(
+        'if [[ "${ACTION}" == "promote"'
+    )]
+    start = deploy.index("assistant_revision() {")
+    definitions += deploy[start:deploy.index("setup_analytics() {")]
+    script = r"""
+set -eo pipefail
+ACTION=bootstrap-assistant PROJECT_ID=test-project REGION=us-central1
+AUTH_MODE=identity_platform APP_MODE=full ENVIRONMENT=staging COST_PROFILE=staging
+ASSISTANT_MIN_INSTANCES=0 ASSISTANT_SERVICE_NAME=assistant TOOLBOX_SERVICE_NAME=toolbox
+IDENTITY_PLATFORM_WEB_API_KEY_SECRET=web-key
+secret_version() { echo 1; }
+candidate_target() {
+  if [[ "$failure" == drift ]]; then echo assistant-002; else echo assistant-001; fi
+}
+gcloud() {
+  echo "$1 $2 $3" >>calls
+  case "$1 $2 $3" in
+    "run services list")
+      if [[ "$failure" == denied ]]; then echo '[]'; return 1; fi
+      if [[ "$failure" == present ]]; then echo '[{"metadata":{"name":"assistant"}}]'
+      else echo '[]'; fi ;;
+    "run services describe")
+      if [[ "$4" == toolbox ]]; then echo https://toolbox.run.app
+      else
+        echo '{"metadata":{"name":"assistant","generation":3},
+          "status":{"observedGeneration":3,"conditions":[{"type":"Ready","status":"True"}],
+          "traffic":[
+          {"revisionName":"assistant-001","percent":100}]}}'
+      fi ;;
+    "run deploy assistant")
+      [[ "$*" == *"--no-allow-unauthenticated"* && "$*" == *"--invoker-iam-check"* &&
+         "$*" != *"--allow-unauthenticated"* && "$*" != *"--no-traffic"* ]] || exit 84
+      [[ "$failure" != interrupted ]] ;;
+    "run services get-iam-policy")
+      if [[ "$failure" == public ]]; then
+        echo '{"bindings":[{"role":"roles/run.invoker","members":["allUsers"]}]}'
+      else echo '{"bindings":[]}'; fi ;;
+    *) exit 90 ;;
+  esac
+}
+"""
+    env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "TEMP", "TMP") if k in os.environ}
+    result = subprocess.run(
+        [BASH, "--noprofile", "--norc", "-s"], timeout=30, capture_output=True, text=True,
+        input=script + definitions + "\nbootstrap_assistant\n", cwd=tmp_path,
+        env={**env, "failure": failure, "PYTHON_BIN": Path(sys.executable).as_posix(),
+             "SCRIPT_DIR": (ROOT / "setup").as_posix()},
+    )
+    assert (result.returncode == 0) == (not failure), result.stderr
+    steps = (tmp_path / "calls").read_text().splitlines()
+    assert steps.count("run deploy assistant") == int(failure not in {"present", "denied"})
+    assert ("[PRIVATE]" in result.stdout) == (not failure)
+    if failure == "interrupted":
+        assert "[PENDING]" in result.stderr and "run services get-iam-policy" not in steps
+
+
+@pytest.mark.parametrize("action", ["resume", "provision", "cleanup", "suspend", "cost-status"])
+def test_review_denial_has_zero_cli_calls(tmp_path, action):
+    entry = "deploy" if action in {"suspend", "cost-status"} else "phase5"
+    result, calls = invoke(
+        tmp_path, f"setup/{entry}.sh", action, "verify_operation() { return 1; }",
+    )
+    assert result.returncode and not calls
+
+
+@pytest.mark.parametrize("action", ["deploy", "full"])
+def test_reporting_approval_precedes_deployment(tmp_path, action):
+    result, calls = invoke(
+        tmp_path, "setup/deploy.sh", action,
+        f"PHASE5_APPROVED_ACTION={action} ANALYTICS_OPERATION=promote\n"
+        'python_stub() { echo "python $*" >>calls; return 1; }',
+    )
+    assert result.returncode and calls == ["python fixture/bigquery_setup.py --preflight-promotion"]
+
+
+@pytest.mark.parametrize("scenario", ["safe", "conflict", "reserved", "unpinned"])
+def test_rotation_is_a_separate_create_only_operation(tmp_path, scenario):
+    import sys
+
+    source = (ROOT / "setup/deploy.sh").read_text(encoding="utf-8")
+    start = source.index("ensure_bigquery_connection() (")
+    fn = source[start:source.index("assistant_revision() {")]
+    script = r"""
+set -euo pipefail
+PROJECT_ID=test-project REGION=test-region ALLOYDB_CLUSTER=cluster ALLOYDB_DATABASE=db
+ANALYTICS_ALLOYDB_INSTANCE=replica BIGQUERY_CONNECTION_ID=reporting_next
+ANALYTICS_CONNECTION_USER=reporting_next ANALYTICS_CONNECTION_SECRET=reporting-next
+ADMIN_DB_USER=postgres ALLOYDB_USER=app ANALYTICS_DB_USER=reader
+PRIVACY_DB_USER=privacy CDC_DB_USER=cdc
+ADMIN_DB_SECRET=admin APP_DB_SECRET=app ANALYTICS_DB_SECRET=reader
+PRIVACY_DB_SECRET=privacy CDC_DB_SECRET=cdc PSEUDONYMIZATION_SECRET=pseudo
+ANALYTICS_CONNECTION_SECRET_VERSION=4 ANALYTICS_OPERATION=shadow
+if [[ "$scenario" == reserved ]]; then ANALYTICS_CONNECTION_USER=postgres; fi
+if [[ "$scenario" == unpinned ]]; then ANALYTICS_CONNECTION_SECRET_VERSION=latest; fi
+gcloud() {
+  case "$1" in
+    secrets)
+      [[ "$4" == 4 && "$5" == --secret=reporting-next ]] || exit 82
+      echo read >>calls
+      printf fixture >"${7#--out-file=}" ;;
+    auth) echo synthetic ;;
+    projects) echo grant >>calls ;;
+    *) exit 83 ;;
+  esac
+}
+curl() {
+  [[ "$*" == *"-X POST"* && "$*" == *"connectionId=reporting_next"* &&
+     "$*" != *"synthetic"* && "$*" != *"PATCH"* ]] || exit 84
+  read -r header
+  [[ "$header" == "Authorization: Bearer synthetic" ]] || exit 85
+  echo create >>calls
+  [[ "$scenario" != conflict ]] || return 1
+  echo '{"configuration":{"authentication":{"serviceAccount":"test@demo.gserviceaccount.com"}}}'
+}
+"""
+    env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "TEMP", "TMP") if k in os.environ}
+    if os.name == "nt":
+        # Store Python can create a literal %SystemDrive% directory in the working
+        # directory without this setting. Keep the cleanup assertion strict.
+        env["SYSTEMDRIVE"] = Path(env["SYSTEMROOT"]).drive
+    result = subprocess.run(
+        [BASH, "--noprofile", "--norc", "-s"], timeout=30, capture_output=True, text=True,
+        input=script + fn + "\nensure_bigquery_connection\n", cwd=tmp_path,
+        env={**env, "scenario": scenario, "PYTHON_BIN": Path(sys.executable).as_posix(),
+             "TMPDIR": tmp_path.as_posix()},
+    )
+    assert (result.returncode == 0) == (scenario == "safe"), result.stderr
+    log = tmp_path / "calls"
+    expected = {"safe": ["read", "create", "grant"], "conflict": ["read", "create"]}
+    assert (log.read_text().splitlines() if log.exists() else []) == expected.get(scenario, [])
+    assert not [p for p in tmp_path.iterdir() if p != log]
+
+
+@pytest.mark.parametrize("stage", [True, False])
+def test_probe_forwards_only_its_own_credentials(tmp_path, stage):
+    action = "staging-probe" if stage else "runtime-probe"
+    result, calls = invoke(tmp_path, "setup/phase5.sh", action, r"""
+export STAGING_SMOKE_ID_TOKEN=staging-user STAGING_ASSISTANT_INVOKER_TOKEN=staging-invoker
+gcloud() {
+  if env | grep -qE '(SMOKE_ID_TOKEN|ASSISTANT_INVOKER_TOKEN)='; then exit 77; fi
+  echo "gcloud $1" >>calls
+  if [[ "$1" == billing ]]; then echo true; else echo test-project; fi
+}
+python_stub() {
+  if [[ "$3" == --check-evidence ]]; then
+    if env | grep -qE '(SMOKE_ID_TOKEN|ASSISTANT_INVOKER_TOKEN)='; then exit 80; fi
+    echo "check $2" >>calls
+    return 0
+  fi
+  if [[ "$2" == setup.staging_probe ]]; then
+    [[ "$(printenv STAGING_SMOKE_ID_TOKEN)" == staging-user ]]
+    [[ "$(printenv STAGING_ASSISTANT_INVOKER_TOKEN)" == staging-invoker ]]
+    if printenv SMOKE_ID_TOKEN || printenv ASSISTANT_INVOKER_TOKEN; then exit 78; fi
+  else
+    [[ "$2" == setup.runtime_probe ]]
+    [[ "$(printenv SMOKE_ID_TOKEN)" == synthetic ]]
+    [[ "$(printenv ASSISTANT_INVOKER_TOKEN)" == private ]]
+    if printenv STAGING_SMOKE_ID_TOKEN || printenv STAGING_ASSISTANT_INVOKER_TOKEN; then
+      exit 79
+    fi
+  fi
+  echo "$2" >>calls
+}
+""")
+    assert result.returncode == 0, result.stderr
+    module = "setup." + action.replace("-", "_")
+    assert calls == ["check " + module, "gcloud billing", "gcloud config", module]
+
+
+@pytest.mark.parametrize("missing", ["SMOKE_ID_TOKEN", "ASSISTANT_INVOKER_TOKEN"])
+def test_private_probe_missing_credential_has_no_provider_calls(tmp_path, missing):
+    result, calls = invoke(tmp_path, "setup/phase5.sh", "runtime-probe", f"unset {missing}")
+    assert result.returncode and not calls
+
+
+@pytest.mark.parametrize("action", ["runtime-probe", "staging-probe"])
+def test_unsafe_probe_destination_precedes_billing(tmp_path, action):
+    result, calls = invoke(tmp_path, "setup/phase5.sh", action, "python_stub() { return 2; }")
+    assert result.returncode == 2 and not calls

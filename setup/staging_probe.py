@@ -2,16 +2,13 @@
 
 from __future__ import annotations
 
-import argparse
-import json
 import os
 import re
 import time
 from datetime import UTC, datetime
-from pathlib import Path
 
 from setup.cloud_guard import BILLING_GATES, require_phase5
-from setup.runtime_probe import PATHS, _read, _shape
+from setup.runtime_probe import PATHS, _read, _shape, probe_cli
 
 STAGING_PROBE_VERSION = 1
 _PROJECT = re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]")
@@ -56,18 +53,19 @@ def staging_probe(execute: bool = False) -> dict:
         if (
             not _PROJECT.fullmatch(project)
             or staging_project != project
-            or (production_project and staging_project == production_project)
+            or not _PROJECT.fullmatch(production_project)
+            or staging_project == production_project
         ):
             raise ValueError()
         host = os.getenv("STAGING_ASSISTANT_HOST", "")
         production_host = os.getenv("PRODUCTION_ASSISTANT_HOST", "")
-        if not _HOST.fullmatch(host) or (production_host and host == production_host):
+        if not all(map(_HOST.fullmatch, (host, production_host))) or host == production_host:
             raise ValueError()
         token = os.environ["STAGING_SMOKE_ID_TOKEN"]
         if not _TOKEN.fullmatch(token):
             raise ValueError()
         invoker_token = os.getenv("STAGING_ASSISTANT_INVOKER_TOKEN", "")
-        if invoker_token and not _TOKEN.fullmatch(invoker_token):
+        if not _TOKEN.fullmatch(invoker_token) or invoker_token == token:
             raise ValueError()
         limit = int(os.environ["MONITORING_P95_LATENCY_MS"])
         if not 0 < limit <= 5000:
@@ -96,17 +94,7 @@ def staging_probe(execute: bool = False) -> dict:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--execute", action="store_true")
-    parser.add_argument("--evidence", type=Path)
-    args = parser.parse_args()
-    result = staging_probe(args.execute)
-    output = json.dumps(result, sort_keys=True, indent=2) + "\n"
-    if args.evidence:
-        args.evidence.write_text(output, encoding="utf-8")
-    print(output, end="")
-    if args.execute and not result["passed"]:
-        raise SystemExit(1)
+    probe_cli(staging_probe, "staging-probe.json", __doc__)
 
 
 if __name__ == "__main__":

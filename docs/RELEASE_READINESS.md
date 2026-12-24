@@ -1,282 +1,91 @@
 # Release readiness
 
-[Phase 0 release baseline](PHASE_0_BASELINE.md) records the merged inputs, warning triage, migration history and offline acceptance decision.
+**Phase 10 · OFFLINE-QUALIFIED / LIVE-UNVERIFIED.** Under the [single-maintainer process](IMPLEMENTATION_PHASES.md#single-maintainer-review-for-pr-15), the sole maintainer authorized offline review and merge of [PR #15](https://github.com/PiyushJayant/productivity-intelligence-platform/pull/15) into `master`. The local checks and cleanup passed. This decision carries no independent sign-off.
 
-## Phase 10 release, rollback and shutdown rehearsal · 23 December 2026
+**Phase 11 is locked.** Keep GCP services suspended and billing disabled. The offline checks involved no GCP access, hosted workflow, deployment or billing change. Live state remains unverified. [Entry to Phase 11](IMPLEMENTATION_PHASES.md#phase-11-all-billable-and-live-operations) requires independent review of the exact candidate and separate authorization for each live action.
 
-**HOLD pending independent review and sign-off (do not mark `OFFLINE-QUALIFIED / LIVE-UNVERIFIED` until reviewers sign).** Branched `codex/phase-10-release-rollback-shutdown` from merged `master` (`3b5c0ec`, [PR #13](https://github.com/PiyushJayant/productivity-intelligence-platform/pull/13)). Rewrote failure handling in [cleanup_all.sh](../cleanup/cleanup_all.sh) (removed blanket `2>/dev/null || true`, added explicit full-teardown-only warning, `run_delete()`/`run_list()`/`verify_absent()`/`is_not_found()` helpers, optional dispatch teardown/readback, full post-delete absence readback, and nonzero exit on any failed or uncertain outcome) and added [test_cleanup_all.py](../tests/test_cleanup_all.py) (5 tests). Documented separate bootstrap vs upgrade paths, release/evidence binding, independent operator deadline/escalation (explaining why `full` auto-suspension is insufficient), and CI-coverage gaps (`pip-audit` covers only `requirements.txt`; CI inspects 2 of 4 Docker images) in [PHASE_10_RELEASE_SHUTDOWN.md](PHASE_10_RELEASE_SHUTDOWN.md). Migrations 0001–0038 remain unchanged. On isolated Python 3.11.18 with disposable PostgreSQL 16.16 (`127.0.0.1:42917`, `pid=176107`) and sandboxed Google Chrome: `pip check`, `setup.verify_environment`, Ruff, mypy (81 files), **525/525 targeted Phase 10 tests** (1 expected `StarletteDeprecationWarning`, 54.02s), `evaluate_contracts` (22 cases), `phase3_validate` (38 migrations, `cloud_accessed=False`), `runtime_probe` (plan mode, `passed=False`, `cloud_accessed=False`), `staging_probe` (plan mode, `promotion_eligible=False`, `cloud_accessed=False`), YAML (8/8), ShellCheck/`bash -n` (9/9), `node --check`, `git diff --check` and `gitleaks` (92 commits, no leaks) passed. Local Docker image cache was empty and egress was blocked, so local 4-image rebuild/inspection and live `pip-audit` DB queries were unavailable offline (flagged for CI and Phase 11.1). Full suite runs in PR #14 CI. All GCP services remain suspended; **Phase 11 remains LOCKED**.
+## Offline candidate
 
-## Phase 9 monitoring, performance and evidence · 23 December 2026
+Reviewed on 24 December 2026 UTC against `master` at `096d89460dd961472e9f53edec87ef13ae40ffcd`. The clean candidate is `851abc5fdce63bb32d6d4d48ab1d95f2cd78fe6e`, Git tree `bdf28cfa3f444d9a2c129ce99c22e2c34ebfd0cc`. The only file updated after the full run is this evidence page. The merge must preserve the reviewed PR tree.
 
-**HOLD pending independent review and sign-off.** Branched `codex/phase-9-monitoring-evidence` from merged `master` (`6dee774`, [PR #12](https://github.com/PiyushJayant/productivity-intelligence-platform/pull/12)). Fixed subprocess token stripping in [observability_inventory.py](../setup/observability_inventory.py#L142-L145) and [monitoring_apply.py](../setup/monitoring_apply.py#L41-L44) to drop `ASSISTANT_INVOKER_TOKEN` alongside `SMOKE_ID_TOKEN` (matching [runtime_probe.py](../setup/runtime_probe.py#L53-L56)); kept [runtime_probe.py](../setup/runtime_probe.py) untouched; and added non-promotable [staging_probe.py](../setup/staging_probe.py) (`environment="staging"`, `evidence_type="staging_runtime_probe"`, `promotion_eligible=False`, reusing `runtime_probe.PATHS`, `_read`, and `_shape` with distinct staging identity/target and production collision checks). Added [test_staging_probe.py](../tests/test_staging_probe.py) (proving `runtime_release._probe` rejects staging output even with copied release metadata) plus cross-path redaction and token-stripping tests in [test_inventory_drift.py](../tests/test_inventory_drift.py), [test_monitoring_apply.py](../tests/test_monitoring_apply.py), and [test_observability.py](../tests/test_observability.py). Documented the alert/redaction audit (noting missing dedicated alert policies for tenant-quota/model-budget exhaustion, privacy job failures, and stalled queue age), evidence-class matrix, owner-scoped fixture inventory template, load profiles, cleanup manifest, and unpopulated Phase 11 measurement worksheet in [PHASE_9_MONITORING_EVIDENCE.md](PHASE_9_MONITORING_EVIDENCE.md). Migrations 0001–0038 remain unchanged. On isolated Python 3.11.18 with disposable PostgreSQL 16.16 (`127.0.0.1:47179`, `pid=169703`): `pip check`, `setup.verify_environment`, Ruff, mypy (81 files), **474/474 targeted Phase 9 tests** (4 expected warnings, 18.63s), `evaluate_contracts` (22 cases), `phase3_validate` (38 migrations, `cloud_accessed=False`), `runtime_probe` (plan mode, `passed=False`, `cloud_accessed=False`), `staging_probe` (plan mode, `promotion_eligible=False`, `cloud_accessed=False`), YAML (8/8), ShellCheck/`bash -n` (9/9), `node --check`, `git diff --check` and `gitleaks` (91 commits, no leaks) passed. Full suite runs in PR #13 CI. All GCP services remain suspended, no local run is claimed as real load or alert delivery, and Phase 10 has not started.
-
-## Phase 8 console and complete user journey · 23 December 2026
-
-**HOLD pending independent review and sign-off.** Branched `codex/phase-8-console-journey` from merged `master` (`4973f44`, [PR #11](https://github.com/PiyushJayant/productivity-intelligence-platform/pull/11)). Hardened [smoke_test.py](../setup/smoke_test.py) (`_require`, `_sanitize_error`, replaced 7 `assert` and 2 `AssertionError` statements, added non-empty row checks, forwarded `**invoker_kwargs` to `verify_chat_tool_completion(...)`, separated `primary_error`/`cleanup_errors`, omitted `[OK]` unless both succeed, reported uncleaned partial writes, and sanitized non-exit/non-interrupt primary errors with `from None`) and replaced the release-critical `assert` in [load_test.py](../setup/load_test.py#L272-L273); migrations 0001–0038 remain unchanged. Added [test_smoke_optimization.py](../tests/test_smoke_optimization.py) (6 tests), `test_error_focus_and_live_status_announcements` in [test_console_browser.py](../tests/test_console_browser.py#L708-L731) (13 Chrome scenarios total), and `test_complete_authenticated_journey_and_report_separation` in [test_learning_journey.py](../tests/test_learning_journey.py) (with a `threading.Lock` in `bind_tools` for concurrent `review_api` calls, verifying `/auth/me` through approval-gated completion, federated `personal_v1:Asia/Kolkata` report exclusion of `is_synthetic=true`, and peer/cross-tenant/revoked denials). Recorded 4 existing accessibility defects, browser support limits (Firefox/Safari/mobile WebKit unverified pending Phase 11.4), and remaining non-smoke `assert` lines (`common.sh:292,316,543`, `evaluation.py:298`, `resilience.py:37`) in [PHASE_8_CONSOLE_JOURNEY.md](PHASE_8_CONSOLE_JOURNEY.md). On isolated Python 3.11.18 with disposable PostgreSQL 16.16 (`127.0.0.1:45341`, `pid=157486`) and sandboxed Google Chrome: `pip check`, `setup.verify_environment`, Ruff, mypy (80 files), **171/171 targeted Phase 8 tests** (8 expected warnings, 40.33s), `evaluate_contracts` (22 cases), `phase3_validate` (38 migrations, `cloud_accessed=False`), `runtime_probe` (plan mode, `passed=False`, `cloud_accessed=False`), YAML (8/8), ShellCheck/`bash -n` (9/9), `node --check`, `git diff --check` and `gitleaks` (90 commits, no leaks) passed. Full suite runs in PR #12 CI. All GCP services remain suspended, and Phase 9 has not started.
-
-## Phase 7 consent, scheduling and calendar accuracy · 23 December 2026
-
-**HOLD pending independent review and sign-off.** Branched `codex/phase-7-consent-calendar` from merged `master` (`6625e21`, [PR #10](https://github.com/PiyushJayant/productivity-intelligence-platform/pull/10)). Audit of [action_api.py](../productivity_intelligence/action_api.py), [learning_api.py](../productivity_intelligence/learning_api.py), [booking_api.py](../productivity_intelligence/booking_api.py), [0017_action_approvals.sql](../setup/migrations/0017_action_approvals.sql), [0034_calendar_provenance.sql](../setup/migrations/0034_calendar_provenance.sql) and [0037_calendar_review.sql](../setup/migrations/0037_calendar_review.sql) found zero production defects; migrations 0001–0038 remain unchanged. Added regression coverage in [test_action_approvals_postgres.py](../tests/test_action_approvals_postgres.py) (5-minute expiry bounds, task edit-then-undo invalidation, competing `approve`-vs-`decline` race), [test_action_api.py](../tests/test_action_api.py) (explicit chat-only `confirmation="APPROVE"` rejections), [test_booking_postgres.py](../tests/test_booking_postgres.py) (competing `approve`-vs-`decline` race and cross-tenant legacy isolation) and [test_learning_postgres.py](../tests/test_learning_postgres.py) (window-scoped read-only `unresolved_calendar` gating). See [PHASE_7_CONSENT_CALENDAR.md](PHASE_7_CONSENT_CALENDAR.md). On isolated Python 3.11.18 with disposable PostgreSQL 16.16 (`127.0.0.1:51903`, `pid=138498`): `pip check`, `setup.verify_environment`, Ruff, mypy (80 files), **81/81 targeted Phase 7 tests** (4 expected warnings, 44.15s), `evaluate_contracts` (22 cases), `phase3_validate` (38 migrations, `cloud_accessed=False`), `runtime_probe` (plan mode, `passed=False`, `cloud_accessed=False`), YAML (8/8), ShellCheck/`bash -n` (9/9), `node --check`, `git diff --check` and `gitleaks` (89 commits, no leaks) passed. Full suite runs in PR #11 CI. All GCP services remain suspended, and Phase 8 has not started.
-
-## Phase 6 sessions, memory and write recovery · 23 December 2026
-
-**HOLD pending independent review and sign-off.** Branched `codex/phase-6-sessions-recovery` from merged `master` (`20ff051`, [PR #9](https://github.com/PiyushJayant/productivity-intelligence-platform/pull/9)). Audit of [session_store.py](../productivity_intelligence/session_store.py), [artifact_store.py](../productivity_intelligence/artifact_store.py), [0026_session_pages.sql](../setup/migrations/0026_session_pages.sql), [0028_create_receipts.sql](../setup/migrations/0028_create_receipts.sql), [0032_bulk_creates.sql](../setup/migrations/0032_bulk_creates.sql), [0035_chat_retention.sql](../setup/migrations/0035_chat_retention.sql) and [0038_session_summaries.sql](../setup/migrations/0038_session_summaries.sql) found zero production defects; migrations 0001–0038 remain unchanged. Updated the `POST /api/creations` HTTP `503` detail in [action_api.py](../productivity_intelligence/action_api.py#L135-L140) to specify the 720-hour retry window and post-expiry reconciliation requirement, and added five PostgreSQL 16 regression tests across [test_session_postgres.py](../tests/test_session_postgres.py) (expired-session younger artifacts, cross-account isolation, two-connection append race, 256-event ceiling), [test_create_receipts_postgres.py](../tests/test_create_receipts_postgres.py) (720h expiry boundary, post-expiry duplicate risk, revocation denial) and [test_bulk_creates.py](../tests/test_bulk_creates.py) (mid-batch `google_ml.embedding` rollback, SQL/HTTP revoked replay denial, batch expiry boundary). See [PHASE_6_SESSIONS_RECOVERY.md](PHASE_6_SESSIONS_RECOVERY.md). On isolated Python 3.11.18 with disposable PostgreSQL 16.16 (`127.0.0.1:43357`, `pid=134531`): `pip check`, `setup.verify_environment`, Ruff, mypy (80 files), **86/86 targeted Phase 6 tests** (1 expected `StarletteDeprecationWarning`, 125.92s), `evaluate_contracts` (22 cases), `phase3_validate` (38 migrations, `cloud_accessed=False`), `runtime_probe` (plan mode, `passed=False`, `cloud_accessed=False`), YAML (8/8), ShellCheck/`bash -n` (9/9), `node --check`, `git diff --check` and `gitleaks` (88 commits, no leaks) passed. Full suite runs in PR #10 CI. All GCP services remain suspended, and Phase 7 has not started.
-
-## Phase 5 offline authorization controls · 23 December 2026
-
-**HOLD pending independent review and sign-off.** Branched `codex/phase-5-auth-controls` from merged `master` (`19611d8`, [PR #8](https://github.com/PiyushJayant/productivity-intelligence-platform/pull/8)). Hardened [phase5.sh](../setup/phase5.sh) to run `validate_config` inside `require_phase5_acknowledgement()` after local billing-flag checks and before any CLI lookup (removing duplicate post-lookup calls on `cdc-status`, `runtime-promote`, and `runtime-probe`); expanded `phase5_scope` in [common.sh](../setup/common.sh) to 13 protected variables (adding `APPROVED_JOB_SCOPE`, `CLOUD_RUN_JOB`, `CLOUD_RUN_EXECUTION`, `GITHUB_SHA`, `RELEASE_SHA`, `SMOKE_ID_TOKEN`, and `ASSISTANT_INVOKER_TOKEN`) and aligned `PROJECT_ID` grammar with [cloud_guard.py](../setup/cloud_guard.py) and [job_guard.py](../setup/job_guard.py); and rejected empty `PHASE5_APPROVED_ACTION` in [cloud_guard.py](../setup/cloud_guard.py). Reviewed `.github/workflows/phase5-cloud-validation.yml` as source only (unchanged, never dispatched). Expanded offline denial and side-effect tests in [test_operator_gates.py](../tests/test_operator_gates.py), [test_phase5_shell.py](../tests/test_phase5_shell.py), [test_job_guard.py](../tests/test_job_guard.py), [test_cloud_workflow.py](../tests/test_cloud_workflow.py), and [test_phase0_release.py](../tests/test_phase0_release.py), and documented the full 5.1 matrix in [PHASE_5_AUTH_CONTROLS.md](PHASE_5_AUTH_CONTROLS.md). On isolated Python 3.11.18 (`PYTHON_DOTENV_DISABLED=1`, suspension flags set, blackholed proxy/metadata): `pip check`, `setup.verify_environment`, Ruff, mypy (80 files), **634/634 targeted Phase 5 tests** (0 warnings, 21.72s), `evaluate_contracts` (22 cases), `phase3_validate` (38 migrations, `cloud_accessed=False`), `runtime_probe` (plan mode, `passed=False`, `cloud_accessed=False`), YAML (8/8), ShellCheck/`bash -n` (9/9), `node --check`, `git diff --check`, and `gitleaks` (87 commits, no leaks) passed. Full suite runs in PR #9 CI. All GCP services remain suspended; authorization switch stays off, and Phase 6 has not started.
-
-## Phase 4B reporting correctness and CDC lock · 23 December 2026
-
-**HOLD pending independent review and sign-off.** Branched `codex/phase-4b-reporting-cdc-lock` from merged `master` (`a50b5ff`, [PR #7](https://github.com/PiyushJayant/productivity-intelligence-platform/pull/7)). Fixed [evaluate_cdc_trigger.py](../setup/evaluate_cdc_trigger.py) (`schema_version=3`: mandatory `sample_count >= 100`, 7 sustained days required for all 5 hard triggers including `p99_sustained`, finite typed numbers, ordered percentiles `p99 >= p95`, source/window binding, freshness, strict JSON and independent review); hardened [datastream_setup.sh](../setup/datastream_setup.sh) (`describe_or_absent()` distinguishes confirmed `NOT_FOUND` from failed inspection, sets ownership only after create + readback, keeps `cdc-cleanup` guarded by `db_objects_owned=true`, and fixes script-scoped `EXIT` trap variables under `set -u`); and extended [bigquery_setup.py](../setup/bigquery_setup.py) with isolated `candidate_procedure_id` shadow installs, `snapshot_dir` prior DDL/SHA-256 capture and verified `rollback_routine()` rejecting unscoped views. Added Phase 4B.1–4B.4 regression tests in [test_cdc_contract.py](../tests/test_cdc_contract.py), [test_enterprise_phases.py](../tests/test_enterprise_phases.py), [test_bigquery_setup.py](../tests/test_bigquery_setup.py) and [test_analytics_tools.py](../tests/test_analytics_tools.py), and documented the staged analytics-credential rollover in [PHASE_4B_REPORTING_CDC_LOCK.md](PHASE_4B_REPORTING_CDC_LOCK.md). On Python 3.11.18 with disposable PostgreSQL 16.16 (`127.0.0.1:46209`, `pid=112473`): `pip check`, `setup.verify_environment`, Ruff, mypy (80 files), **400/400 targeted Phase 4B tests** (0 warnings, 9.55s), `evaluate_contracts.py` (22 cases), `phase3_validate` (38 migrations, `cloud_accessed=false`), `runtime_probe` (plan mode), YAML (8/8), ShellCheck/`bash -n` (9/9) and `node --check` passed. Full suite runs in PR #8 CI. All GCP services remain suspended; zero Datastream, publication, slot or CDC connectivity exists, and Phase 5 has not started.
-
-## Phase 4A privacy maintenance and recovery · 23 December 2026
-
-**HOLD pending independent review and sign-off.** Branched `codex/phase-4a-privacy-maintenance` from merged `master` (`8d49acc`, [PR #6](https://github.com/PiyushJayant/productivity-intelligence-platform/pull/6)). Audit of [privacy_job.py](../setup/privacy_job.py), [tokenization.py](../productivity_intelligence/tokenization.py), [0008_membership_policy.sql](../setup/migrations/0008_membership_policy.sql), [0024_revoked_erasure.sql](../setup/migrations/0024_revoked_erasure.sql), [0025_bounded_retention.sql](../setup/migrations/0025_bounded_retention.sql), [0033_privacy_maintenance.sql](../setup/migrations/0033_privacy_maintenance.sql) and [0035_chat_retention.sql](../setup/migrations/0035_chat_retention.sql) found zero production code defects. Added two PostgreSQL regression tests in [test_privacy_maintenance_postgres.py](../tests/test_privacy_maintenance_postgres.py) (28-table multi-tenant erasure cascade including `notes.embedding`, `analytics_export_events` and `membership_invitations` as actor and target, plus harmless maintenance replay preserving live preferences, younger artifacts and parent-last quota cleanup) and documented the full retention matrix, subject-token key-version policy and out-of-place restore reconciliation checklist in [PHASE_4A_PRIVACY_MAINTENANCE.md](PHASE_4A_PRIVACY_MAINTENANCE.md). On Python 3.11.18 with disposable PostgreSQL 16.16: `pip check`, `setup.verify_environment`, Ruff, mypy (80 files), **60/60 targeted Phase 4A tests** (1 warning, 70.84s), `evaluate_contracts.py` (22 cases), `phase3_validate` (38 migrations, `cloud_accessed=false`), `runtime_probe` (plan mode), YAML (8/8), ShellCheck/`bash -n` (9/9) and `node --check` passed; the local full pytest attempt passed 96%+ with zero failures before hitting the command timeout (full suite runs in PR #7 CI). All GCP services remain suspended; live maintenance backlog, CDC tombstone and PITR restore reconciliation remain open under Phase 11.5, and Phase 4B has not started.
-
-## Phase 3 persistent workflows and private dispatch · 22 December 2026
-
-**HOLD pending independent review and sign-off.** Branched `codex/phase-3-workflows-dispatch` from merged `master` (`a46dfd5`, [PR #5](https://github.com/PiyushJayant/productivity-intelligence-platform/pull/5)). Tightened Cloud Run origin validation in [dispatch.py](../productivity_intelligence/dispatch.py#L34-L61) to match [dispatch_plan.py](../setup/dispatch_plan.py#L10); expanded [test_dispatch.py](../tests/test_dispatch.py) (malformed/colliding origins, strict OIDC claim denials on both `/internal/scan` and `/internal/work`, missing auth on `/internal/work`), [test_dispatch_postgres.py](../tests/test_dispatch_postgres.py) (explicit `42501` worker denials proving no approval/mutation authority, unbound/malformed/injected jobs, flat-goal `missing_task` and manual-vs-queued race without the worker, and `parallel-review/v1` end-to-end dispatch), and [test_dispatch_plan.py](../tests/test_dispatch_plan.py) (4 distinct service accounts, queue/schedule limits, database secret preconditions, IAM bindings and confirming `deploy.sh full` does not apply the worker plan); and completed the optional worker release and reversal runbook in [PHASE_3_WORKFLOWS_DISPATCH.md](PHASE_3_WORKFLOWS_DISPATCH.md). Full offline suite on Python 3.11.18 with disposable PostgreSQL 16.16 (`127.0.0.1:41775`, `pid=77620`) and sandboxed Chrome: **1,632 passed, 0 failed, 0 errors, 0 skips, 15 warnings, 93% coverage** (3,935 statements, 286 missed). All GCP services remain suspended; live `DISPATCH_DB_USER`, OIDC forwarding, cross-Toolbox denial, Cloud Tasks throttling and drain rehearsal remain open under Phase 11.5, and Phase 4A has not started.
-
-## Phase 2 AI behavior, response quality and usage limits · 22 December 2026
-
-**HOLD pending independent review and sign-off.** Branched `codex/phase-2-ai-quality-limits` from merged `master` (`6440405`, [PR #4](https://github.com/PiyushJayant/productivity-intelligence-platform/pull/4)). Extended [response_validation.py](../productivity_intelligence/response_validation.py) to catch raw Python tracebacks, `Authorization`/`X-Serverless-Authorization` headers, internal runtime IDs and DB error internals; added `build_redacted_capture()` in [evaluation.py](../productivity_intelligence/evaluation.py) and optional `--redacted-out` in [evaluate_contracts.py](../setup/evaluate_contracts.py); and added regression coverage for empty/dependency-failure/unsupported responses, redacted captures, interrupted streams retaining the full token hold, two-process last-token contention and UTC day rollover. Full offline suite on Python 3.11.18 with disposable PostgreSQL 16.16 (`127.0.0.1:55435`, `pid=63462`) and sandboxed Chrome: **1,619 passed, 0 failed, 0 errors, 0 skips, 15 warnings, 93% coverage** (3,934 statements, 286 missed). See [PHASE_2_AI_QUALITY_LIMITS.md](PHASE_2_AI_QUALITY_LIMITS.md). Live accuracy and spend remain unknown (Phase 11.4); all GCP services remain suspended and Phase 3 has not started.
-
-## Phase 1 identity, tenancy and permissions · 22 December 2026
-
-**HOLD pending independent review and sign-off.** Branched `codex/phase-1-identity-tenancy` from merged `master` (`83edfa9`, [PR #3](https://github.com/PiyushJayant/productivity-intelligence-platform/pull/3)). Enforced `IDENTITY_PLATFORM_WEB_API_KEY_SECRET` (Secret Manager name, pinned numeric version) in production full `identity_platform` mode, validated HTTPS non-userinfo `IDENTITY_BEFORE_CREATE_URL` in [common.sh](../setup/common.sh) for controlled registration, added `ASSISTANT_SA` `roles/secretmanager.secretAccessor` for that secret in [provision.sh](../setup/provision.sh), authenticated private production `/healthz`, `/health` and `/readyz` checks via `X-Serverless-Authorization` over stdin in [deploy.sh](../setup/deploy.sh), and supported optional `X-Serverless-Authorization` alongside `Authorization` in [smoke_test.py](../setup/smoke_test.py) and [runtime_probe.py](../setup/runtime_probe.py). Full offline suite on Python 3.11.18 with disposable PostgreSQL 16.16 (`127.0.0.1:55434`, `pid=51011`) and sandboxed Chrome: **1,605 passed, 0 failed, 0 errors, 0 skips, 15 warnings, 93% coverage** (3,912 statements, 284 missed). See [PHASE_1_IDENTITY_ACCESS.md](PHASE_1_IDENTITY_ACCESS.md) for the credential map, SQL/IAM matrix, verification details and Phase 11.2 review flags. No GCP calls, credentials or remote workflows ran; live suspension remains unverified and Phase 2 has not started.
-
-## Phase 0 local acceptance rerun · 22 December 2026
-
-**HOLD pending independent review and sign-off.** On `codex/phase-0-release-baseline` at `cc3e2491b65fe9e8205cee67ab1ae3ab5c65e6c0` (unchanged source, pins and migrations 0001–0038), a complete Linux x86_64 Python 3.11.18 wheel cache (159 wheels) resolved the earlier blocked offline installation. All Phase 0 checks passed—including `pip check`, `setup.verify_environment`, Ruff, mypy (80 files), disposable PostgreSQL 16.16 with ownership verification, sandboxed Chrome, the full suite (**1,586 passed, 0 failed, 0 errors, 0 skips, 15 warnings, 93% coverage**), evaluation contracts (22 cases), offline Phase 3 evidence, plan-mode runtime probe (`passed=false`, `cloud_accessed=false`), ShellCheck, Bash/Node syntax, YAML (8 files), Markdown links (23 files), Gitleaks (history and working tree), `pip-audit` on runtime and migration requirements (0 known vulnerabilities) and all four local Docker image builds and offline inspections. See the [full rerun record, caveats and cleanup verification](PHASE_0_BASELINE.md#offline-acceptance-rerun--22-december-2026). No GCP calls, credentials or remote workflows ran; live suspension remains unverified and Phase 1 has not started.
-
-## Merged baseline through 0038 · 22 December 2026
-
-**Production on hold.** [Merge e50cfcd](https://github.com/PiyushJayant/productivity-intelligence-platform/commit/e50cfcd11f12d02b4c8c56b829f94b7194a58dc9) includes the nine offline hardening packages. [CI for that commit](https://github.com/PiyushJayant/productivity-intelligence-platform/actions/runs/51052534156/job/157627992291) passed on Python 3.11 with PostgreSQL 16 and headless Chrome: 1,579 tests passed, 15 warnings, 93% statement coverage of `main` and `productivity_intelligence`. The run also built four local images. This evidence applies only to that commit. It does not establish live behavior, the current cloud state or cost.
-
-Follow the [feature freeze and completion plan](IMPLEMENTATION_PHASES.md). Phase 5 is the authorization mechanism. Only Phase 11 may contain live or billable activity, with separate approval for each operation. No new phase is signed off by this entry.
-
-## Historical pre-merge working tree through 0038
-
-**Production remains on hold.** The [nine offline packages](OFFLINE_HARDENING.md) start from merged master [15eb059](https://github.com/PiyushJayant/productivity-intelligence-platform/commit/15eb0595c832623f0154b4f7bc778bb443db7637). Migrations 0001–0034 are unchanged. The ordered template digest through 0038 is `8dab73cb2d8d1f7b1718bc0a86fc2f3f3feafbca68ce60dfbbff69f9e791b428`. The previous merge's CI applies only to that revision. Review the current local evidence separately. Use the [stage procedure](ROLLOUT.md) and [operator checklist](OPERATOR_CHECKLIST.md) for any future authorized window.
-
-### Local verification on Windows · 22 December 2026
-
-These observations apply to the local changes on top of the merge. Test groups overlap. Do not add their counts to the full run.
-
-| Check | Evidence | Limit |
-|---|---|---|
-| Dependencies and analysis | Python 3.12.16 with ADK 1.40.0 and OpenTelemetry API 1.45.2 passed `pip check`, `setup.verify_environment`, Ruff and mypy across 80 files. All four requirements files are unchanged. | The development interpreter is separate from the stale checkout environment. Fresh advisory checks and Python 3.11 CI remain pending. |
-| Full suite | **1,578 passed, zero failures, zero errors, zero skips and 15 warnings in 530.26 seconds.** Coverage was **93%** of 3,912 Python statements with 290 missed. The first run had 1,534 passes and two failures. The skills fixture still expected scanner deletion. The shutdown fixture stamped evidence at collection. Both corrected cases and the ten-minute expiry boundary passed before the full rerun. | Coverage includes `main` and `productivity_intelligence`. SQL, setup scripts and browser JavaScript are outside the percentage. Warnings concern Starlette test transport, loopback HTTP and experimental ADK credentials. |
-| Database | Private loopback PostgreSQL 18 passed clean setup, populated upgrades from both 0022 and 0034 through 0038, and an empty second pass. Existing history, approvals, replay and queued work survived. A grant comparison added after full-suite collection confirmed matching public-schema relation, column and function grants for all three paths. That final subset passed 10 tests with one warning. All 294 upgrade, baseline, rollout, runtime release, stage and shell cases passed together with one Starlette warning. | The fixture substitutes the embedding function and vector type. Rehearse the actual AlloyDB environment and recovery separately. |
-| Release environment | With `GITHUB_SHA` set to the merged SHA, 300 tests passed across the load, probe, workflow, stage, rollout and release suites. | A simulated CI setting cannot attest a build. |
-| Retention and identity | The initial reproduction removed 199 remaining events and a younger file on a session listing. The corrected path preserves both. A fixture with 101 old events drains in batches of 40, 40 and 21. Provider doubles verify the configured realm, readback and preservation of unrelated claims. The reporting query excludes disabled members. | Real provider policy, backlog, grants and read performance remain unverified. |
-| Quotas and evaluation | Tests exercise suspension during admission, known unused reservations, uncertain usage and a single transport attempt. Both the module and CI script accepted all 22 [evaluation cases](EVALUATION.md). | No model calls or live usage measurements. |
-| Browser | All 12 console scenarios passed in a separate sandboxed Chromium headless shell run, including keyboard access, competing windows, lost responses and invalid receipts. Each invocation used a fresh pytest base. | Local synthetic routes. No claim about provider availability or device accessibility. |
-| History and overload | Three reads over 4,096 synthetic events with 2 KiB of text each returned the newest 64 in four calls per read. Elapsed times were 748.11, 1,220.17 and 988.46 ms. Peak traced Python heap was 824,125 bytes. The queue fixture exercised throttling, ambiguous delivery and three idle scans with zero model calls. | Local loopback times include connection setup and memory tracing. They do not establish production latency or memory use. |
-| Source checks | Node syntax, eight YAML files, nine Bash scripts, ShellCheck, local links across 22 Markdown files and `git diff --check` passed. New files were checked separately. Gitleaks scanned the nonignored working tree with redaction and found no leaks. | Git reported six line-ending conversion warnings. Repeat the scan with history on the proposed commit. |
-| Local images | All four offline image rebuilds passed with `--network=none --pull=false`. The assistant matched 52 files and the migration image matched 50. Both passed `pip check`. Migration imports and the 0038 digest passed. The two Toolbox manifests matched byte for byte. | BuildKit lost the first job. The local Docker builder reused the dependency and base layers from the existing `localcheck-8a7d4ed8` images by immutable ID and replayed the source and configuration instructions. Clean builds, dependency resolution, signing and registry provenance remain outstanding. |
-| Operator controls | CLI and API doubles exercise action scopes, inventory drift, evidence rejection, one traffic step at a time and blocked shutdown on unfinished work. `setup.phase3_validate` passed with 38 migrations. The runtime probe returned `mode=plan`, `cloud_accessed=false`, `passed=false`. | No live identity, project, billing, service, queue, traffic, monitoring or shutdown verification. The shutdown parser requires the reviewed project ID. Numeric aliases need provider validation. |
-
-## Historical working tree through 0034 · 22 December 2026
-
-**Hold production.** `feature/production-readiness` and the inspected GitHub default branch shared `a6ac79e08ef1b05afdc2ec389eeaa35f93ba1bdc`. The working tree contains local changes. The index remains empty. [PR 1](https://github.com/PiyushJayant/productivity-intelligence-platform/pull/1) and its upstream checks cover the merged baseline through 0022. Follow the [phase evidence, commands and draft PR](IMPLEMENTATION_HANDOFF.md), [architecture](ARCHITECTURE.md) and [operator checklist](OPERATOR_CHECKLIST.md).
-
-| Check | Local result | Remaining boundary |
-|---|---|---|
-| Environment | Python 3.12.16, ADK 1.40.0, OpenTelemetry API 1.45.2. A separate fresh installation of the development requirements also passed pip consistency and direct pin verification. | Existing checkout environment was stale and remains unchanged. CI uses Python 3.11. |
-| Browser | Reproduced two Windows setup errors scanning the existing pytest temp directory. A fresh, nonexistent GUID child on each run bypassed that failure. Both tests then surfaced a one-millisecond timing assumption. [The harness](../tests/test_console_browser.py) now observes busy state with a timeout. Both original tests passed repeatedly. All seven scenarios passed in installed Chrome in 40.62 seconds and in Chromium headless shell. | Synthetic endpoints, sandbox enabled. Verify live provider and device accessibility separately. |
-| SQL | Private loopback PostgreSQL 18. Fresh setup and [populated 0022 upgrade](../tests/test_upgrade_postgres.py) passed through 0034. The second application returned an empty list. Role denials, session history, pending workflow, approval and replay survived the upgrade. | Embedding provider and vector type substituted. Rehearse actual AlloyDB grants, extension behavior and recovery before use. |
-| Regression | **1,007 passed, zero failed, zero errors, zero skipped, 15 warnings in 351.99 seconds.** Statement coverage was **92%** of 3,714 statements with 298 missed. The earlier 1,000-test run preceded seven additional load consistency regressions. All seven failed before the fix and passed in a 200-test subset. | Coverage is scoped to `main` and `productivity_intelligence`. SQL, setup and JavaScript are outside the percentage. Warnings concerned a deprecated Starlette test client transport, local HTTP transport and experimental ADK credential services. |
-| Delivery | Ruff, mypy on 74 files, 18 deterministic routing cases, offline delivery validation, Node syntax, eight YAML files, nine Bash scripts, ShellCheck, links across 19 Markdown files and Git whitespace checks passed. Git reported four line-ending conversion warnings. Both runtime and migration requirements passed pip-audit. Gitleaks found no leaks in the nonignored source snapshot. | Repeat checks on the authorized commit including history, signed build provenance and registry evidence. |
-| Images | All four local builds passed. Network-disabled inspections matched 52 assistant files, 45 migration files and both Toolbox manifests to the checkout. Python images passed pip consistency. Migration imports and the 0034 manifest matched. | Local tags only. Rebuild and attest on the reviewed commit. No services were started against cloud dependencies. |
-| Operations | Plan-mode probe reported `passed=false` and `cloud_accessed=false`. Stage and component rollback checks used synthetic evidence. | External auth, IAM, queue recovery, real load, model spend, alerting, optional CDC, restore, controlled traffic and shutdown need separately approved verification. |
-
-The ordered template SHA-256 through 0034 is `a0611e7737ff03082ba6004868e6e268b8b2f163a8a0799196830057cf991517`. The prefix through 0022 remains `a37f6777ab0e555ae2a632292ec7dd14b8eaece121c71239eb076d96f1b48709`. Neither fingerprint establishes live schema state.
-
-## Historical local run through 0029 · 22 December 2026
-
-These observations predate the Windows browser fix and the 0030–0034 continuation. They describe a separate run.
-
-| Check | Observed evidence | Limit |
-|---|---|---|
-| Baseline | GitHub [master at a6ac79e](https://github.com/PiyushJayant/productivity-intelligence-platform/commit/a6ac79e08ef1b05afdc2ec389eeaa35f93ba1bdc) contained the original 22 migrations. [CI run 50867552068](https://github.com/PiyushJayant/productivity-intelligence-platform/actions/runs/50867552068) reported 641 passing tests on that upstream snapshot. | The earlier ledger cited `b8cffee`. At continuation intake the local branch pointed at `a6ac79e`. Upstream CI covered the merged tree only. |
-| Interpreter | Windows, isolated Python 3.12.16, ADK 1.40.0, OpenTelemetry API 1.45.2, PostgreSQL 18.3. `python -m setup.verify_environment` and `python -m pip check` passed. | The pre-existing checkout virtual environment has older ADK and telemetry versions. Use an interpreter that passes both checks. |
-| Regression | **817 passed, two skipped, 11 warnings** in the final full local run. Python statement coverage was **91%** across 3,235 statements with 276 missed. | [pyproject.toml](../pyproject.toml) measures `main` and `productivity_intelligence`. SQL, setup scripts and browser code are outside this percentage. Warnings came from test HTTP transport, Starlette test-client deprecation and experimental ADK credentials. |
-| Upgrade and persistence | [test_upgrade_postgres.py](../tests/test_upgrade_postgres.py) passed for populated 0022 to 0029 and a second no-op pass. The runtime acceptance, erasure, workflow overlap, booking replay, session paging and retention tests ran against the disposable instance. | [test_release_postgres.py](../tests/test_release_postgres.py) substitutes the vector type and embedding provider. No production instance was contacted. |
-| Console | JavaScript syntax passed. The picker and booking scenarios passed with a temporary Node DOM simulation. [test_console_browser.py](../tests/test_console_browser.py) contains both browser cases. | Windows blocked the headless Chrome process. Those two real-browser tests were skipped locally. [CI](../.github/workflows/ci.yml) now requests Chrome explicitly. |
-| Static and operational | Ruff, mypy on 70 source files, syntax checks for nine shell scripts and parsing eight YAML files passed. All 18 deterministic routing cases validated. The offline delivery contract passed. | No live model ran. Docker engine access was denied. Local ShellCheck and Gitleaks were unavailable. New image builds, dependency audit, secret scans and CI remain open. |
-| Release and recovery | [test_runtime_probe.py](../tests/test_runtime_probe.py) and [test_runtime_release.py](../tests/test_runtime_release.py) exercise a four-image manifest, five reads, digest drift, stale evidence, target binding and recovery limits. | The plan-mode probe correctly reported `cloud_accessed=false` and `passed=false`. Operator-supplied recovery measurements still require verification. |
-
-The ordered template manifest SHA-256 through 0029 is `cb8b819f3f7960a02b060c6e502e63f27698b55b1a33110e61fb7aef0072f17c`. The immutable 0022 prefix remains `a37f6777ab0e555ae2a632292ec7dd14b8eaece121c71239eb076d96f1b48709`. These fingerprints cover the migration templates. They do not attest to a deployed database.
-
-### Release decision
-
-Keep scheduled execution, CDC and billing disabled until approved. Confirm the clean commit, browser and container checks, Identity Platform claim flow, independent service permissions, alert delivery, real fixture size, measured sustained load, contention across replicas, and isolated recovery before activating production. At that time a production traffic change moved 100% of the assistant. Reversing assistant traffic leaves shared schema, reporting and Toolbox changes in place.
-
-## Historical evidence through migration 0022
-
-The [phase 6–12 runbook](RUNTIME_PHASES_6_12.md) describes the new behavior, validation steps and rollback procedure. The earlier measurements below are retained as baselines.
-
-| Area | Evidence from 21 December 2026 | Remaining verification |
-|---|---|---|
-| Application | The pre-0022 regression run passed 638 tests on Windows, Python 3.12.16, ADK 1.40.0 and disposable PostgreSQL 18.3. Application statement coverage was 91%. The nine warnings concerned the HTTP test transport, test client deprecation and experimental ADK credentials. | Verify the exact candidate in [CI](https://github.com/PiyushJayant/productivity-intelligence-platform/pull/1/checks). |
-| Manual progress | After 0022, the 30-test workflow, dispatch, runtime scenario and migration subset passed. It includes three new cases for manual progress, overdue and missing tasks with receipt replay. The counts overlap with the previous regression run. | Confirm manual and scheduled progress on a synthetic deployed goal. |
-| Database | The ordered 0001–0022 manifest has SHA-256 `a37f6777ab0e555ae2a632292ec7dd14b8eaece121c71239eb076d96f1b48709`. The fixtures require an empty second pass. | Rehearse an upgrade from the deployed version, least-privilege grants and isolated recovery with revocation reconciliation. |
-| Engineering checks | Ruff, mypy on 67 files, pip consistency, Bash syntax and offline Phase 3 validation passed. [CI run 50863517639](https://github.com/PiyushJayant/productivity-intelligence-platform/actions/runs/50863517639) passed the dependency audit, secret scan and four image builds on the console revision. | Require a green run on the latest commit. Review the new dispatch image and service credentials separately. |
-| Console | A simulated client signed in, displayed goals and approvals, rendered untrusted text safely, previewed a schedule and signed out without durable token storage. | Test browser layout, accessibility and live authentication. |
-| Cloud | The offline candidate plan reports no cloud access and no pass. Simulated promotion tests cover evidence rejection, revision drift, failed smoke, missing files and nonproduction settings. | Obtain separate approval for provisioning, real identity and load checks, backup restoration, release and traffic switching. |
-
-## Persistent runtime baseline through migration 0015
-
-**21 December 2026 local regression** — 460 passed, zero skipped and eight warnings in 231.65 seconds. Measured Python statement coverage was 90% on Windows, Python 3.12.16 and isolated loopback PostgreSQL 18.3. The warnings concerned the intercepted HTTP test transport and ADK's experimental in-memory credential service. PostgreSQL initialization also printed restricted-token warnings. The test server ran in the foreground, shut down and its temporary data was discarded.
-
-An earlier run exceeded the Windows Git Bash fixture's 15-second timeout. The test now allows 60 seconds on Windows for its native subprocesses. All release assertions remain in place. The queue retry test separately validates the per-attempt W3C tracing header and checks that every other request parameter is identical.
-
-Ruff, mypy on 60 source files, pip consistency, Bash syntax, six YAML parses, local Markdown links, the offline Phase 3 contract and Git whitespace checks passed. The monitoring plan produced ten log metrics and 14 widgets. On eight synthetic queries the topic selector scored 1.0 precision and recall. These small offline labels do not measure Gemini quality.
-
-The [implementation ledger and runbook](PERSISTENT_RUNTIME.md) describes the current local phases. The earlier Phase 0 record below preserves the baseline before migrations 0010–0015.
-
-The ordered 0001–0015 manifest has SHA-256
-`7abe6cf649cd868708cf6017e4bb9e0b9b44d460372dc3797e47358ce7ba9e68`.
-The disposable PostgreSQL fixture applies the migrations twice and requires an empty second pass.
-
-| Evidence | Result and boundary |
+| Input | SHA-256 |
 |---|---|
-| Learning goal | A separate process received a queued job. SQL recorded one overdue alert, one progress notice and one completion. A changed approval target was rejected. Replaying a committed approval and redelivering each job caused no duplicate effect. Revocation blocked subsequent access. |
-| Failure recovery | Tests exercised stale deliveries after graph attachment, a crashed worker, explicit versioned retry and a single budget shared by flat and attached goals. |
-| Local concurrency sample | Four workers submitted 32 transactions across eight two-step goals. All 16 repeated deliveries were identified as duplicates. One sample measured 21.154 ms p50 and 39.302 ms p95 including commit and excluding connection setup. This measures a small loopback workload only. |
-| Evaluation | The existing 18 routing and tool cases remain manifest checks. Additional fixtures exercise real SQL and deterministic memory filtering, plan selection and injection rejection. Live model accuracy and user-perceived relevance remain unmeasured. |
-| Provider boundary | The queue, OIDC verification and network calls use test doubles. The dashboard and deployment tools generate offline JSON. No cloud resources, IAM, migration history outside the disposable cluster or traffic were changed. |
+| 291 checkout files | `235f56b9448b02421ad63d23acd313ecc1ba38c3faf620f81852f769e7266f9b` |
+| 101 test modules | `92ef20ad6b11a17731c423059e15bb0c6babc7ba300f11a36abefbf486d356d1` |
+| Four requirements files | `a17fe09a8145e00988993cddcf4535cb9810174c02f3a3183141a05fa74493cd` |
+| `.env.example` and `pyproject.toml` | `644dfeedb1cd29367d3ae5b449a720cf94a21157fa1e4f708cd58e4a3b4402f4` |
+| Four Dockerfiles, `.dockerignore` and `.gcloudignore` | `547c28e6e99b644a35c6f1d78766cf71d80127c7323b995d266a313927415247` |
+| [CI definition](../.github/workflows/ci.yml) | `d9ba6290c829f1941b0ec71ca70e1d01317fb023fdc7f1de8c30133070af47d2` |
 
-## Phase 0 baseline
+For each row, hash the sorted repository-relative filenames using UTF-8 and forward slashes. After each name append one NUL byte and the binary SHA-256 of that file. Use the tested checkout's exact bytes. No deployment configuration or credentials belong in this inventory.
 
-**Local verification on 21 December 2026** — 280 tests passed, none skipped,
-eight warnings, 87% measured Python statement coverage. Release approval is
-still outstanding. Cloud validation remains gated by Phase 5.
+## Audit against the implementation plan
 
-The Phase 0 baseline establishes a reproducible repository and image boundary.
-It does not assert that AlloyDB, Identity Platform, BigQuery federation, CMEK,
-VPC Service Controls, or Datastream have passed live integration testing.
+The maintainer owns all four decisions for this PR. The review covered the entire change against `master`, including prerequisite commits. The automated checks passed for all 32 items. The table links each group to its acceptance criteria.
 
-### Validation record for the Phase 0 changes
+| Review area | Offline decision |
+|---|---|
+| Domain | Accept the tested behavior and denial cases below with the documented limits on provider coverage. |
+| Database | Accept the grants, migration checksums, populated upgrades, replay, erasure and recovery checks. Managed extensions still need live verification. |
+| Site reliability | Accept simulated failure handling, private rollout, rollback and suspension rehearsals. No live service, cost or recovery result is inferred. |
+| Change approval | Accept publication and merge of this candidate and its evidence only. Preserve the workflow hold and verify the merged tree. Reopen review for any other change. |
 
-| Area | Change | Evidence and remaining work |
-| --- | --- | --- |
-| Baseline | The intake run had 176 passes, one Bash digest fixture failure and two PostgreSQL skips. | The fixture used a variable shadowed by the function under test. The corrected fixture and database cases passed in the final run. |
-| Startup and access | Pinned SDK transport tests exercise full specialist registration and per-invocation bindings. Reject forged session history, state, mixed aliases, untrusted tool results and ambiguous destructive requests. | `tests/test_toolbox_binding.py`, `test_health.py`, `test_guardrails.py`, `test_identity.py` and `test_observability.py` passed. Token, membership and network calls are simulated. Chat storage is still missing tenant-specific durable namespaces. |
-| SQL and privacy | Applied 0001–0009 through the migration runner, followed by an empty second pass. Rechecked administrative roles, owner survival and erasure. | `tests/test_release_postgres.py`, `test_membership_postgres.py` and `test_privacy_migration_integration.py` passed on disposable PostgreSQL 18. Vector and embedding operations use test substitutes. No live migrations ran. |
-| Task workflow | A separate Python process claimed persisted work. Two connections competed for a lease. Expiry, pause, revocation, changed tasks, duplicate writes, lost responses and erasure were exercised. | `tests/test_task_goal_postgres.py`, `test_task_goals.py` and `test_task_goal_evaluations.py` passed. The [runbook](PERSISTENT_TASKS.md) explains the HTTP-to-SQL test boundary. No independent agent or cloud worker ran. |
-| Release controls | Standalone promotion revalidates the approved digest, candidate revision and authenticated smoke. Migration verification evidence follows postchecks. | `tests/test_phase0_release.py`, `test_repository_contracts.py`, `test_migrate_config.py` and `test_phase3_delivery.py` passed locally with stubbed cloud commands. Initial deployment isolation and independent Toolbox rollback are unresolved. |
-| Static and evaluation | Ruff, mypy across 49 source files, pip check, Bash syntax, six YAML files, git diff checks and the offline Phase 3 contract passed. | The existing manifest validated 18 cases without a model. Five new scenarios evaluated 15 real SQL steps for progress, blockers and notification relevance. No live accuracy or load results. |
-| Remaining gates | CI uses Python 3.11 and PostgreSQL 16. Local validation used Windows, Python 3.12.16 and PostgreSQL 18. | Docker daemon access was denied. ShellCheck and Gitleaks were unavailable on PATH. Image builds, dependency advisory and secret scans, GitHub CI, cloud IAM, real embeddings, smoke and recovery measurements remain unverified. |
+| Plan items | Review areas | Offline results |
+|---|---|---|
+| [0.1–0.4](IMPLEMENTATION_PHASES.md#phase-0--fix-the-release-baseline) | Release engineering | [Release checks](../tests/test_release_baseline.py) cover direct pins, immutable SQL prefixes, the CPython 3.15 runtime and the required CI `test` job. CI uses strict dependency audits and the same Python image checks as local acceptance. Both build contexts exclude probe and release evidence. |
+| [1.1–1.2](IMPLEMENTATION_PHASES.md#phase-1--identity-tenancy-and-permissions) | Identity engineering and database security | [Identity checks](IDENTITY.md) cover separate invoker and user tokens, revocation data, tenant scope and owner protections. Operation records bind account lookup and claim updates to the configured principal, project and realm. |
+| [2.1–2.2](IMPLEMENTATION_PHASES.md#phase-2--ai-behavior-response-quality-and-usage-limits) | AI engineering and QA | [Evaluation](EVALUATION.md) covers routing, tool results, clarification and refusal. [Quota checks](../tests/test_quota_postgres.py) exercise contested admission, cancellation and settlement. |
+| [3.1–3.2](IMPLEMENTATION_PHASES.md#phase-3--persistent-workflows-and-private-dispatch) | Backend engineering and SRE | [Workflow tests](../tests/test_workflow_postgres.py) cover progression, retries and lease recovery. The [dispatch plan](../tests/test_dispatch_plan.py) has private targets, disabled execution and paused triggers. |
+| [4A.1–4A.2](IMPLEMENTATION_PHASES.md#phase-4a--privacy-maintenance-and-recovery) | Privacy engineering and DBA | [Privacy controls](PRIVACY_MAINTENANCE.md) cover retention, erasure, revocation and recovery. The job validates transaction counts and keeps request IDs and provider failures out of its output. |
+| [4B.1–4B.4](IMPLEMENTATION_PHASES.md#phase-4b--reporting-correctness-and-cdc-lock) | Data engineering and database security | [Reporting](REPORTING.md) covers bounded results and controlled promotion and recovery. [CDC tests](../tests/test_cdc_contract.py) check consistent daily measurements, freshness and ownership before any change. Replication stays disabled. |
+| [5.1–5.2](IMPLEMENTATION_PHASES.md#phase-5--prove-authorization-controls-offline) | Platform security and FinOps | [Authorization controls](PHASE_5_AUTH_CONTROLS.md) reject mismatched private profiles, job executions, actions and targets. Simulated failure paths retain separate emergency suspension and cost checks. |
+| [6.1–6.2](IMPLEMENTATION_PHASES.md#phase-6--sessions-memory-and-write-recovery) | Application backend | [Session recovery](../tests/test_session_postgres.py) and [bulk writes](../tests/test_bulk_creates.py) exercise tenant isolation, restart and retry. Session history suppresses provider error details. |
+| [7.1–7.2](IMPLEMENTATION_PHASES.md#phase-7--consent-scheduling-and-calendar-accuracy) | Application engineering and QA | [Approval](../tests/test_action_approvals_postgres.py) and [booking](../tests/test_booking_postgres.py) checks exercise explicit consent, changed targets, conflicts, competing decisions and timezone boundaries. |
+| [8.1–8.3](IMPLEMENTATION_PHASES.md#phase-8--console-and-complete-user-journey) | Frontend engineering and QA | [Browser tests](../tests/test_console_browser.py) and the [learner journey](../tests/test_learning_journey.py) cover sign-in, review, scheduling and recovery. Interrupted streams preserve the retry key. Smoke checks require a matching tool result and complete final answer. |
+| [9.1–9.3](IMPLEMENTATION_PHASES.md#phase-9--monitoring-performance-and-evidence) | SRE and data engineering | [Monitoring and probes](PHASE_9_MONITORING_EVIDENCE.md) cover 15 runtime metrics, scoped responses, malformed records, protected load evidence and separate cleanup receipts. Both probe plans reported no cloud access, no changes and no live pass. Staging remained ineligible for promotion. |
+| [10.1–10.4](IMPLEMENTATION_PHASES.md#phase-10--release-rollback-and-shutdown-rehearsal) | Release engineering, database, reliability and change approval | [Release rehearsals](PHASE_10_RELEASE_SHUTDOWN.md) cover private bootstrap, upgrades, digest and manifest checks, tagged traffic, authenticated smoke, rollback readback, suspension and teardown. Simulated stale generations, public grants, wrong routes and incomplete evidence blocked acceptance. [Manifest tests](../tests/test_runtime_release.py) reject noncanonical line endings even with matching evidence hashes. |
 
-The direct-dependency pip-audit attempt was stopped after more than 90 seconds
-without a result. The dependency consistency check passed. Advisory status
-remains unknown.
+## Regression results
 
-The migration manifest SHA-256 for this run was
-`f08bcd6cbb7f686aae09d6e67f341055b0a22a92513231fa43007b45327999e5`.
-The warnings were from the local HTTP test transport and ADK experimental
-in-memory credentials. PostgreSQL initialization printed Windows restricted
-token warnings. A loopback-only foreground server started, ran the tests,
-and shut down. The temporary cluster was discarded.
+A clean Windows x64 environment used hash-locked wheels without index access, the [complete suite guard](../setup/ci_pytest.py), a private loopback PostgreSQL 18 instance and a sandboxed Chromium headless shell (build 1243). The runner checked process and database ownership and all five connection settings.
 
-The commands below use a Python 3.11 environment with `requirements-dev.txt`
-installed. Without a disposable PostgreSQL service configured as in
-`.github/workflows/ci.yml`, the PostgreSQL tests skip. Check the skip count.
+| CPython | Results | Coverage | Warnings | Seconds | Offline fixture |
+|---|---|---:|---:|---:|---|
+| 3.15.3 | 2,204 passed and 2 subtests passed | 93% | 115 | 453.00 | `pip-dev-app-dq0j7bnj` |
 
-```bash
-python -m ruff check .
-python -m mypy main.py productivity_intelligence setup
-python -m pytest -ra
-python setup/evaluate_contracts.py
-python -m setup.phase3_validate
-```
+The complete suite reported zero failures, skips or deselections. The Docker builds ran separately after fixture cleanup.
 
-Use the disposable database instructions in the [task workflow runbook](PERSISTENT_TASKS.md).
-The tests create roles and random databases. Run them only on an isolated test instance.
+- The release interpreter compiled 191 Python files with warnings treated as errors. The Python and release baseline tests passed separately. Installed inventories, direct pins, `pip check`, Ruff, mypy across 88 source files, 22 deterministic evaluation cases and the Phase 3 contract passed.
+- QA tracks the Starlette test transport deprecation. Platform security restricts HTTP Toolbox doubles to isolated tests. On dependency updates, retest authenticated sessions against the experimental ADK credential services and recheck deprecated asyncio and typing usage in the Toolbox and Gen AI SDKs.
+- All nine shell scripts passed Bash syntax checks and ShellCheck. Console JavaScript syntax, eight YAML files, Markdown links and Git whitespace checks passed. Gitleaks found no leaks in the checkout or reachable Git history.
+- The database tests covered clean installation, populated upgrades from 0022 and 0034, checksum drift, grants and replay through 0038. Local PostgreSQL uses substitutes for provider vector and embedding functions. Hosted CI uses PostgreSQL 16. Neither managed extensions nor the hosted runner were exercised.
+- The trusted ingress proxy, actual IAM grants, controlled registration, live traffic and billing state require separately authorized verification. In particular, provisioning does not grant Identity Platform account lookup or claim-writing permissions. The [identity review](IDENTITY.md) must establish effective permissions and denials before live use.
 
-### Release boundaries
+## Docker results
 
-- `.env` remains git-ignored and is the operator configuration SOT.
-- `.env.example` contains placeholders only.
-- Billable execution requires `setup/phase5.sh` and explicit acknowledgement.
-- `suspend` and `cost-status` remain available without enabling the billable
-  phase.
-- Cloud integration results must be added here after an approved Phase 5 run.
+The [offline builder](../setup/offline_images.py) used Linux amd64 Docker with local base aliases, no pulls, network-disabled build steps and verified wheels mounted only for installation. The Python 3.15.3 base was `sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a`. Both Toolbox Dockerfiles pin index `sha256:fbd9e4898456d68f0ea0069c17bbc2ed1eb7d8467671b625c129036f3a8f4717`. The matching local amd64 manifest was `sha256:c679cd6728c8f39d49a73b171ee3c6c59914f37b35dd46a1fc499265c7784d1b`. Local checks verified both base images, including the indexes, manifests, configurations and all four Python and 20 Toolbox layers.
 
-## Phase 1 identity and tenant ownership
+The [required image store](../README.md#offline-image-checks) was Docker Engine 29.10.2 with `io.containerd.snapshotter.v1`. On this engine the local Toolbox image ID resolved to the pinned amd64 manifest digest. The verified configuration digest was `sha256:fa7acc25bb7e3a1021b61f613b03621a4e200a07f0689cce92fc714f84c9db28`. Engines that expose only a configuration ID fail the exact-base check and are outside this validation.
 
-Status: implemented and validated locally; cloud mutation intentionally deferred
-to Phase 5.
+| Image | Local image ID | Verified application files |
+|---|---|---:|
+| Assistant | `sha256:74105c0bc3af7a189032388ace333083c5b1b69a4783a7a6ca9da9b30abbf624` | 53 |
+| Migration | `sha256:dcaac3ea52a7138d4c7428c0ca6b78da6b0b5db7cf4845873da6d5193b1cdee2` | 50 |
+| Application Toolbox | `sha256:0aba751aa24f2b73bf149a824d9a5cf217383f5eabe76c6a87bda20a8d8a3092` | 1 |
+| Dispatch Toolbox | `sha256:a67522ec4841c20f2266ea4ef93607efbf1cf445eca4a64d58340f650a209bc5` | 1 |
 
-- Protected requests validate Identity Platform JWTs and then authorize against
-  live, active AlloyDB membership; database roles override stale token claims.
-- Versioned migration `0003_tenant_membership_lifecycle.sql` introduces
-  revocation and role administration. Migration `0008_membership_policy.sql`
-  hardens null-role checks, protected targets, disabled subjects, erasure
-  authorization and concurrent final-owner changes.
-- Tenant membership APIs never accept a tenant identifier from the client and
-  require explicit confirmation for revocation.
-- Private identity administration Toolbox tools are excluded from all agent
-  toolsets.
-- Password-policy and controlled-registration configuration is implemented but
-  cannot be claimed active until the Phase 5 Identity Platform call succeeds.
+All four passed byte comparisons, startup configuration and credential exclusions. The two Toolboxes run as `nonroot` with separate manifests. The Python images passed dependency checks and imports. All 123 runtime and 28 migration package selections matched the staged inventories. The packaged 38-migration manifest matched the checkout digest `8dab73cb2d8d1f7b1718bc0a86fc2f3f3feafbca68ce60dfbbff69f9e791b428`. Local image IDs cannot authorize promotion. That requires protected build provenance.
 
-### Deferred integration checks
+## Dependencies and cleanup
 
-- Identity Platform configuration and token lifecycle
-- AlloyDB migration idempotency and proprietary extension smoke tests
-- IAM-protected Toolbox invocation
-- Federated BigQuery stored-procedure validation
-- Candidate revision, authenticated end-to-end smoke test, and promotion
-- Privacy retention and erasure job execution
-- Read-pool load benchmark and DR/PITR evidence
-- Native BigQuery/Datastream shadow reconciliation
+With networking blocked, pip-audit 2.9.0 replayed saved PyPI records for 160 installed Windows packages and 130 distinct Linux releases including the base installer. No findings or skipped packages were reported. All 160 Windows and 129 Linux wheels matched the published hashes in those records. The advisory snapshot covers Python packages as of 23 December 2026. It excludes later advisories, operating system and Go components.
 
-## Phase 2 federation and security guardrails
+Verify the archives below against their SHA-256 values before use. Both ZIPs and the Python base are retained outside Git. The Linux ZIP includes the Toolbox index, its platform image, the wheels and the reviewed hash list. Follow the [offline image instructions](../README.md#offline-image-checks) to restore the local bases when needed.
 
-Status: implemented and validated locally; cloud validation remains Phase 5.
+| Bundle | SHA-256 |
+|---|---|
+| `python-offline-windows-x64-315.zip` | `a76315a7b0b44063236dfb54cfcba06ec769f4bd78b22df4cd9a2b3f55304639` |
+| `python-offline-linux-amd64-315.zip` | `bd19e3835710076efcacfa04cc5ce8ee067115f8a6865bb9f0ff68cac4d6db9e` |
+| `python-base-315-linux-amd64.tar` | `e1f6cd39ef54f93f3c0fedfc00fa70d243afe170d7fd0e00b7030c21a361fe1c` |
 
-- Federated SQL applies typed date bounds and active tenant membership before
-  aggregation inside AlloyDB.
-- Migration `0004_federation_guardrails.sql` adds analytics query-path indexes
-  and enforces read-only and application-name defaults on the analytics
-  principal. The migration runner reconciles statement and idle timeouts from
-  `.env` on every run so configuration changes do not depend on replaying an
-  immutable migration.
-- BigQuery jobs use maximum-bytes-billed, timeouts, labels, bounded output, and
-  retries only for transient API failures. Dependency exception details are not
-  written to application logs or returned to users.
-- Read-pool routing is configuration-validated and both database instances are
-  handled by suspend/resume and scheduled lifecycle automation.
-- VPC-SC uses dry-run by default. Enforced mode requires an independent explicit
-  acknowledgement because a bad perimeter can lock out deployment and runtime
-  identities.
-- VPC-SC protects supported Google API boundaries; AlloyDB data-plane isolation
-  still depends on private IP, service identity, and database privileges.
-
-## Phase 3 delivery resilience and evidence
-
-Status: implemented for offline validation; authenticated cloud measurements
-remain intentionally deferred to Phase 5.
-
-- Database migrations are serialized, checksummed, atomic with their history
-  record, reject unknown future history, and emit a versioned evidence manifest.
-- CI builds a retained Phase 3 artifact covering migration hashes, load SLOs,
-  DR safety boundaries, observability controls, and billable gates.
-- Analytics load tests are bounded to 20 workers and 200 samples, suppress
-  provider error internals, and fail when p95, p99, or error-rate budgets fail.
-- HA failover and PITR are distinct drills. PITR can only create an explicitly
-  suffixed out-of-place cluster; cleanup is separately acknowledged.
-- Hosted monitoring targets `/health`, Cloud Run latency/5xx, AlloyDB connections and
-  read-pool CPU, plus startup, authorization, MCP, and BigQuery log metrics.
-
-### Deferred Phase 5 evidence
-
-- Migration rehearsal against AlloyDB extensions, including a second no-op run
-- Load results at approved 1M and 10M ledger-event fixtures
-- Measured HA RTO and application recovery verification
-- Isolated PITR marker verification, measured RTO/RPO, and restore cleanup
-- Exported Cloud Monitoring inventory matched against the offline contract
+The runners verified removal of test roles, disposable databases, test PostgreSQL processes, browser profiles, inspection containers, temporary images, build aliases, extracted inputs and virtual environments. The reusable input archives remain outside the repository. Use the [operator checklist](OPERATOR_CHECKLIST.md) before considering any live action.

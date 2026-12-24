@@ -19,6 +19,7 @@ def target(monkeypatch):
     for name, value in {
         "GOOGLE_CLOUD_PROJECT": "test-project", "REGION": "us-central1",
         "ASSISTANT_SERVICE_NAME": "assistant", "TOOLBOX_SERVICE_NAME": "toolbox",
+        "PRIVACY_JOB_NAME": "privacy",
         "ALLOYDB_REGION": "us-east1", "ALLOYDB_INSTANCE": "primary-db",
         "ANALYTICS_ALLOYDB_INSTANCE": "analytics-db",
         "ENABLE_MONITORING": "true", "EXCLUDE_HEALTH_CHECK_LOGS": "true",
@@ -45,6 +46,9 @@ def test_provider_resources_are_deterministic_and_policy_thresholds_follow_contr
         "p95 latency": (1710, "PERCENTILE_95", "MAX", "run.googleapis.com/request_latencies"),
         "AlloyDB connections": (86, "MAX", "MAX", 'resource.labels.instance_id="primary-db"'),
         "analytics read pool CPU": (72, "MAX", "MAX", 'resource.labels.instance_id="analytics-db"'),
+        "privacy job failures": (
+            0, "RATE", "SUM", "run.googleapis.com/job/completed_execution_count",
+        ),
     }
     for policy in resources["policies"]:
         assert policy["enabled"] and policy["combiner"] == "OR"
@@ -52,8 +56,10 @@ def test_provider_resources_are_deterministic_and_policy_thresholds_follow_contr
         condition, = policy["conditions"]
         threshold = condition["conditionThreshold"]
         assert threshold["comparison"] == "COMPARISON_GT"
-        assert threshold["trigger"] == {"count": 1} and threshold["duration"] == "300s"
         name = policy["displayName"].removeprefix("Productivity Intelligence ")
+        immediate = {"privacy job failures", "tenant quota denials", "model budget exhaustion"}
+        assert threshold["trigger"] == {"count": 1}
+        assert threshold["duration"] == ("0s" if name in immediate else "300s")
         value, align, reduce, scope = expected.get(
             name, (0, "RATE", "SUM", "logging.googleapis.com/user/productivity_")
         )
@@ -99,16 +105,59 @@ def test_dispatch_reuses_the_runtime_dashboard_and_only_enabled_metrics(monkeypa
     resources = desired_resources(contract, HOST)
     runtime = manifest("worker", "workflow", "us-central1", contract, assistant_service="assistant")
     assert resources["dashboards"] == [runtime["dashboard"]]
-    assert resources["metrics"][4:] == runtime["log_metrics"]
-    assert len(resources["metrics"]) == (17 if enabled else 0)
+    assert resources["metrics"][len(LOG_METRICS):] == runtime["log_metrics"]
+    assert len(resources["metrics"]) == (21 if enabled else 0)
+    policies = {p["displayName"] for p in resources["policies"]}
+    assert sorted(policies) == contract.manifest()["required_alert_policies"]
+    required = contract.manifest()["required_log_metrics"]
+    assert required == sorted(m["name"] for m in resources["metrics"])
+    assert set(runtime["alert_signals"]) <= policies
     assert resources == desired_resources(contract, HOST)
     if enabled:
-        assert len({m["name"] for m in resources["metrics"]}) == 17
+        assert len({m["name"] for m in resources["metrics"]}) == 21
         startup = next(m for m in resources["metrics"] if m["name"].endswith("startup_failures"))
         assert 'resource.labels.service_name="worker"' in startup["filter"]
     else:
         assert "logging.googleapis.com" not in json.dumps(resources)
-        assert {p["displayName"] for p in resources["policies"]} == POLICIES - LOG_POLICY_NAMES
+        assert policies == POLICIES - LOG_POLICY_NAMES | set(runtime["alert_signals"])
+
+
+def test_privacy_execution_is_job_scoped_even_without_log_metrics():
+    plan = desired_resources(replace(CONTRACT, log_metrics_enabled=False), HOST)
+    privacy, = (p for p in plan["policies"] if p["displayName"].endswith("privacy job failures"))
+    selector = privacy["conditions"][0]["conditionThreshold"]["filter"]
+    assert 'resource.type="cloud_run_job"' in selector
+    assert 'resource.labels.job_name="privacy"' in selector
+    assert 'metric.labels.result="failed"' in selector
+    assert 'run.googleapis.com/job/completed_execution_count' in selector
+
+
+def test_dispatch_alerts_measure_durable_backlog_and_queue_independently(monkeypatch):
+    monkeypatch.setenv("ENABLE_WORKFLOW_DISPATCH", "true")
+    monkeypatch.setenv("WORKER_SERVICE_NAME", "worker")
+    monkeypatch.setenv("DISPATCH_QUEUE", "workflow")
+    resources = desired_resources(CONTRACT, HOST)
+    alerts = {
+        p["displayName"].removeprefix("Productivity Intelligence "):
+        p["conditions"][0]["conditionThreshold"] for p in resources["policies"]
+    }
+    assert alerts["sustained dispatch queue"]["aggregations"][0]["perSeriesAligner"] == "ALIGN_MIN"
+    assert alerts["dispatch delay"]["thresholdValue"] == 300_000
+    for name in ("sustained dispatch queue", "dispatch delay"):
+        assert 'resource.labels.queue_id="workflow"' in alerts[name]["filter"]
+        assert 'resource.labels.location="us-central1"' in alerts[name]["filter"]
+    for name, suffix, predicate in (
+        ("stalled dispatch job age", "stalled_jobs", "oldest_pending_seconds>=300"),
+        ("expired lease backlog", "expired_leases", "expired_workflow_leases>0"),
+    ):
+        metric = "productivity_worker_" + suffix
+        assert metric in alerts[name]["filter"]
+        row, = (m for m in resources["metrics"] if m["name"] == metric)
+        assert predicate in row["filter"]
+        assert 'jsonPayload.service="worker"' in row["filter"]
+        assert 'jsonPayload.queue="workflow"' in row["filter"]
+        assert 'jsonPayload.region="us-central1"' in row["filter"]
+        assert "labelExtractors" not in row
 
 
 def test_optional_controls_can_be_disabled_independently(monkeypatch):
@@ -118,7 +167,7 @@ def test_optional_controls_can_be_disabled_independently(monkeypatch):
     resources = desired_resources(contract, "")
     assert not resources["channels"] and not resources["uptime"] and not resources["exclusions"]
     assert all(p["notificationChannels"] == [] for p in resources["policies"])
-    assert len(resources["policies"]) == 8
+    assert len(resources["policies"]) == 11
     monkeypatch.setenv("ENABLE_MONITORING", "false")
     assert all(rows == [] for rows in desired_resources(CONTRACT, "").values())
 
@@ -139,6 +188,7 @@ def test_channels_are_unique_project_scoped_resource_names(monkeypatch, channel)
     ("REGION", "us-central1/other"), ("ALLOYDB_REGION", "../us-west1"),
     ("ALLOYDB_INSTANCE", ""), ("ANALYTICS_ALLOYDB_INSTANCE", 'db" OR enabled'),
     ("ASSISTANT_SERVICE_NAME", "assistant-"), ("TOOLBOX_SERVICE_NAME", "assistant"),
+    ("PRIVACY_JOB_NAME", 'privacy" OR true'),
     ("EXCLUDE_HEALTH_CHECK_LOGS", "1"), ("ENABLE_WORKFLOW_DISPATCH", "yes"),
     ("ENABLE_MONITORING", ""), ("UPTIME_CHECK_PERIOD", "2"),
 ])

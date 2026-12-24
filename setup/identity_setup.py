@@ -137,8 +137,10 @@ def configure(*, apply: bool) -> dict[str, object]:
     if subject != os.environ["BOOTSTRAP_IDP_SUBJECT"] or len(subject) > 128:
         raise ValueError("Invalid BOOTSTRAP_IDP_SUBJECT")
     tenant_key, role_key = required("IDENTITY_TENANT_CLAIM"), required("IDENTITY_ROLE_CLAIM")
-    if len({tenant_key, role_key, BINDING}) != 3:
-        raise ValueError("Identity claim names must be distinct")
+    if tenant_key == role_key or {tenant_key, role_key} & {
+        BINDING, "iss", "sub", "aud", "iat", "exp", "auth_time", "firebase",
+    }:
+        raise ValueError("Identity claim names must be distinct and non-reserved")
     owner = {tenant_key: str(UUID(required("DEFAULT_TENANT_ID"))), role_key: "owner"}
     controlled_registration = boolean("IDENTITY_CONTROLLED_REGISTRATION")
     before_create_url = os.getenv("IDENTITY_BEFORE_CREATE_URL", "").strip()
@@ -178,7 +180,9 @@ def configure(*, apply: bool) -> dict[str, object]:
         )
     if controlled_registration:
         hook = urlsplit(before_create_url)
-        if hook.scheme != "https" or not hook.hostname or hook.username is not None:
+        if (hook.scheme != "https" or not hook.hostname or hook.username is not None
+                or hook.password is not None or hook.port == 0 or hook.fragment
+                or any(c.isspace() for c in hook.netloc)):
             raise ValueError("IDENTITY_BEFORE_CREATE_URL must be an HTTPS endpoint")
     # Keep the offline plan stable while using the v2 password policy wire format.
     policy = {
@@ -222,7 +226,8 @@ def configure(*, apply: bool) -> dict[str, object]:
                 raise RuntimeError("Bootstrap claims could not be verified")
     except (GoogleAuthError, requests.RequestException):
         raise RuntimeError("Identity Platform setup unavailable") from None
-    return {**desired, "validated": True, "public_signup_disabled": controlled_registration}
+    # Configuring a hook does not prove that it denies unauthorized registrations.
+    return {**desired, "validated": True, "registration_enforcement_verified": False}
 
 
 def main() -> None:

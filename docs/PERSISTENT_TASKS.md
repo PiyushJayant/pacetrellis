@@ -1,18 +1,14 @@
-# Task workflow operations
+# Task goals, workflows and private dispatch
 
-[Architecture and backlog](architecture/persistent-agents.md) · [Phase 3 worker runbook](PHASE_3_WORKFLOWS_DISPATCH.md) · [Release evidence](RELEASE_READINESS.md)
-
-## What runs today
-
-A signed-in member selects one to 32 existing tasks they created in the current tenant. The goal stores their order, the desired outcome and a deadline. Completion requires every selected task to be done. A check reads task status, records progress, and adds an inbox entry only for a meaningful change. A missing task blocks completion. Checks are manual by default. The [optional private worker](PERSISTENT_RUNTIME.md) can process scheduled checks after separate activation. Workflows attached to goals use their own advance endpoint and must complete their dependency graph.
+A signed-in member selects one to 32 existing tasks they created in the current tenant. The goal stores their order, the desired outcome and a deadline. Completion requires every selected task to be done. A check reads task status, records progress, and adds an inbox entry only for a meaningful change. A missing task blocks completion. Checks are manual by default. The [optional private worker](#private-dispatch) can process scheduled checks after separate activation. Workflows attached to goals use their own advance endpoint and must complete their dependency graph.
 
 For example, a learner can select the tasks for a lesson and quiz, record the lesson as done, and check the goal. The next checkpoint shows one of two done. A second check with no new facts adds no message. Finishing the quiz closes the goal on the next check. Refreshing a closed goal reads the existing result.
 
-The new router is present only when `AUTH_MODE=identity_platform` and `APP_MODE=full`. It accepts bearer tokens through the existing authentication middleware. Authentication, database role, active subject, tenant and task ownership are independent checks. Viewers cannot use the workflow. The API rejects extra input fields including client-supplied tenant and owner IDs. Use synthetic data for local validation.
+The [goal router](../productivity_intelligence/task_goals.py) is present only when `AUTH_MODE=identity_platform` and `APP_MODE=full`. It accepts bearer tokens through the [authentication middleware](IDENTITY.md). Authentication, database role, active subject, tenant and task ownership are independent checks. Viewers cannot use the workflow. The API rejects extra input fields including client-supplied tenant and owner IDs. Use synthetic data for local validation.
 
 ## Interfaces
 
-The base path is `/api/task-goals`. Send JSON and include an `Idempotency-Key` header containing a fresh UUID for create and each new command. Reuse that UUID only with the identical request when retrying. Reads and due checks do not need the header.
+The base path is `/api/task-goals`. Send JSON and include an `Idempotency-Key` header containing a fresh UUID when creating a goal or issuing a new command. Reuse that UUID only with the identical request when retrying. Reads and due checks do not need the header.
 
 | Method and path | Request | Result |
 |---|---|---|
@@ -21,20 +17,12 @@ The base path is `/api/task-goals`. Send JSON and include an `Idempotency-Key` h
 | POST /api/task-goals/{goal_id}/commands | One action and the current version plus action fields below | 200, new snapshot or same stored receipt on retry |
 | POST /api/task-goals/check-due | Empty body or empty JSON object | 200, a checkpoint for one eligible goal owned by this caller or an idle result |
 
-Example creation request using existing synthetic task IDs.
-
-```json
-{
-  "source_request": "Help me finish my SQL lesson and quiz by Friday.",
-  "outcome": "Complete the lesson and submit the quiz",
-  "task_ids": [41, 42],
-  "deadline": "2027-01-08T18:00:00+05:30",
-  "check_interval_seconds": 3600,
-  "max_checks": 100
-}
-```
-
-The interval ranges from 60 to 86,400 seconds. The total budget ranges from one to 1,000 claims, including crashed attempts. Defaults are one hour and 100 claims. Choose the interval and budget to cover the intended duration. The deadline is an overdue signal. It does not silently change task dates or mark unfinished work as complete.
+For creation, send `source_request`, `outcome`, an ordered `task_ids` array
+of distinct positive IDs and an ISO 8601 `deadline` with a UTC offset.
+`check_interval_seconds` accepts 60–86,400 seconds and defaults to one hour.
+`max_checks` accepts 1–1,000 claims and defaults to 100, including crashed
+attempts. Choose the interval and budget to cover the intended duration.
+The deadline signals overdue work. It leaves dates and task status unchanged.
 
 | Action | Extra body fields beyond action and version | Allowed transition and effect |
 |---|---|---|
@@ -58,11 +46,40 @@ For a goal at version 1, the first decision request could be `{"action":"propose
 }
 ```
 
-The decision expires after five minutes. A different actor, tenant, goal, task, version, altered task timestamp, or reused approval cannot authorize a new write. The task status, approval consumption, next check and command receipt commit atomically. Progress and the inbox update in a separate checkpoint. An approval response can still show the previous done count. Call check-due and read the goal again. Approvals cover this workflow operation only. Existing direct task CRUD has its own policy.
+The decision expires after five minutes. A change of actor, tenant, goal, task, version or task timestamp invalidates consent. Replaying a consumed approval cannot authorize another write. The task status, approval consumption, next check and command receipt commit atomically. Progress and the inbox update in a separate checkpoint. An approval response can still show the previous done count. Call check-due and read the goal again. Approvals cover this workflow operation only. Specialist proposals use a [separate decision API](PERSISTENT_RUNTIME.md#consent-and-scheduling).
 
 Every snapshot contains `goal_id`, `workflow`, `version`, `state`, `task_ids`, `done_ids`, `done_count`, `criteria`, `blocker`, `next_action`, `next_check_at`, budget counters, and any pending decision or failure reason. Deduplicate inbox entries by goal ID and version. Notifications are persisted for in-app retrieval only.
 
-## Recovery
+## Launching a workflow
+
+The [skills catalog](../productivity_intelligence/skills.py) and
+[workflow API](../productivity_intelligence/workflows.py) require explicit
+user action. Send a fresh UUID `Idempotency-Key` for each launch, workflow
+creation or retry command. Reuse the same key on an identical retransmission.
+
+| Endpoint | Input and result |
+|---|---|
+| `GET /api/skills` | Read the catalog, launch schema, permission and completion rule. The supervisor's `propose_task_plan` always returns `started=false`. |
+| `POST /api/skills/launch` | Send `{"goal_id":"<uuid>","skill":"learning-sequence/v1"}` for a chain or use `parallel-review/v1` for pairs followed by the last task after all prerequisites. |
+| `POST /api/workflows` | Explicit graph for a goal with no workflow yet. Example body `{"goal_id":"<uuid>","steps":[{"task_id":11},{"task_id":12,"depends_on":[11]}],"max_parallel":2,"max_attempts":3}`. Cycles, unknown parents and duplicates fail. |
+| `GET /api/workflows/{run_id}` | Read version, state and step results. Read the parent for progress and notices. |
+| `POST /api/workflows/{run_id}/advance` | Submit an empty body for one manual batch. Inspect the run before repeating. The flat `check-due` route skips attached graphs. |
+| `POST /api/workflows/{run_id}/retry` | Send the current failed run version, for example `{"version":3}`. Up to two retries within the original budget. |
+
+Each run has a UUID and a unique goal ID. A step uses run and task IDs, dependency IDs, position, attempts, lease and output. Choose `max_parallel` from 1–4 (default 2) and `max_attempts` from 1–5 (default 3). Execution uses database facts without parallel model processes. A lease expires after 30 seconds. A crash consumes the check. Expired leases use backoff and jitter, up to the configured attempt limit. A recoverable worker failure pauses the goal. Exhausted retries or budget cause terminal failure. Manual and scheduled claims share the same goal counter. Completion rechecks all facts and requires the graph join. Later task changes do not reopen terminal goals.
+
+The first finish receipt for a nonterminal batch also refreshes the parent goal’s completed task IDs and blockers. A change invalidates outstanding goal approvals and publishes one notice. The claim already consumed a check. Only the final join can complete the goal.
+
+A stale version or conflicting key requires a fresh read. Transport can fail after commit. Reuse the key and inspect persisted state. A terminal workflow cannot be restarted by replaying an old delivery.
+
+## Persistence and recovery
+
+[The goal storage functions](../setup/migrations/0009_task_goals.sql) serialize
+writes on the tenant, owner and request UUID. An owner-scoped claim locks one
+eligible row and skips locked rows. Checks revalidate ownership at execution.
+Checkpoints and notifications commit together. Receipt text is private.
+For troubleshooting use correlation ID, route template, operation, status and
+latency. Keep bodies, tokens, lease IDs and approval payloads out of logs.
 
 | Condition | What the service does | Safe response |
 |---|---|---|
@@ -75,34 +92,103 @@ Every snapshot contains `goal_id`, `workflow`, `version`, `state`, `task_ids`, `
 | Three abandoned claims or exhausted total budget | Records worker_timeout or budget_exhausted and clears the schedule. The final claim may return idle after recording failure | Inspect the goal and its inbox. Review the cause before creating a new plan |
 | Task disappeared | Records missing_task once, retains the original plan | Review the missing task. Cancel and create a new plan to change task IDs |
 
-### Persistence and boundaries
+[Privacy maintenance](PRIVACY_MAINTENANCE.md) covers erasure and terminal
+record cleanup. See [runtime services](PERSISTENT_RUNTIME.md) for reviews,
+memory, watches and scheduling consent.
 
-- `setup/migrations/0008_membership_policy.sql` serializes membership and erasure checks, validates active administrators and surviving owners, and preserves previously granted procedure signatures.
-- `setup/migrations/0009_task_goals.sql` adds `task_goals` keyed by goal UUID with a membership foreign key and active due index. A single task-progress/v1 row holds plan, status, lease, approval and checkpoint. Only one current lease exists. The owner-scoped claim takes a row lock with SKIP LOCKED. Task references are deliberately checked by tenant and creator on use so normal deletes remain possible.
-- `task_goal_receipts` uses tenant, owner and request UUID as the unique key. A transaction lock serializes same-key writes. `task_goal_notifications` uses goal and revision. Checkpoints and notifications commit together. Membership erasure cascades through all three tables. Migration 0015 adds scheduled cleanup of terminal goals after 90 days. Receipts may include submitted text. Limit access and complete retention review before production.
-- `mcp_toolbox/tools.yaml` exposes one fixed SQL operation to the private client. No agent toolset contains it. `productivity_intelligence/task_goals.py` checks the command shape and binds identity on every call. The current checkpoint implements the Task domain check deterministically. It does not invoke a Gemini specialist, schedule a child agent or process external data.
-- Application logs use a route template, correlation ID, command name, status and latency. Verify upstream access logs and retention separately. Do not record request bodies, source text, tokens, lease IDs or approval payloads in troubleshooting notes.
+## Private dispatch
 
-### Local verification
+Dispatch is optional. Keep `ENABLE_WORKFLOW_DISPATCH=false`. The assistant's
+`full` deployment pins the [dispatch Toolbox](../Dockerfile.dispatch-toolbox)
+image but leaves installation of the worker, dispatch Toolbox, Cloud Tasks
+queue and Scheduler to a separately authorized operation. Manual goal checks
+and workflow advancement remain available without the worker.
 
-Use the pinned development dependencies and an empty, disposable PostgreSQL cluster like the one in `.github/workflows/ci.yml`. The integration fixture creates a random database and four cluster roles, then drops its own database and roles. It requires create-database and role privileges including the test CDC replication grant. Never use a shared or live database. Without `TEST_POSTGRES_HOST` database cases skip.
+The [plan renderer](../setup/dispatch_plan.py) has no apply mode. Review the
+disabled configuration offline using synthetic identifiers.
 
-```powershell
-$env:PYTHON_DOTENV_DISABLED = "1"
-$env:TEST_POSTGRES_HOST = "127.0.0.1"
-# Supply the disposable cluster's TEST_POSTGRES_PORT, TEST_POSTGRES_DATABASE,
-# TEST_POSTGRES_USER and TEST_POSTGRES_PASSWORD in this test process.
-.\.venv\Scripts\python.exe -m pytest -ra
-.\.venv\Scripts\python.exe -m ruff check .
-.\.venv\Scripts\python.exe -m mypy main.py productivity_intelligence setup
-.\.venv\Scripts\python.exe setup/evaluate_contracts.py
-.\.venv\Scripts\python.exe -m setup.phase3_validate
+```bash
+python -m setup.dispatch_plan \
+  --project test-project --region us-central1 \
+  --url https://worker.example.run.app \
+  --toolbox-url https://toolbox.example.run.app \
+  --dispatch-toolbox-url https://dispatch.example.run.app \
+  --queue workflow
 ```
 
-The PostgreSQL fixture replaces only the missing vector type and embedding service in the baseline SQL. It executes the ordered migration runner and verifies a second no-op pass. HTTP integration runs the application with simulated identity verification and a transport that executes the actual parameterized Toolbox statement as the application role. A separate SDK test verifies pinned-client invocation with intercepted network traffic.
+```mermaid
+sequenceDiagram
+  participant S as Scanner
+  participant D as Database
+  participant Q as Queue
+  participant W as Worker
+  S->>D: Discover due goals and reserve envelopes
+  D-->>S: Opaque job IDs
+  S->>Q: Enqueue by job ID with worker identity
+  Q->>W: Deliver job ID
+  W->>D: Lock membership, parent and delivery
+  alt Stale or already processed
+    D-->>W: Acknowledge without a new effect
+  else Authorized and due
+    W->>D: Observe one ready batch and check prerequisites
+    D->>D: Commit result, notice and next check together
+    D-->>W: Completed or failed
+  end
+  W-->>Q: Acknowledge after commit
+```
 
-### Rollback and rollout
+An index enforces one queued delivery per goal. A scan requests 1–20 envelopes, default 10. The database retains long-range schedules. Reissue uses the same UUID, exponential delay and jitter. Five failed submission windows pause the matching active goal. A name collision never proves completion. Queue payloads contain only `job_id`. The [dispatch function](../setup/migrations/0023_workflow_dispatch.sql)
+defers to manual leases and rechecks membership and goal versions. A duplicate
+or stale delivery must never advance the checkpoint twice. The worker performs
+deterministic SQL checks. It has no model calls, approval authority or direct
+task mutation capability.
 
-Keep cloud resources suspended. Before an approved rollout, verify the full migration manifest, rehearse against AlloyDB, validate the actual Toolbox contract and protect first-service traffic. Apply schema before Toolbox and the assistant. Test authentication, replay and revocation on a synthetic tenant. Stop new checks on failure, withdraw the new assistant route by reverting traffic to a verified compatible revision, and retain the additive tables for investigation. Assistant traffic rollback does not restore Toolbox or undo migrations. Never edit applied checksums or run an older migration image against newer history. Forward-fix database policy with a new migration. Reconcile committed effects before replaying work.
+### Review before any activation
 
-See [persistent runtime operations](PERSISTENT_RUNTIME.md) for tenant-scoped ADK chat, workflow steps, the private scheduler and worker, retention and recovery. Cloud activation, a release rehearsal and general agent approval policy remain open. External delivery carries no exactly-once guarantee.
+GCP remains suspended and Phase 11 is locked. For any future authorized
+window, require the complete migration manifest and digest-pinned application
+and Toolbox images. Use distinct private origins for the worker and both
+Toolboxes. The worker entry point is `uvicorn productivity_intelligence.dispatch:app --app-dir /app/agents --host 0.0.0.0 --port 8080`.
+Use the reviewed settings and pinned secret references with the worker-only
+overrides from the renderer. Set both `TOOLBOX_URL` and `TOOLBOX_AUDIENCE` to
+the dispatch Toolbox origin. Require zero minimum instances, at most two
+worker instances and a 120-second worker timeout.
+
+| Identity | Permitted path |
+|---|---|
+| `workflow-toolbox` | Private [dispatch manifest](../mcp_toolbox/dispatch.yaml) on port 5000. Sole reader of the dedicated `DISPATCH_DB_PASSWORD` secret at a pinned numeric version. |
+| `workflow-runtime` | Invoke only the dispatch Toolbox, enqueue to the designated queue and act as `workflow-work` for task delivery. |
+| `workflow-scan` | Scheduler OIDC identity for `POST /internal/scan` only. |
+| `workflow-work` | Tasks OIDC identity for `POST /internal/work` only. |
+
+Require the dedicated `DISPATCH_DB_USER` login to inherit only the non-login
+`productivity_dispatch` group with schema usage and execution of
+`dispatch_command`. Deny superuser, database creation, role creation and
+replication privileges. Verify [SQL isolation](../setup/migrations/0016_dispatch_isolation.sql)
+in both directions. Deny cross-Toolbox invocation and anonymous access.
+[The worker](../productivity_intelligence/dispatch.py) requires the worker
+origin as audience. Swapped callers, missing, expired or wrong-audience
+tokens must fail before any operation.
+
+Keep the queue and Scheduler paused. Review a five-minute UTC scan with
+`{"limit":10}`, two queue deliveries per second, four concurrent deliveries,
+five attempts and 5–60 second backoff with three doublings. Only a separately
+authorized worker revision may enable dispatch. Require a synthetic goal and
+duplicate delivery check before considering queue resumption followed by
+Scheduler resumption.
+
+### Drain and reversal
+
+1. Pause Scheduler, then the queue. Wait for in-flight work to finish.
+2. Disable dispatch on every routed or tagged worker revision. Withdraw
+   stale routes and tags. Keep the worker and dispatch Toolbox private at
+   zero minimum instances. An assistant traffic rollback leaves both unchanged.
+3. Reconcile queued, stale, denied and failed jobs, active goals and leases
+   with [operator metrics](../setup/runtime_metrics.sql). Keep ambiguous goals
+   paused until receipts agree.
+4. After the final routing change, require the [shutdown drain record](SHUTDOWN.md#drain-record)
+   for the exact revisions and paused triggers. Confirm zero in-flight calls
+   and writes and reconcile leases before suspending the database.
+5. Retain `WORKER_SERVICE_NAME`, `DISPATCH_QUEUE` and `DISPATCH_SCHEDULER_NAME`
+   in the [shutdown inventory](SHUTDOWN.md) until verified absent. Preserve
+   the schema and manual routes. Reconcile pending jobs before any restart.

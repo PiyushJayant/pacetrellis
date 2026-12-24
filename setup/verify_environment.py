@@ -5,6 +5,8 @@ from pathlib import Path
 
 from packaging.requirements import Requirement
 
+from setup.check_python import check_arguments
+
 
 def verify(root: Path) -> list[str]:
     errors = []
@@ -35,6 +37,7 @@ def verify(root: Path) -> list[str]:
 
 
 if __name__ == "__main__":
+    print(check_arguments())
     problems = verify(Path(__file__).resolve().parent.parent)
     if problems:
         raise SystemExit("\n".join(problems))

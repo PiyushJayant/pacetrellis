@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 
+REPLY_FAILURE = "Reply interrupted. Refresh to verify changes before retrying."
+
 FORBIDDEN_VISIBLE_PATTERNS = {
     "standalone internal event number": re.compile(r"(?m)^\s*#\d+\s*$"),
     "function-call internals": re.compile(
@@ -32,10 +34,11 @@ FORBIDDEN_VISIBLE_PATTERNS = {
         re.IGNORECASE,
     ),
     "internal runtime identifier": re.compile(
-        r"\b(?:trace_id|traceId|invocation_id|function_call_id|functionCallId)\b"
+        r"\b(?:trace_id|traceId|invocation_id|function_call_id|functionCallId)\b",
+        re.IGNORECASE,
     ),
     "database error internals": re.compile(
-        r"\b(?:SQLSTATE|pg8000|OperationalError|ProgrammingError)\b"
+        r"\b(?:SQLSTATE|pg8000|OperationalError|ProgrammingError)\b", re.IGNORECASE,
     ),
 }
 
