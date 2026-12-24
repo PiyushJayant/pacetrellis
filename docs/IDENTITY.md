@@ -36,7 +36,11 @@ must review the following route and demonstrate that direct access is denied.
 Deployment checks identity settings before provisioning. The installer and
 preflight share the same validation for registration URLs and claim names.
 Reject whitespace in a hook URL and choose distinct, non-reserved tenant and
-role claims. Correct invalid settings before retrying.
+role claims. Preflight checks that the owner claims fit the 1,000-character
+limit for `customAttributes` after compact JSON encoding, including escapes.
+Leave room for existing claims. During authorized setup the installer checks
+the combined record against the same limit before any policy or account write.
+Correct invalid settings before retrying.
 
 The offline plan reports the selected project and realm, password policy and
 whether a registration hook URL was supplied. It omits the account UID and
@@ -63,8 +67,8 @@ existing database requires reviewing those mappings for collisions first.
   job before any writes. Verify the hook's actual enforcement for this realm
   during the approved window.
 
-The job checks the exact account, realm, enabled status, existing claims and
-merged claim size before changing policy. It preserves unrelated attributes
+The job checks the exact account, realm, enabled status and existing claims
+before changing policy. It preserves unrelated attributes
 and refuses conflicting owner or tenant claims and any `app_membership_id`.
 Use the membership flow for accounts that already have a versioned grant.
 Keep a single claim writer active throughout bootstrap.

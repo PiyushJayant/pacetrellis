@@ -201,6 +201,20 @@ def test_cloud_auth_requires_review_and_is_skipped_for_plans():
     assert STEPS.index(materialize_env) < STEPS.index(review) < STEPS.index(auth)
 
 
+def test_hosted_check_name_is_protected_and_scoped_to_full_review_and_execution():
+    key = "SHUTDOWN_UPTIME_NAME"
+    assert key not in INPUTS and key not in JOB.get("env", {})
+    steps = [step for step in STEPS if key in step.get("env", {})]
+    assert steps == [
+        _step("Check reviewer-installed scope before cloud authentication"),
+        _step("Execute approved billing-gated action"),
+    ]
+    for step in steps:
+        assert step["env"][key] == (
+            "${{ inputs.action == 'full' && secrets.SHUTDOWN_UPTIME_NAME || '' }}"
+        )
+
+
 def test_approval_inputs_never_come_from_release_artifact_or_workflow_inputs():
     excluded = {
         "cleanup", "security", "privacy", "privacy-erase",

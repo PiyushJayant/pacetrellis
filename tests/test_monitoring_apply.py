@@ -35,6 +35,8 @@ def configure(monkeypatch, **overrides):
         "WORKER_SERVICE_NAME": "worker",
         "DISPATCH_SCHEDULER_NAME": "scan", "DISPATCH_QUEUE": "workflow",
         "ENABLE_MONITORING": "true",
+        "AUTO_SUSPEND_AFTER_DEPLOY": "false",
+        "SHUTDOWN_UPTIME_NAME": "",
         "ENABLE_LOG_METRICS": "true",
         "ENABLE_UPTIME_CHECK": "true",
         "UPTIME_CHECK_PERIOD_MINUTES": "5",
@@ -103,8 +105,10 @@ def test_matching_controls_need_no_writes_and_are_reread(monkeypatch, offline, a
     run.assert_not_called()
 
 
-def test_create_missing_resources_from_full_spec_in_dependency_order(monkeypatch, offline):
-    expected = configure(monkeypatch)
+@pytest.mark.parametrize("action", ["monitoring-apply", "resume", "full"])
+def test_create_missing_resources_from_full_spec_in_dependency_order(monkeypatch, offline, action):
+    expected = configure(monkeypatch, CLOUD_APPROVED_ACTION=action,
+                         AUTO_SUSPEND_AFTER_DEPLOY="false" if action == "full" else "true")
     assert expected["uptime"][0]["period"] == "300s"
     monkeypatch.setenv("SMOKE_ID_TOKEN", "private")
     monkeypatch.setenv("ASSISTANT_INVOKER_TOKEN", "private-invoker")
@@ -216,9 +220,9 @@ def test_explicit_disable_removes_only_the_named_uptime_and_exclusion(monkeypatc
     host, fetch, run = offline
     before["uptime"][0]["name"] = CHECK
     before["uptime"].append({"name": CHECK + "2", "displayName": "unrelated"})
-    monkeypatch.setenv("SHUTDOWN_UPTIME_NAME", CHECK)
     before["exclusions"].append({"name": "external"})
-    after = configure(monkeypatch, ENABLE_UPTIME_CHECK="false", EXCLUDE_HEALTH_CHECK_LOGS="false")
+    after = configure(monkeypatch, ENABLE_UPTIME_CHECK="false", EXCLUDE_HEALTH_CHECK_LOGS="false",
+                      SHUTDOWN_UPTIME_NAME=CHECK)
     fetch.side_effect = [before, deepcopy(before), after]
     run.side_effect = None
     apply.main([])
@@ -252,6 +256,72 @@ def test_unverified_uptime_removal_blocks_all_changes(monkeypatch, offline, faul
     fetch.side_effect = [before]
     with pytest.raises(RuntimeError, match="uptime removal blocked"):
         apply.main([])
+    run.assert_not_called()
+
+
+@pytest.mark.parametrize("action,pin", [
+    ("resume", CHECK), ("monitoring-apply", CHECK), ("full", ""),
+])
+def test_automatic_suspension_preflight_requires_full_scope(monkeypatch, offline, action, pin):
+    configure(monkeypatch, CLOUD_APPROVED_ACTION=action, AUTO_SUSPEND_AFTER_DEPLOY="true",
+              SHUTDOWN_UPTIME_NAME=pin)
+    with pytest.raises(RuntimeError, match="Cloud operation|SHUTDOWN_UPTIME_NAME"):
+        apply.main(["--check-auto-suspend"])
+    for operation in offline:
+        operation.assert_not_called()
+
+
+@pytest.mark.parametrize("fault", ["missing", "replaced", "duplicate", "host", "renamed", "path"])
+def test_auto_suspend_requires_the_same_removable_check_at_every_stage(monkeypatch, offline, fault):
+    before = configure(monkeypatch, CLOUD_APPROVED_ACTION="full", AUTO_SUSPEND_AFTER_DEPLOY="true",
+                       SHUTDOWN_UPTIME_NAME=CHECK)
+    before["uptime"][0]["name"] = CHECK
+    changed = deepcopy(before)
+    checks = changed["uptime"]
+    if fault == "missing":
+        checks.clear()
+    elif fault == "replaced":
+        checks[0]["name"] += "2"
+    elif fault == "duplicate":
+        checks.append(dict(checks[0], name=CHECK + "2"))
+    elif fault == "host":
+        checks[0]["monitoredResource"]["labels"]["host"] = "other.run.app"
+    elif fault == "renamed":
+        checks[0]["displayName"] = "renamed"
+    else:
+        checks[0]["httpCheck"]["path"] = "/other"
+
+    _, fetch, run = offline
+    read = Mock(return_value=checks)
+    monkeypatch.setattr(apply.inventory, "gcloud_json", read)
+    with pytest.raises(RuntimeError, match="uptime"):
+        apply.main(["--check-auto-suspend"])
+    fetch.assert_not_called()
+
+    # Even unrelated writes must wait for a valid uptime inventory.
+    fetch.side_effect = [dict(changed, metrics=[]), before, changed]
+    with pytest.raises(RuntimeError, match="uptime"):
+        apply.main([])
+    with pytest.raises(RuntimeError, match="uptime"):
+        apply.main([])
+    assert fetch.call_count == 3
+    run.assert_not_called()
+
+
+def test_auto_suspend_accepts_existing_approved_check_without_creation(monkeypatch, offline):
+    current = configure(monkeypatch, CLOUD_APPROVED_ACTION="full", AUTO_SUSPEND_AFTER_DEPLOY="true",
+                        SHUTDOWN_UPTIME_NAME=CHECK)
+    current["uptime"][0]["name"] = CHECK
+    host, fetch, run = offline
+    read = Mock(return_value=current["uptime"])
+    monkeypatch.setattr(apply.inventory, "gcloud_json", read)
+    apply.main(["--check-auto-suspend"])
+    host.assert_called_once_with(PROJECT)
+    read.assert_called_once_with(["monitoring", "uptime", "list-configs", "--project=" + PROJECT])
+    fetch.assert_not_called()
+    fetch.side_effect = [current, deepcopy(current)]
+    apply.main([])
+    assert fetch.call_count == 2
     run.assert_not_called()
 
 

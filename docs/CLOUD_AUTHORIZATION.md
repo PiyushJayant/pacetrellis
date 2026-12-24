@@ -111,7 +111,11 @@ For each provider action, an independent reviewer approves one exact scope. Neit
 | `rollback_target`, `cleanup_owner`, `cleanup_authority`, `billing_disablement_owner` | Named recovery target and accountable identities. An independent operator tracks spend, timeout, rollback and billing disablement. The guard does not meter spend or provide a watchdog. |
 
 For [hosted check removal](SHUTDOWN.md#before-the-window), include
-`SHUTDOWN_UPTIME_NAME` in `resources`. For a [CDC resume](REPORTING.md#interrupted-stream-preparation),
+`SHUTDOWN_UPTIME_NAME` in `resources`. This also applies to `full` when monitoring,
+hosted uptime and automatic suspension are all enabled. Review the existing check
+before issuing approval. For hosted `full`, supply the same name through the
+protected environment secret `SHUTDOWN_UPTIME_NAME` for the scope check and
+execution. Leave it unset when the record has no check. For a [CDC resume](REPORTING.md#interrupted-stream-preparation),
 include `CDC_RESUME_RUN_ID` and `CDC_RESUME_LSN`. These values come from
 independently reviewed inventory and must be supplied outside `.env`.
 
