@@ -1,4 +1,4 @@
-"""Strict local filters for the shutdown script. Never executes a provider command."""
+"""Strict local filters for release and shutdown readbacks. No provider commands."""
 
 from __future__ import annotations
 
@@ -136,16 +136,56 @@ def service(data: dict, name: str) -> list[str]:
     return updates
 
 
-def revisions(data: dict, name: str) -> list[str]:
-    require(not service(data, name), "Service minimum or invoker IAM check not reconciled")
-    traffic = rows(data["status"]["traffic"])
-    require(bool(traffic), "No serving revision found")
-    result = set()
-    for route in traffic:
+def traffic_state(
+    data: dict, name: str, *, ready: bool = True,
+) -> tuple[dict[str, int], dict[str, str]]:
+    """Check a single reconciled service snapshot including zero-percent tagged routes."""
+    metadata, status = data["metadata"], data["status"]
+    require(metadata["name"] == name, "Service scope mismatch")
+    generation = str(metadata["generation"])
+    require(bool(re.fullmatch("[1-9][0-9]*", generation))
+            and str(status["observedGeneration"]) == generation, "Stale service generation")
+    if ready:
+        conditions = [row["status"] for row in rows(status["conditions"])
+                      if row["type"] == "Ready"]
+        require(conditions == ["True"], "Service readiness not verified")
+    split: dict[str, int] = {}
+    tags: dict[str, str] = {}
+    for route in rows(status["traffic"]):
         revision = valid_name(route["revisionName"])
         require(revision.startswith(name + "-"), "Unexpected serving revision")
-        result.add(revision)
-    return sorted(result)
+        percent = route.get("percent", 0)
+        require(type(percent) is int and 0 <= percent <= 100, "Invalid traffic weight")
+        require(not percent or not split.get(revision), "Ambiguous traffic split")
+        split[revision] = split.get(revision, 0) + percent
+        if "tag" in route:
+            tag = valid_name(route["tag"], r"[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?")
+            require(tag not in tags, "Duplicate traffic tag")
+            tags[tag] = revision
+    require(sum(split.values()) == 100, "Incomplete traffic inventory")
+    return split, tags
+
+
+def assistant_target(data: dict, name: str, mode: str) -> str:
+    # An unhealthy candidate must not prevent recovery of the approved rollback revision.
+    split, tags = traffic_state(data, name, ready=mode != "rollback")
+    if mode == "baseline":
+        require("--invoker-iam-check" not in service(data, name), "Invoker IAM check disabled")
+        live = [rev for rev, weight in split.items() if weight == 100]
+        require(len(live) == 1, "Expected one serving baseline")
+        return live[0]
+    revision = tags["rollback"]
+    require(revision != tags.get("candidate"), "Candidate cannot be the rollback target")
+    if mode == "rolled-back":
+        require(split[revision] == 100, "Rollback traffic not verified")
+    return revision
+
+
+def revisions(data: dict, name: str) -> list[str]:
+    require(not service(data, name), "Service minimum or invoker IAM check not reconciled")
+    # A failed service can still be drained. Require a complete, current route inventory.
+    split, _ = traffic_state(data, name, ready=False)
+    return sorted(split)
 
 
 def revision(data: dict, name: str, expected: str, worker: str) -> None:
@@ -247,6 +287,8 @@ def main(command: str, *args: str) -> None:
         result = public_members(data)
     elif command == "service":
         result = service(data, args[0])
+    elif command in ("baseline", "rollback", "rolled-back"):
+        result = [assistant_target(data, args[0], command)]
     elif command == "revisions":
         result = revisions(data, args[0])
     elif command == "revision":
@@ -268,6 +310,6 @@ if __name__ == "__main__":
     try:
         main(*sys.argv[1:])
     except ShutdownError as error:
-        sys.exit(f"Shutdown blocked. {error}.")
+        sys.exit(f"Readback blocked. {error}.")
     except (OSError, KeyError, IndexError, TypeError, ValueError, AttributeError, RecursionError):
-        sys.exit("Shutdown blocked. Missing or malformed inventory or evidence.")
+        sys.exit("Readback blocked. Missing or malformed inventory or evidence.")

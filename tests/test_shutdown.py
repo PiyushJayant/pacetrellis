@@ -91,12 +91,13 @@ gcloud() {
         if [[ "$*" == *"--member=$role "* ]]; then : >"$4-$role"; fi
       done ;;
     "run services describe")
-      echo '{"metadata":{"name":"'"$4"'","annotations":'
+      echo '{"metadata":{"name":"'"$4"'","generation":2,"annotations":'
       if [[ -e "updated-$4" ]]; then echo '{}'
       else echo '{"run.googleapis.com/minScale":"1",
         "run.googleapis.com/invoker-iam-disabled":"true"}'
       fi
-      echo '},"status":{"traffic":[{"revisionName":"'"$4"'-001","percent":100}]}}' ;;
+      echo '},"status":{"observedGeneration":2,"traffic":['
+      echo '{"revisionName":"'"$4"'-001","percent":100}]}}' ;;
     "run services update")
       [[ "$*" == *"--invoker-iam-check --min=0"* ]] || return 93
       : >"updated-$4" ;;
@@ -296,7 +297,8 @@ def test_orphan_dispatch_partial_targets_and_unknown_trigger_states_block_shutdo
 
 
 def test_tagged_revisions_and_paused_dispatch_must_be_safe():
-    service = {"metadata": {"name": "worker"}, "status": {"traffic": [
+    service = {"metadata": {"name": "worker", "generation": 2},
+               "status": {"observedGeneration": 2, "traffic": [
         {"revisionName": "worker-002", "percent": 100},
         {"revisionName": "worker-001", "tag": "rollback"},
     ]}}
@@ -343,3 +345,49 @@ def test_stopped_state_and_never_policy_are_both_required_for_every_instance():
             shutdown.instances([primary, pool], ENV, verify=True)
     with pytest.raises(shutdown.ShutdownError):
         shutdown.instances([primary], {**ENV, "ENABLE_ALLOYDB_READ_POOL": "true"}, verify=True)
+
+
+@pytest.mark.parametrize("scenario", [
+    "generation", "service", "bool_generation", "readiness", "duplicate_ready", "fractional",
+    "extra_tag", "sum", "duplicate", "candidate_rollback", "wrong_revision",
+])
+def test_unverified_release_traffic_cannot_be_a_baseline_or_rollback(scenario):
+    metadata = {"name": "worker", "generation": "7"}
+    conditions = [{"type": "Ready", "status": "True"}]
+    traffic = [
+        {"revisionName": "worker-001", "percent": 100, "tag": "rollback"},
+        {"revisionName": "worker-002", "tag": "candidate"},
+    ]
+    status = {"observedGeneration": 7, "conditions": conditions, "traffic": traffic}
+    service = {"metadata": metadata, "status": status}
+    assert shutdown.assistant_target(service, "worker", "baseline") == "worker-001"
+    if scenario == "generation":
+        status["observedGeneration"] = 6
+    elif scenario == "service":
+        metadata["name"] = "unrelated"
+    elif scenario == "bool_generation":
+        metadata["generation"], status["observedGeneration"] = True, 1
+    elif scenario == "readiness":
+        conditions[0]["status"] = "Unknown"
+    elif scenario == "duplicate_ready":
+        conditions.append(conditions[0])
+    elif scenario == "fractional":
+        traffic[0]["percent"] = 100.0
+    elif scenario == "extra_tag":
+        traffic.append({"revisionName": "worker-003", "tag": "candidate"})
+    elif scenario == "sum":
+        traffic[0]["percent"] = 99
+    elif scenario == "duplicate":
+        traffic[0]["percent"] = 50
+        traffic.append({"revisionName": "worker-001", "percent": 50})
+    elif scenario == "candidate_rollback":
+        traffic[1]["revisionName"] = "worker-001"
+        with pytest.raises(shutdown.ShutdownError):
+            shutdown.assistant_target(service, "worker", "rollback")
+        return
+    else:
+        traffic[1]["revisionName"] = "other-002"
+    with pytest.raises(shutdown.ShutdownError):
+        shutdown.assistant_target(service, "worker", "baseline")
+    with pytest.raises(shutdown.ShutdownError):
+        shutdown.assistant_target(service, "worker", "rolled-back")

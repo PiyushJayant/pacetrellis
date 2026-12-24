@@ -3,15 +3,14 @@
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
-from setup import rollout, runtime_probe
+from setup import rollout, runtime_probe, shutdown
 from setup.cloud_guard import require_phase5
-from setup.runtime_release import _require, _unique
+from setup.runtime_release import _require
 
 
 def verify_stage(args: argparse.Namespace, now: datetime) -> str:
@@ -29,28 +28,17 @@ def verify_stage(args: argparse.Namespace, now: datetime) -> str:
     response = runtime_probe._command(
         "gcloud", "run", "services", "describe", stage["target"], *scope, "--format=json",
     )
-    service = json.loads(response, object_pairs_hook=_unique)
-    status = service["status"]
-    _require(service["metadata"]["name"] == stage["target"])
-    _require(service["metadata"]["generation"] == status["observedGeneration"])
-    ready, = (item for item in status["conditions"] if item["type"] == "Ready")
-    _require(ready["status"] == "True")
-    split = {baseline: 0, candidate: 0}
-    tags: dict[str, str] = {}
-    for item in status["traffic"]:
-        percent = item.get("percent", 0)
-        _require(type(percent) is int and 0 <= percent <= 100)
-        revision = item["revisionName"]
-        if percent:
-            _require(revision in split and split[revision] == 0)
-            split[revision] = percent
-        tag = item.get("tag")
-        if tag in ("candidate", "rollback"):
-            _require(tag not in tags)
-            tags[tag] = revision
-    _require(tags.get("candidate") == candidate)
-    if args.post or args.percent != 5:
-        _require(tags.get("rollback") == baseline)
+    service = shutdown.decode(response.encode())
+    split, tags = shutdown.traffic_state(service, stage["target"])
+    _require("--invoker-iam-check" not in shutdown.service(service, stage["target"]))
+    policy = runtime_probe._command(
+        "gcloud", "run", "services", "get-iam-policy", stage["target"], *scope, "--format=json",
+    )
+    _require(not shutdown.public_members(shutdown.decode(policy.encode())))
+    expected_tags = {"candidate": candidate, "rollback": baseline}
+    if not args.post and args.percent == 5 and "rollback" not in tags:
+        del expected_tags["rollback"]
+    _require(tags == expected_tags)
     _require(split == stage["traffic" if args.post else "current_traffic"])
     return str(baseline)
 

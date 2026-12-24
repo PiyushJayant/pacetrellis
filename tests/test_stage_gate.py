@@ -16,7 +16,8 @@ from setup import runtime_probe, stage_gate
 @pytest.mark.parametrize("percent", [5, 25, 100])
 @pytest.mark.parametrize("scenario", [
     "ok", "missing_load", "wrong_build", "old_digest", "new_digest", "traffic",
-    "candidate", "third_revision", "not_ready", "stale_generation", "invalid_type", "post",
+    "candidate", "third_revision", "old_tag", "not_ready", "stale_generation", "invalid_type",
+    "post", "extra_alias", "wrong_rollback", "no_rollback", "public", "disabled_iam",
 ])
 def test_bind_approval_to_current_split_and_two_pinned_images(
     bundle, tmp_path, monkeypatch, percent, scenario,  # noqa: F811
@@ -44,6 +45,16 @@ def test_bind_approval_to_current_split_and_two_pinned_images(
     if scenario == "third_revision":
         traffic.append({"revisionName": "unapproved", "percent": 1})
 
+    if scenario == "old_tag":
+        traffic.append({"revisionName": "assistant-00002", "tag": "unexpected"})
+
+    if scenario == "extra_alias":
+        traffic.append({"revisionName": REVISION, "tag": "other"})
+    if scenario in {"wrong_rollback", "no_rollback"}:
+        del traffic[0]["tag"]
+        if scenario == "wrong_rollback":
+            traffic.append({"revisionName": REVISION, "tag": "rollback"})
+
     def command(*args):
         assert "--project=test" in args and "--region=us-central1" in args
         if args[2] == "revisions":
@@ -51,9 +62,16 @@ def test_bind_approval_to_current_split_and_two_pinned_images(
             if scenario == ("old_digest" if number == 9 else "new_digest"):
                 number += 1
             return image("assistant", number)
+        if args[2:5] == ("services", "get-iam-policy", "assistant"):
+            grants = [{"role": "roles/run.invoker", "members": ["allAuthenticatedUsers"]}]
+            return json.dumps({"bindings": grants if scenario == "public" else []})
         assert args[2:5] == ("services", "describe", "assistant")
         return json.dumps({
-            "metadata": {"name": "assistant", "generation": 2},
+            "metadata": {
+                "name": "assistant", "generation": 2,
+                "annotations": {"run.googleapis.com/invoker-iam-disabled":
+                                "true" if scenario == "disabled_iam" else "false"},
+            },
             "status": {
                 "traffic": traffic,
                 "observedGeneration": 1 if scenario == "stale_generation" else 2,
@@ -65,7 +83,7 @@ def test_bind_approval_to_current_split_and_two_pinned_images(
 
     provider = Mock(side_effect=command)
     monkeypatch.setattr(runtime_probe, "_command", provider)
-    if scenario in ("ok", "post"):
+    if scenario in ("ok", "post") or (scenario == "no_rollback" and percent == 5):
         assert stage_gate.verify_stage(args, datetime.now(UTC)) == old
     else:
         with pytest.raises((ValueError, RuntimeError)):

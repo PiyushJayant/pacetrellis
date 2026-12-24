@@ -124,14 +124,14 @@ release_manifest() {
 }
 
 verify_release() {
-  [[ -s "${RELEASE_FILE}" ]] || {
+  [[ -f "${RELEASE_FILE}" && ! -L "${RELEASE_FILE}" && -s "${RELEASE_FILE}" ]] || {
     echo "Error: release-manifest.txt from a successful build is required." >&2
     exit 1
   }
   # Treat the artifact as data. Resolve all four digests independently to
   # reject a different checkout, registry, or retagged image.
   pin_images
-  [[ "$(<"${RELEASE_FILE}")" == "$(release_manifest)" ]] || {
+  release_manifest | cmp -s - "${RELEASE_FILE}" || {
     echo "Error: build manifest does not match HEAD and the registry digests." >&2
     exit 1
   }
@@ -154,6 +154,10 @@ build_images() {
   [[ "$(release_commit)" == "${BUILD_TAG}" ]] || {
     echo "Error: release checkout changed while building." >&2
     exit 1
+  }
+  [[ ! -L "${RELEASE_FILE}" && ( ! -e "${RELEASE_FILE}" || -f "${RELEASE_FILE}" ) ]] || {
+    echo "Error: unsafe release manifest destination." >&2
+    return 1
   }
   release_manifest >"${RELEASE_FILE}"
 }
@@ -395,36 +399,24 @@ PY
 )
 
 assistant_revision() {
-  # A split rollout has no single rollback target. Fail closed on ambiguous
-  # traffic, missing tags, or a requested rollback to an unapproved candidate.
-  local revision
-  revision="$(gcloud run services describe "${ASSISTANT_SERVICE_NAME}" --region="${REGION}" \
-    --project="${PROJECT_ID}" --format=json | "${PYTHON_BIN}" -c '
-import json, sys
-traffic = json.load(sys.stdin)["status"]["traffic"]
-if sys.argv[1] == "baseline":
-    current, = (t for t in traffic if t.get("percent", 0) > 0)
-    if current["percent"] != 100:
-        raise SystemExit(1)
-else:
-    current, = (t for t in traffic if t.get("tag") == "rollback")
-    if any(t.get("tag") == "candidate" and t["revisionName"] == current["revisionName"]
-           for t in traffic):
-        raise SystemExit(1)
-print(current["revisionName"])
-' "$1")" || return 1
-  [[ "${revision}" == "${ASSISTANT_SERVICE_NAME}-"* &&
-     "${revision}" =~ ^[a-z][a-z0-9-]{0,61}[a-z0-9]$ ]] || return 1
-  printf '%s\n' "${revision}"
+  gcloud run services describe "${ASSISTANT_SERVICE_NAME}" --region="${REGION}" \
+    --project="${PROJECT_ID}" --format=json | \
+    "${PYTHON_BIN}" -I -S "${SCRIPT_DIR}/shutdown.py" "$1" "${ASSISTANT_SERVICE_NAME}"
 }
 
 require_assistant_baseline() {
   # A first Cloud Run deployment receives traffic immediately. In production
   # require an independently approved serving baseline before staging upgrades.
-  if ! assistant_revision baseline >/dev/null; then
-    echo "Error: production requires a ready assistant baseline before candidate deployment." >&2
+  local revision public
+  revision="$(assistant_revision baseline)" || return 1
+  public="$(gcloud run services get-iam-policy "${ASSISTANT_SERVICE_NAME}" \
+    --project="${PROJECT_ID}" --region="${REGION}" --format=json | \
+    "${PYTHON_BIN}" -I -S "${SCRIPT_DIR}/shutdown.py" iam)" || return 1
+  if [[ -n "${public}" || "${ASSISTANT_BASELINE:-${revision}}" != "${revision}" ]]; then
+    echo "Error: private assistant baseline is public or changed during deployment." >&2
     return 1
   fi
+  ASSISTANT_BASELINE="${revision}"
 }
 
 bootstrap_assistant() {
@@ -511,7 +503,8 @@ deploy_assistant() {
   if [[ "${ACTION:-}" == bootstrap-assistant ]]; then
     traffic_args+=(--no-allow-unauthenticated --invoker-iam-check --quiet)
   elif production_release; then
-    # Preserve the baseline IAM policy. Never add a public invoker here.
+    # Repeat after any migration and shared-service changes, before staging the assistant.
+    require_assistant_baseline || return 1
     traffic_args+=(--no-traffic --quiet)
   else
     traffic_args+=(--allow-unauthenticated)
@@ -530,7 +523,10 @@ deploy_assistant() {
     --cpu-throttling --labels="${RESOURCE_LABELS}" \
     "${traffic_args[@]}" \
     --set-env-vars="APP_MODE=${APP_MODE},GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=${VERTEX_LOCATION},REGION=${REGION},GOOGLE_GENAI_USE_VERTEXAI=${GOOGLE_GENAI_USE_VERTEXAI},MODEL=${MODEL},EMBEDDING_MODEL=${EMBEDDING_MODEL},TOOLBOX_URL=${toolbox_url},TOOLBOX_AUDIENCE=${toolbox_url},ENVIRONMENT=${ENVIRONMENT},COST_PROFILE=${COST_PROFILE},BIGQUERY_DATASET=${BIGQUERY_DATASET},BIGQUERY_CONNECTION_ID=${BIGQUERY_CONNECTION_ID},BIGQUERY_ANALYTICS_PROCEDURE=${BIGQUERY_ANALYTICS_PROCEDURE},ANALYTICS_BACKEND=${ANALYTICS_BACKEND},BIGQUERY_NATIVE_TVF=${BIGQUERY_NATIVE_TVF},ANALYTICS_RETRY_ATTEMPTS=${ANALYTICS_RETRY_ATTEMPTS},ANALYTICS_RETRY_BASE_SECONDS=${ANALYTICS_RETRY_BASE_SECONDS},ANALYTICS_RETRY_MAX_SECONDS=${ANALYTICS_RETRY_MAX_SECONDS},PRIVACY_RETENTION_DAYS=${PRIVACY_RETENTION_DAYS},TAXONOMY_VERSION=${TAXONOMY_VERSION},ROUTER_MAX_OUTPUT_TOKENS=${ROUTER_MAX_OUTPUT_TOKENS},ROUTER_THINKING_BUDGET=${ROUTER_THINKING_BUDGET},SPECIALIST_MAX_OUTPUT_TOKENS=${SPECIALIST_MAX_OUTPUT_TOKENS},SPECIALIST_THINKING_BUDGET=${SPECIALIST_THINKING_BUDGET},ANALYTICS_MAX_OUTPUT_TOKENS=${ANALYTICS_MAX_OUTPUT_TOKENS},ANALYTICS_THINKING_BUDGET=${ANALYTICS_THINKING_BUDGET},ANALYTICS_MAX_RANGE_DAYS=${ANALYTICS_MAX_RANGE_DAYS},ANALYTICS_QUERY_TIMEOUT_SECONDS=${ANALYTICS_QUERY_TIMEOUT_SECONDS},ANALYTICS_MAX_BYTES_BILLED=${ANALYTICS_MAX_BYTES_BILLED},AGENT_CONTEXT_MAX_EVENTS=${AGENT_CONTEXT_MAX_EVENTS}${budget_env},MODEL_TEMPERATURE=${MODEL_TEMPERATURE},DEFAULT_TIMEZONE=${DEFAULT_TIMEZONE},DEFAULT_PAGE_SIZE=${DEFAULT_PAGE_SIZE},LOG_LEVEL=${LOG_LEVEL},STRUCTURED_LOGGING=${STRUCTURED_LOGGING},ENABLE_REQUEST_LOGGING=${ENABLE_REQUEST_LOGGING},REQUEST_ID_HEADER=${REQUEST_ID_HEADER},AUTH_MODE=${AUTH_MODE},IDENTITY_PLATFORM_PROJECT_ID=${IDENTITY_PLATFORM_PROJECT_ID},IDENTITY_PLATFORM_TENANT_ID=${IDENTITY_PLATFORM_TENANT_ID:-},IDENTITY_TENANT_CLAIM=${IDENTITY_TENANT_CLAIM},IDENTITY_ROLE_CLAIM=${IDENTITY_ROLE_CLAIM},DEFAULT_TENANT_ID=${DEFAULT_TENANT_ID},DEMO_SUBJECT_ID=${DEMO_SUBJECT_ID},AUTH_CLOCK_SKEW_SECONDS=${AUTH_CLOCK_SKEW_SECONDS}" \
-    --set-secrets="PSEUDONYMIZATION_KEY=${PSEUDONYMIZATION_SECRET}:${pseudonymization_version}${web_key_secret}"
+    --set-secrets="PSEUDONYMIZATION_KEY=${PSEUDONYMIZATION_SECRET}:${pseudonymization_version}${web_key_secret}" || return 1
+  if production_release && [[ "${ACTION:-}" != bootstrap-assistant ]]; then
+    require_assistant_baseline || return 1
+  fi
 }
 
 setup_analytics() {
@@ -872,6 +868,11 @@ verify_candidate() {
   local health_status readiness_file assistant_invoker_token=""
   if production_release; then
     local canonical
+    unauth_status="$(curl -sS -o /dev/null -w '%{http_code}' "${assistant_url}/health" || true)"
+    [[ "${unauth_status}" == "401" || "${unauth_status}" == "403" ]] || {
+      echo "Error: private candidate did not deny anonymous access." >&2
+      return 1
+    }
     canonical="$(gcloud run services describe "${ASSISTANT_SERVICE_NAME}" \
       --region="${REGION}" --project="${PROJECT_ID}" --format='value(status.url)')"
     [[ "${canonical}" =~ ^https://[a-z0-9.-]+\.run\.app$ &&
@@ -1019,7 +1020,11 @@ rollback() {
   fi
   gcloud run services update-traffic "${ASSISTANT_SERVICE_NAME}" \
     --region="${REGION}" --project="${PROJECT_ID}" \
-    --to-revisions="${revision}=100"
+    --to-revisions="${revision}=100" || return 1
+  if production_release && [[ "$(assistant_revision rolled-back)" != "${revision}" ]]; then
+    echo "Rollback outcome uncertain. Reconcile the serving revision and traffic." >&2
+    return 1
+  fi
 }
 
 if [[ "${ACTION}" == "suspend" || "${ACTION}" == "cost-status" ]]; then

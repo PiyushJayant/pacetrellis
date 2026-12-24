@@ -82,6 +82,12 @@ BAD_RECEIPTS = [
 ]
 
 
+@pytest.mark.parametrize("bad", BAD_RECEIPTS)
+def test_readback_requires_one_exact_valid_match(bad):
+    with pytest.raises((RuntimeError, ValueError)):
+        smoke_test._verify_readback(smoke_test.decode_rows(bad), "list_events", 30)
+
+
 def test_optimized_cleanup_rejects_invalid_receipts():
     code = """
 import sys
@@ -149,6 +155,9 @@ def test_smoke_main_requires_checked_cleanup(
     if receipt == '[{"id":30}]':
         smoke_test.main()
         assert "[OK]" in capsys.readouterr().out
+        query = bq.query.call_args.args[0]
+        assert "COUNT(DISTINCT event_type)" in query
+        assert f"subject_id = '{SUBJECT}'::uuid" in query
     else:
         with pytest.raises(RuntimeError, match="cleanup failed.*delete_event:30:") as stop:
             smoke_test.main()
@@ -256,16 +265,72 @@ def test_chat_cleanup_attempted_even_when_create_response_is_lost(monkeypatch):
     assert calls == [(calls[0][0], "POST"), (calls[0][0], "DELETE")]
 
 
+def _chat_events():
+    tool = {"name": "search_notes_semantic", "id": "call_1"}
+    result = json.dumps([{"id": 42, "title": "smoke-abc launch note"}])
+    return [
+        {"content": {"role": "model", "parts": [{"functionCall": tool.copy()}]}},
+        {"content": {"role": "user", "parts": [{"functionResponse": {
+            **tool, "response": {"result": result},
+        }}]}},
+        {"content": {"role": "model", "parts": [{"text": "### Notes\nsmoke-abc"}]}},
+    ]
+
+
+@pytest.mark.parametrize("fault", [
+    "mixed", "missing", "reversed", "wrong_id", "failed", "wrong_note", "partial", "thought",
+    "error", "truncated", "wrong_role", "intermediate",
+])
+def test_chat_smoke_requires_tool_result_and_final_visible_answer(monkeypatch, fault):
+    events = _chat_events()
+    call, result, answer = events
+    response = result["content"]["parts"][0]["functionResponse"]
+    if fault == "mixed":
+        answer["content"]["parts"].append({"functionCall": {"name": "private"}})
+    elif fault == "missing":
+        events.remove(result)
+    elif fault == "reversed":
+        events[:2] = [result, call]
+    elif fault == "wrong_id":
+        response["id"] = "another_call"
+    elif fault == "failed":
+        response["response"] = {"error": "private failure"}
+    elif fault == "wrong_note":
+        response["response"]["result"] = "[]"
+    elif fault == "partial":
+        answer["partial"] = True
+    elif fault == "thought":
+        answer["content"]["parts"][0]["thought"] = True
+    elif fault == "error":
+        answer["error_message"] = "private failure"
+    elif fault == "truncated":
+        answer["finishReason"] = "MAX_TOKENS"
+    elif fault == "wrong_role":
+        answer["content"]["role"] = "user"
+    elif fault == "intermediate":
+        events.append({"content": {"role": "model", "parts": [{"text": "### Notes\nOther"}]}})
+    methods = []
+
+    def request(url, *, method, **kwargs):
+        methods.append(method)
+        return events if url.endswith("/run") else {}
+
+    monkeypatch.setattr(smoke_test, "request_json", request)
+    with pytest.raises(RuntimeError, match="Chat smoke failed") as stop:
+        smoke_test.verify_chat_tool_completion(
+            "https://assistant.example.invalid", "smoke-abc", user_id=SUBJECT, token="user-tok",
+        )
+    assert "private" not in str(stop.value)
+    assert methods == ["POST", "POST", "DELETE"]
+
+
 def test_chat_smoke_forwards_invoker_token_and_reports_cleanup_error(monkeypatch):
     seen = []
 
     def request(url, *, method="GET", payload=None, token="", invoker_token=""):
         seen.append((method, url, invoker_token))
         if method == "POST" and url.endswith("/run"):
-            return [{"content": {"parts": [
-                {"functionCall": {"name": "search_notes_semantic"}},
-                {"text": "### Notes\nsmoke-abc"},
-            ]}}]
+            return _chat_events()
         if method == "DELETE":
             raise RuntimeError("delete failed " + invoker_token)
         return {}
