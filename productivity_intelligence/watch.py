@@ -1,17 +1,12 @@
-"""Opt-in task and calendar subscriptions, independent of chat and model calls."""
+"""Subscription rules and watch projections for task and calendar activity."""
 
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
+from pydantic import BaseModel, Field, StrictBool, computed_field, field_validator, model_validator
 
-from productivity_intelligence.api_types import ApiModel
-from productivity_intelligence.config import settings
-from productivity_intelligence.identity import require_identity
-from productivity_intelligence.runtime_store import StorageUnavailable, execute
+from productivity_intelligence.api_types import ApiModel, BrowserId
 
-router = APIRouter(prefix="/api/watches", tags=["watches"])
 Source = Literal["task", "calendar"]
 Clock = Annotated[str, Field(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")]
 
@@ -54,57 +49,18 @@ class SettingsResult(BaseModel):
 
 
 class Notification(BaseModel):
-    event_id: int
-    entity_id: int
+    activity_event_id: BrowserId = Field(validation_alias="event_id")
+    entity_id: BrowserId
     kind: Literal["task_completed", "event_scheduled", "event_deleted"]
     source: Source
     received_at: str
     delivered_at: str
 
+    @computed_field
+    def event_id(self) -> BrowserId:
+        """Retain the previous wire field while clients adopt activity_event_id."""
+        return self.activity_event_id
 
-class Inbox(BaseModel):
+
+class NotificationInbox(BaseModel):
     notifications: list[Notification]
-
-
-async def _run(operation: str, args: dict):
-    if settings.auth_mode != "identity_platform" or settings.app_mode != "full":
-        raise HTTPException(403, "Authenticated full mode required.")
-    try:
-        identity = require_identity()
-    except RuntimeError:
-        raise HTTPException(403, "Authentication required.") from None
-    if identity.role not in {"owner", "admin", "member"}:
-        raise HTTPException(403, "Membership cannot manage watches.")
-    try:
-        result = await execute(operation, args)
-    except PermissionError:
-        raise HTTPException(403, "Watch access denied.") from None
-    except StorageUnavailable:
-        raise HTTPException(
-            503, "Watch storage unavailable.", headers={"Retry-After": "5"}
-        ) from None
-    if result.get("error") == "invalid":
-        raise HTTPException(422, "Invalid watch settings.")
-    if "error" in result:
-        raise HTTPException(503, "Watch storage unavailable.")
-    return result
-
-
-@router.get("", response_model=SettingsResult)
-async def subscriptions():
-    return await _run("watch_list", {})
-
-
-@router.put("/{source}", response_model=SettingsResult)
-async def configure(source: Source, settings: Subscription):
-    return await _run("watch_put", {"source": source, **settings.model_dump()})
-
-
-@router.delete("/{source}", response_model=SettingsResult)
-async def unsubscribe(source: Source):
-    return await _run("watch_delete", {"source": source})
-
-
-@router.get("/inbox", response_model=Inbox)
-async def inbox():
-    return await _run("watch_inbox", {})

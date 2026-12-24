@@ -19,7 +19,7 @@ from productivity_intelligence.response_validation import validate_visible_respo
 from setup.evaluate_contracts import main
 
 ROOT = Path(__file__).parents[1]
-MANIFEST = ROOT / "tests" / "eval_cases.json"
+MANIFEST = ROOT / "tests" / "contract_eval_cases.json"
 
 
 def test_manifest_fingerprint_is_order_independent_and_binds_all_scoring_inputs():

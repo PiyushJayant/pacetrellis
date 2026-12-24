@@ -1,7 +1,6 @@
 """Permissioned invite and stale-session checks against a disposable database."""
 
 import json
-import os
 import re
 import time
 import uuid
@@ -14,15 +13,13 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from test_membership_postgres import ADMIN, MEMBER, OTHER, PROVISION, REVOKE, UPDATE, rejected
 from test_release_postgres import OWNER, TENANT, operational_database
-from test_task_goal_postgres import scalar
+from test_task_goals_postgres import scalar
 
-from productivity_intelligence import identity, session_api, tenant_admin
+from productivity_intelligence import auth_session_api, identity, tenant_admin_api
 from productivity_intelligence.identity_provider import Tokens, provider
 from productivity_intelligence.membership import membership_store
 
-pytestmark = pytest.mark.skipif(
-    not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL"
-)
+pytestmark = pytest.mark.postgres
 
 COMMAND = "SELECT invitation_command(%s, %s::jsonb)"
 PROFILE = "SELECT * FROM authorize_session(%s, %s, 'test', 'member')"
@@ -109,7 +106,7 @@ def test_http_invitation_through_toolbox_sql_and_revoked_session(monkeypatch):
     settings = replace(
         identity.settings, auth_mode="identity_platform", identity_platform_web_api_key="test-key",
     )
-    for module in (identity, session_api, tenant_admin):
+    for module in (identity, auth_session_api, tenant_admin_api):
         monkeypatch.setattr(module, "settings", settings)
     issuer = f"https://securetoken.google.com/{settings.identity_platform_project_id}"
     actor = str(identity.derive_subject_id(issuer, "inviter"))
@@ -162,8 +159,8 @@ def test_http_invitation_through_toolbox_sql_and_revoked_session(monkeypatch):
         monkeypatch.setattr(provider, "refresh", lambda _: pair)
         app = FastAPI()
         app.middleware("http")(identity.identity_middleware)
-        app.include_router(session_api.router)
-        app.include_router(tenant_admin.router)
+        app.include_router(auth_session_api.router)
+        app.include_router(tenant_admin_api.router)
         client = TestClient(app)
         bearer = {"Authorization": "Bearer inviter"}
         invitation = client.post(

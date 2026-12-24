@@ -13,15 +13,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from setup import observability_inventory as inventory
+from setup import monitoring_inventory as inventory
 from setup.cloud_guard import require_cloud_approval
+from setup.monitoring_contract import from_environment
 from setup.monitoring_spec import (
     EXCLUSION_NAME,
     UPTIME_NAME,
     desired_resources,
     monitoring_enabled,
 )
-from setup.observability_contract import from_environment
 
 Row = dict[str, Any]
 Resources = dict[str, list[Row]]

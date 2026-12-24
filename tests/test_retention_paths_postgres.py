@@ -1,17 +1,14 @@
 """Exercise chat expiry across the application, scheduler and privacy roles."""
 
 import json
-import os
 
 import pytest
 from test_dispatch_postgres import scan
 from test_privacy_maintenance_postgres import sweep
 from test_release_postgres import OWNER, TENANT, operational_database
-from test_task_goal_postgres import scalar
+from test_task_goals_postgres import scalar
 
-pytestmark = pytest.mark.skipif(
-    not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL"
-)
+pytestmark = pytest.mark.postgres
 HISTORY = 101
 
 

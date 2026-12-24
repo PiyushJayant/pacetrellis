@@ -8,8 +8,8 @@ from migration_fixtures import FakeCursor
 from setup.dr_contract import DrPlan, result_evidence
 from setup.load_test import LoadTestContract, evaluate
 from setup.migration_runner import Migration, apply_migrations, plan_migrations
+from setup.monitoring_contract import ObservabilityContract
 from setup.monitoring_spec import LOG_METRICS, POLICIES
-from setup.observability_contract import ObservabilityContract
 
 
 def migration(version: str, sql: str = "SELECT 1") -> Migration:
@@ -68,7 +68,7 @@ def test_dr_result_fails_when_recovery_was_not_verified(monkeypatch):
 
 
 def test_names_cannot_prove_deployed_controls(monkeypatch):
-    from setup import observability_inventory as inventory
+    from setup import monitoring_inventory as inventory
 
     minimal = {"alert_policies": sorted(POLICIES), "log_metrics": sorted(LOG_METRICS)}
     assert inventory.check_resources(minimal, {key: [] for key in inventory.KINDS})
@@ -91,14 +91,29 @@ def test_delivery_scripts_require_cloud_approval():
     assert "setup.monitoring_apply" in monitoring
 
 
+def test_provider_environment_and_units_are_translated_once():
+    deploy = Path("setup/deploy.sh").read_text(encoding="utf-8")
+    assert deploy.count("ALLOYDB_USER=${APP_DB_USER}") == 1
+    assert "APP_DB_USER=${APP_DB_USER}" in deploy
+    assert "ALLOYDB_PASSWORD=${APP_DB_SECRET}:" in deploy
+    assert "APP_DB_PASSWORD=${APP_DB_SECRET}:" in deploy
+    for component in ("ASSISTANT", "TOOLBOX", "MIGRATION"):
+        assert 'timeout="${' + component + '_TIMEOUT_SECONDS}s"' in deploy
+    drill = Path("setup/dr_drill.sh").read_text(encoding="utf-8")
+    for expected in (
+        "HA_FAILOVER_APPROVED", "OUT_OF_PLACE_PITR_APPROVED", "DELETE_RESTORE_APPROVED",
+    ):
+        assert 'DR_OPERATION_ACK:-}" == "' + expected + '"' in drill
+
+
 def test_delivery_settings_are_declared_in_template():
     template = Path(".env.example").read_text(encoding="utf-8")
     for name in (
         "LOAD_TEST_FIXTURE_EVENTS",
         "LOAD_TEST_MAX_BYTES_BILLED",
         "DR_RESTORE_CLUSTER",
-        "DR_CONFIRM",
-        "MONITORING_ALLOYDB_CPU_THRESHOLD",
+        "DR_OPERATION_ACK",
+        "MONITORING_ALLOYDB_CPU_THRESHOLD_PERCENT",
         "MONITORING_REQUIRE_NOTIFICATION_CHANNELS",
     ):
         assert f"{name}=" in template

@@ -38,10 +38,10 @@ tools:
         description: Priority level — must be low, medium, or high
       - name: due_date
         type: string
-        description: "Resolved due date such as 2026-07-31, or an empty string"
+        description: "Local date from the resolver's date field, or an empty string"
       - name: due_at
         type: string
-        description: "Resolved UTC RFC 3339 deadline, or an empty string when no time was requested"
+        description: "Copy utc_datetime from the resolver, or leave empty for date-only tasks"
       - name: tenant_id
         type: string
         description: Server-bound tenant UUID
@@ -115,8 +115,10 @@ tools:
     kind: postgres-sql
     source: alloydb-productivity
     description: >
-      Update one task to pending, in_progress, or done. Returns no row when the
-      ID does not exist; report that outcome instead of claiming success.
+      Request a status of pending, in_progress, or done for one task by ID.
+      In authenticated mode this only proposes a change. The user must decide in
+      Approvals. Chat cannot grant approval. In demo mode this updates the task
+      directly and returns no row for an unknown ID.
     parameters:
       - name: task_id
         type: integer
@@ -142,9 +144,10 @@ tools:
     kind: postgres-sql
     source: alloydb-productivity
     description: >
-      Atomically update multiple explicitly selected task IDs to one supported
-      status. Prefer this over repeated single-record calls. The user must have
-      identified the exact IDs. Returns only records that existed.
+      Request a status of pending, in_progress, or done for the exact task IDs
+      selected by the user in a single call. In authenticated mode this only
+      proposes a change. The user must decide in Approvals. Chat cannot grant
+      approval. In demo mode this updates matching tasks directly and atomically.
     parameters:
       - name: task_ids
         type: string
@@ -174,8 +177,10 @@ tools:
     kind: postgres-sql
     source: alloydb-productivity
     description: >
-      Permanently delete one task by ID. Call only after the user explicitly
-      confirms that exact task ID. Returns no row when the ID does not exist.
+      Request permanent deletion of one task by exact ID. In authenticated
+      mode this only proposes deletion. The user must decide in Approvals.
+      Chat cannot grant approval. In demo mode delete only after explicit
+      user confirmation of the exact task ID.
     parameters:
       - name: task_id
         type: integer
@@ -197,13 +202,14 @@ tools:
     kind: postgres-sql
     source: alloydb-productivity
     description: >
-      Atomically delete multiple tasks after the user explicitly confirms the
-      exact IDs. Prefer this over repeated single-record calls. Returns only
-      records that existed.
+      Request permanent deletion of the exact selected task IDs in one call.
+      In authenticated mode this only proposes deletion. The user must decide
+      in Approvals. Chat cannot grant approval. In demo mode require explicit
+      user confirmation of all exact IDs before the atomic delete.
     parameters:
       - name: task_ids
         type: string
-        description: "Comma-separated confirmed task IDs, for example: 2,5"
+        description: "Comma-separated selected task IDs, for example: 2,5"
       - name: tenant_id
         type: string
         description: Server-bound tenant UUID
@@ -329,8 +335,10 @@ tools:
     kind: postgres-sql
     source: alloydb-productivity
     description: >
-      Permanently delete one note by ID. Call only after the user explicitly
-      confirms that exact note ID. Returns no row when the ID does not exist.
+      Request permanent deletion of one note by exact ID. In authenticated
+      mode this only proposes deletion. The user must decide in Approvals.
+      Chat cannot grant approval. In demo mode delete only after explicit
+      user confirmation of the exact note ID.
     parameters:
       - name: note_id
         type: integer
@@ -352,13 +360,14 @@ tools:
     kind: postgres-sql
     source: alloydb-productivity
     description: >
-      Atomically delete multiple notes after the user explicitly confirms the
-      exact IDs. Prefer this over repeated single-record calls. Returns only
-      records that existed.
+      Request permanent deletion of the exact selected note IDs in one call.
+      In authenticated mode this only proposes deletion. The user must decide
+      in Approvals. Chat cannot grant approval. In demo mode require explicit
+      user confirmation of all exact IDs before the atomic delete.
     parameters:
       - name: note_ids
         type: string
-        description: "Comma-separated confirmed note IDs, for example: 2,5"
+        description: "Comma-separated selected note IDs, for example: 2,5"
       - name: tenant_id
         type: string
         description: Server-bound tenant UUID
@@ -382,8 +391,10 @@ tools:
     kind: postgres-sql
     source: alloydb-productivity
     description: >
-      Create a calendar event after relative dates have been resolved. Requires
-      a nonblank title, ISO date, 24-hour start time, and positive duration.
+      Request a calendar event with a nonblank title, resolved ISO date,
+      24-hour start time and positive duration. In authenticated mode this
+      only proposes a booking. The user must select Book event in Approvals.
+      Chat cannot grant approval. Demo mode creates the event directly.
     parameters:
       - name: title
         type: string
@@ -458,8 +469,10 @@ tools:
     kind: postgres-sql
     source: alloydb-productivity
     description: >
-      Permanently delete one event by ID. Call only after the user explicitly
-      confirms that exact event ID. Returns no row when the ID does not exist.
+      Request permanent deletion of one event by exact ID. In authenticated
+      mode this only proposes deletion. The user must decide in Approvals.
+      Chat cannot grant approval. In demo mode delete only after explicit
+      user confirmation of the exact event ID.
     parameters:
       - name: event_id
         type: integer
@@ -481,13 +494,14 @@ tools:
     kind: postgres-sql
     source: alloydb-productivity
     description: >
-      Atomically delete multiple events after the user explicitly confirms the
-      exact IDs. Prefer this over repeated single-record calls. Returns only
-      records that existed.
+      Request permanent deletion of the exact selected event IDs in one call.
+      In authenticated mode this only proposes deletion. The user must decide
+      in Approvals. Chat cannot grant approval. In demo mode require explicit
+      user confirmation of all exact IDs before the atomic delete.
     parameters:
       - name: event_ids
         type: string
-        description: "Comma-separated confirmed event IDs, for example: 2,4"
+        description: "Comma-separated selected event IDs, for example: 2,4"
       - name: tenant_id
         type: string
         description: Server-bound tenant UUID
@@ -505,7 +519,7 @@ tools:
         AND (SELECT public.tenant_actor_role($2::uuid, $3::uuid)) IN ('owner', 'admin', 'member')
       RETURNING events.id, events.title;
 
-  authorize_identity:
+  authorize_session:
     kind: postgres-sql
     source: alloydb-productivity
     description: Authorize one verified external identity against active tenant membership.
@@ -523,19 +537,19 @@ tools:
         type: string
         description: Verified Identity Platform subject
     statement: >
-      SELECT * FROM public.authorize_session($1::uuid, $2::uuid, $3, $4);
+      SELECT role, claim_id, valid_since FROM public.authorize_session($1::uuid, $2::uuid, $3, $4);
 
   invitation_command:
     kind: postgres-sql
     source: alloydb-productivity
-    description: Issue, prepare, cancel or activate an invitation for one verified subject.
+    description: Issue, prepare, cancel or accept an invitation for one verified subject.
     parameters:
       - name: operation
         type: string
         description: Server-selected operation
       - name: payload
         type: string
-        description: Server-bound membership and invitation identifiers
+        description: Server-bound JSON with actor and target subject IDs when required
     statement: >
       SELECT public.invitation_command($1::text,$2::jsonb)::text AS result;
 

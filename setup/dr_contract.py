@@ -111,7 +111,10 @@ def result_evidence(plan: DrPlan, *, commit: str = "") -> dict[str, object]:
         raise ValueError("DR_OPERATION_ID is required for measured evidence")
     rto = int(os.getenv("DR_MEASURED_RTO_SECONDS", "-1"))
     rpo = int(os.getenv("DR_MEASURED_RPO_SECONDS", "-1"))
-    verified = os.getenv("DR_RECOVERY_VERIFIED", "false").lower() == "true"
+    verification = os.getenv("DR_RECOVERY_VERIFIED", "false")
+    if verification not in {"true", "false"}:
+        raise ValueError("DR_RECOVERY_VERIFIED must be true or false")
+    verified = verification == "true"
     if rto < 0 or rpo < 0:
         raise ValueError("measured RTO and RPO must be non-negative")
     violations = []

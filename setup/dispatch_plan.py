@@ -7,11 +7,17 @@ import base64
 import json
 import re
 
+from productivity_intelligence.resource_names import QUEUE_ID
+
 _ORIGIN = r"https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+run\.app"
 
 
 def plan(
-    project: str, region: str, url: str, toolbox_url: str, dispatch_toolbox_url: str,
+    project: str,
+    region: str,
+    url: str,
+    toolbox_url: str,
+    dispatch_toolbox_url: str,
     queue: str = "workflow",
 ) -> dict:
     """Build a disabled configuration overlay for the approved assistant image."""
@@ -21,7 +27,7 @@ def plan(
         ("url", url, _ORIGIN),
         ("toolbox-url", toolbox_url, _ORIGIN),
         ("dispatch-toolbox-url", dispatch_toolbox_url, _ORIGIN),
-        ("queue", queue, r"[a-zA-Z0-9_-]{1,100}"),
+        ("queue", queue, QUEUE_ID),
     ):
         if not re.fullmatch(pattern, value):
             raise ValueError(f"Invalid {name}")
@@ -29,11 +35,15 @@ def plan(
         raise ValueError("The worker and both Toolbox services require distinct origins")
 
     domain = f"@{project}.iam.gserviceaccount.com"
-    runtime, scanner, worker = (f"workflow-{name}{domain}" for name in ("runtime", "scan", "work"))
+    runtime_sa_email = f"workflow-runtime{domain}"
+    scheduler_invoker_sa_email = f"workflow-scan{domain}"
+    tasks_invoker_sa_email = f"workflow-work{domain}"
+    dispatch_worker_url = url
     queue_path = f"projects/{project}/locations/{region}/queues/{queue}"
     return {
-        "schema_version": 2,
-        "mode": "offline_plan",
+        "schema_version": 3,
+        "mode": "plan",
+        "cloud_accessed": False,
         "cloud_change_performed": False,
         "requires_cloud_approval": True,
         "dispatch_toolbox": {
@@ -48,7 +58,8 @@ def plan(
             "database": {
                 "group": "productivity_dispatch",
                 "login_setting": "DISPATCH_DB_USER",
-                "password_secret_setting": "DISPATCH_DB_PASSWORD",
+                "password_runtime_setting": "DISPATCH_DB_PASSWORD",
+                "password_secret_id_setting": "DISPATCH_DB_SECRET",
                 "requires_separate_login": True,
                 "requires_pinned_secret_version": True,
             },
@@ -63,49 +74,90 @@ def plan(
             "image": "approved assistant image pinned by digest",
             "command": ["uvicorn"],
             "args": [
-                "productivity_intelligence.dispatch:app", "--app-dir", "/app/agents",
-                "--host", "0.0.0.0", "--port", "8080",
+                "productivity_intelligence.dispatch:app",
+                "--app-dir",
+                "/app/agents",
+                "--host",
+                "0.0.0.0",
+                "--port",
+                "8080",
             ],
             "min_instances": 0,
             "max_instances": 2,
             "timeout_seconds": 120,
             "allow_unauthenticated": False,
-            "service_account": runtime,
+            "service_account": runtime_sa_email,
             "base_config": "Supply the validated Settings configuration and pinned secret "
-                           "references separately. Apply these overrides to the worker only.",
+            "references separately. Apply these overrides to the worker only.",
             "environment_overrides": {
                 "ENABLE_WORKFLOW_DISPATCH": "false",
-                "GOOGLE_CLOUD_PROJECT": project, "REGION": region,
-                "ENVIRONMENT": "production", "APP_MODE": "full", "AUTH_MODE": "identity_platform",
-                "DISPATCH_URL": url, "DISPATCH_QUEUE": queue,
-                "DISPATCH_SCHEDULER_SA": scanner, "DISPATCH_TASKS_SA": worker,
-                "TOOLBOX_URL": dispatch_toolbox_url, "TOOLBOX_AUDIENCE": dispatch_toolbox_url,
+                "GOOGLE_CLOUD_PROJECT": project,
+                "REGION": region,
+                "ENVIRONMENT": "production",
+                "APP_MODE": "full",
+                "AUTH_MODE": "identity_platform",
+                "DISPATCH_URL": dispatch_worker_url,
+                "DISPATCH_QUEUE": queue,
+                "DISPATCH_SCHEDULER_SA": scheduler_invoker_sa_email,
+                "DISPATCH_TASKS_SA": tasks_invoker_sa_email,
+                "TOOLBOX_URL": dispatch_toolbox_url,
+                "TOOLBOX_AUDIENCE": dispatch_toolbox_url,
             },
         },
         "iam": [
-            {"resource": url, "role": "roles/run.invoker", "accounts": [scanner, worker]},
-            {"resource": dispatch_toolbox_url, "role": "roles/run.invoker", "accounts": [runtime]},
-            {"resource": queue_path, "role": "roles/cloudtasks.enqueuer", "accounts": [runtime]},
-            {"resource": worker, "role": "roles/iam.serviceAccountUser", "accounts": [runtime]},
+            {
+                "resource": dispatch_worker_url,
+                "role": "roles/run.invoker",
+                "accounts": [scheduler_invoker_sa_email, tasks_invoker_sa_email],
+            },
+            {
+                "resource": dispatch_toolbox_url,
+                "role": "roles/run.invoker",
+                "accounts": [runtime_sa_email],
+            },
+            {
+                "resource": queue_path,
+                "role": "roles/cloudtasks.enqueuer",
+                "accounts": [runtime_sa_email],
+            },
+            {
+                "resource": tasks_invoker_sa_email,
+                "role": "roles/iam.serviceAccountUser",
+                "accounts": [runtime_sa_email],
+            },
         ],
         "queue": {
-            "name": queue_path, "paused": True,
+            "name": queue_path,
+            "paused": True,
             "rateLimits": {"maxDispatchesPerSecond": 2, "maxConcurrentDispatches": 4},
             "retryConfig": {
-                "maxAttempts": 5, "minBackoff": "5s", "maxBackoff": "60s", "maxDoublings": 3,
+                "maxAttempts": 5,
+                "minBackoff": "5s",
+                "maxBackoff": "60s",
+                "maxDoublings": 3,
             },
             "per_task_target": {
-                "httpMethod": "POST", "url": f"{url}/internal/work",
-                "oidcToken": {"serviceAccountEmail": worker, "audience": url},
+                "httpMethod": "POST",
+                "url": f"{dispatch_worker_url}/internal/work",
+                "oidcToken": {
+                    "serviceAccountEmail": tasks_invoker_sa_email,
+                    "audience": dispatch_worker_url,
+                },
             },
         },
         "scheduler": {
-            "paused": True, "schedule": "*/5 * * * *", "timeZone": "UTC",
+            "paused": True,
+            "schedule": "*/5 * * * *",
+            "timeZone": "UTC",
             "httpTarget": {
-                "httpMethod": "POST", "uri": f"{url}/internal/scan",
+                "httpMethod": "POST",
+                "uri": f"{dispatch_worker_url}/internal/scan",
                 "headers": {"Content-Type": "application/json"},
                 "body": base64.b64encode(b'{"limit":10}').decode("ascii"),
-                "oidcToken": {"serviceAccountEmail": scanner, "audience": url},
+                "oidcToken": {
+                    "serviceAccountEmail": scheduler_invoker_sa_email,
+                    "audience": dispatch_worker_url,
+                },
             },
         },
         "suspend": [

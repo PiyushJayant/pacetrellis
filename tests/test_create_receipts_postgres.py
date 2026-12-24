@@ -1,7 +1,6 @@
 """Create operations run as the real application role against a private, disposable DB."""
 
 import json
-import os
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
@@ -10,11 +9,9 @@ from threading import Barrier
 import pytest
 import yaml
 from test_release_postgres import OWNER, TENANT, add_member_and_tenant, connect
-from test_task_goal_postgres import key, scalar
+from test_task_goals_postgres import key, scalar
 
-pytestmark = pytest.mark.skipif(
-    not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL"
-)
+pytestmark = pytest.mark.postgres
 TASK = {
     "title": "Learn SQL", "description": "Indexes", "priority": "high",
     "due_date": "2028-01-01", "due_at": "2027-12-31T23:30:00Z",

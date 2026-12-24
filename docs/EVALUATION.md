@@ -1,6 +1,6 @@
 # Offline chat evaluation
 
-[The manifest](../tests/eval_cases.json) defines synthetic scenarios for
+[The contract manifest](../tests/contract_eval_cases.json) defines synthetic scenarios for
 authenticated chat. Run these commands from the repository root.
 
 ```console
@@ -12,6 +12,12 @@ The first command checks the labels and tool contracts. The tests exercise the
 scorer with synthetic outcomes. Neither command contacts a model. Keep cloud
 resources suspended. A passing manifest gives no measurement of live routing,
 answer quality, latency or spend.
+
+[Runtime cases](../tests/runtime_eval_cases.json) group retrieval, proposal and
+untrusted-value checks. [Task goal cases](../tests/task_goal_eval_cases.json)
+replay ordered steps against a disposable PostgreSQL instance using
+[the goal evaluation suite](../tests/test_task_goals_evaluations_postgres.py).
+Each scope has a separate reader. Pass only the contract manifest to the CLI.
 
 ## Output and routing checks
 

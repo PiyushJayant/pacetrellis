@@ -60,6 +60,8 @@ def test_authenticated_chat_can_only_propose(service, name, field):
 @pytest.mark.parametrize("name,args", [
     ("delete_task", {"task_id": True}),
     ("delete_task", {"task_id": 2**63}),
+    ("delete_task", {"task_id": 2**53}),
+    ("delete_tasks", {"task_ids": f"1, {2**53}"}),
     ("delete_events", {"event_ids": "3,2,3"}),
     ("delete_notes", {"note_ids": ",".join(str(i) for i in range(1, 34))}),
     ("delete_note", {"note_id": 9, "owner_id": str(uuid4())}),
@@ -72,6 +74,15 @@ def test_invalid_targets_never_execute(service, name, args):
     _, store = service
     assert invoke(name, args)["status"] == "blocked"
     store.assert_not_awaited()
+
+
+def test_inbox_only_returns_exact_browser_ids(service):
+    client, store = service
+    safe = 2**53 - 1
+    store.return_value = {"approvals": [dict(PENDING, ids=[safe])]}
+    assert client.get(BASE).json() == store.return_value
+    store.return_value = {"approvals": [dict(PENDING, ids=[safe + 1])]}
+    assert client.get(BASE).status_code == 503
 
 
 def test_read_tools_and_demo_keep_existing_behavior(service, monkeypatch):
@@ -171,3 +182,27 @@ def test_installed_adk_never_runs_raw_mutation(service, fail):
     asyncio.run(run())
     assert not mutations
     store.assert_awaited_once_with("action_propose", {"operation": "delete_task", "ids": [9]})
+
+
+def test_decline_schemas_are_distinct_with_unchanged_client_requests():
+    from fastapi import FastAPI
+
+    from productivity_intelligence import booking_api
+
+    app = FastAPI()
+    app.include_router(api.router)
+    app.include_router(booking_api.router)
+    schema = app.openapi()
+    for path, name in (
+        ("/api/approvals/{approval_id}/decline", "DeclineApproval"),
+        ("/api/bookings/{booking_id}/decline", "DeclineBooking"),
+    ):
+        operation = schema["paths"][path]["post"]
+        ref = operation["requestBody"]["content"]["application/json"]["schema"]["$ref"]
+        assert ref == f"#/components/schemas/{name}"
+        body = schema["components"]["schemas"][name]
+        assert body["required"] == ["confirmation"]
+        assert body["properties"]["confirmation"]["const"] == "DECLINE"
+        assert body["additionalProperties"] is False
+        assert any(p["name"] == "Idempotency-Key" and p["in"] == "header"
+                   for p in operation["parameters"])

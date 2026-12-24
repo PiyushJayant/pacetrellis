@@ -10,6 +10,7 @@ import re
 import stat
 import subprocess
 import sys
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -20,7 +21,7 @@ IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@+-]{0,127}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 RESOURCE_KEYS = """
 GOOGLE_CLOUD_PROJECT ENVIRONMENT COST_PROFILE REGION ASSISTANT_SERVICE_NAME
-TOOLBOX_SERVICE_NAME MIGRATION_JOB_NAME LIFECYCLE_JOB_NAME PRIVACY_JOB_NAME
+TOOLBOX_SERVICE_NAME MIGRATION_JOB_NAME LIFECYCLE_JOB_PREFIX PRIVACY_JOB_NAME
 ALLOYDB_CLUSTER ALLOYDB_INSTANCE BIGQUERY_DATASET BIGQUERY_CONNECTION_ID
 BIGQUERY_ANALYTICS_PROCEDURE BUDGET_NAME BUDGET_AMOUNT
 """.split()
@@ -152,7 +153,7 @@ def _identity_scope(action: str, values: dict[str, str]) -> None:
     if action != "migrate":
         for key in ("IDENTITY_TENANT_CLAIM", "IDENTITY_ROLE_CLAIM"):
             values[key] = os.environ[key]
-        if private and os.getenv("IDENTITY_CONTROLLED_REGISTRATION") != "true":
+        if private and os.getenv("ENABLE_IDENTITY_CONTROLLED_REGISTRATION") != "true":
             raise ValueError()
     if action in {"identity", "deploy", "full", "migrate"}:
         # Bootstrap operates on a specific person. Keep the UID out of the review record.
@@ -163,20 +164,34 @@ def _identity_scope(action: str, values: dict[str, str]) -> None:
         values["DEFAULT_TENANT_ID"] = os.environ["DEFAULT_TENANT_ID"]
 
 
+def validate_staging_profile(env: Mapping[str, str]) -> None:
+    """Staging prerequisites apply to every action, including zero-spend operations."""
+    if not any(env[key].lower() == "staging" for key in ("ENVIRONMENT", "COST_PROFILE")):
+        return
+    if env["ENVIRONMENT"] != "staging" or env["COST_PROFILE"] != "staging":
+        raise ValueError("ENVIRONMENT and COST_PROFILE must both be staging")
+    for key in ("STAGING_PROJECT", "PRODUCTION_PROJECT"):
+        if not re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", env.get(key, "")):
+            raise ValueError(f"{key} must identify a project for staging")
+    if env["STAGING_PROJECT"] != env["GOOGLE_CLOUD_PROJECT"]:
+        raise ValueError("STAGING_PROJECT must match GOOGLE_CLOUD_PROJECT")
+    if env["PRODUCTION_PROJECT"] == env["STAGING_PROJECT"]:
+        raise ValueError("PRODUCTION_PROJECT must differ from STAGING_PROJECT")
+    if env.get("AUTH_MODE") != "identity_platform" or env.get("APP_MODE") != "full":
+        raise ValueError("Staging requires AUTH_MODE=identity_platform and APP_MODE=full")
+
+
 def _resources(action: str) -> dict[str, str]:
     values = {name: os.environ[name] for name in RESOURCE_KEYS}
     if not all(values.values()):
         raise ValueError()
     values.update({key: os.environ[key] for key in OPTIONAL_KEYS if os.getenv(key)})
     _identity_scope(action, values)
-    if values["ENVIRONMENT"].lower() == "staging" or values["COST_PROFILE"].lower() == "staging":
-        if (values["STAGING_PROJECT"] != values["GOOGLE_CLOUD_PROJECT"]
-                or values["STAGING_PROJECT"] == values["PRODUCTION_PROJECT"]
-                or values["ENVIRONMENT"] != "staging" or values["COST_PROFILE"] != "staging"
-                or not re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", values["PRODUCTION_PROJECT"])
-                or os.getenv("AUTH_MODE") != "identity_platform" or os.getenv("APP_MODE") != "full"
-                or action in {"runtime-promote", "promote", "runtime-probe"}):
-            raise ValueError()
+    validate_staging_profile(os.environ)
+    if values["ENVIRONMENT"] == "staging" and action in {
+        "runtime-promote", "promote", "runtime-probe",
+    }:
+        raise ValueError()
     if action == "staging-probe":
         keys = ("STAGING_SMOKE_ID_TOKEN", "STAGING_ASSISTANT_INVOKER_TOKEN")
         tokens = [os.environ[k] for k in keys]

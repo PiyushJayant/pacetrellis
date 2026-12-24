@@ -5,7 +5,10 @@ COPY requirements-migrate.txt .
 RUN python -m pip install --no-cache-dir -r requirements-migrate.txt
 COPY setup ./setup
 COPY productivity_intelligence/__init__.py ./productivity_intelligence/__init__.py
+COPY productivity_intelligence/config_values.py ./productivity_intelligence/config_values.py
 COPY productivity_intelligence/tokenization.py ./productivity_intelligence/tokenization.py
+
+COPY productivity_intelligence/resource_names.py ./productivity_intelligence/resource_names.py
 
 ENTRYPOINT ["python"]
 CMD ["-m", "setup.migrate"]

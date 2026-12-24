@@ -1,15 +1,12 @@
 """Use a disposable role-restricted database for memory isolation and lifecycle."""
 
 import json
-import os
 from uuid import uuid4
 
 import pytest
 from test_release_postgres import OWNER, TENANT, operational_database
 
-pytestmark = pytest.mark.skipif(
-    not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL"
-)
+pytestmark = pytest.mark.postgres
 
 SAVE = {
     "topic": "work_hours",

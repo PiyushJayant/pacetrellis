@@ -45,6 +45,8 @@ def build(commit, run):
 @pytest.fixture
 def bundle(monkeypatch, tmp_path, reports):  # noqa: F811
     monkeypatch.setenv("WORKER_SERVICE_NAME", "worker")
+    monkeypatch.setenv("DISPATCH_SCHEDULER_NAME", "scan")
+    monkeypatch.setenv("DISPATCH_QUEUE", "workflow")
     monkeypatch.setenv("BIGQUERY_DATASET", "analytics")
     monkeypatch.setenv("BIGQUERY_ANALYTICS_PROCEDURE", "trends")
     monkeypatch.setenv("DEFAULT_TIMEZONE", "Asia/Kolkata")

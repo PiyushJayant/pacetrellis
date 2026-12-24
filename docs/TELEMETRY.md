@@ -23,7 +23,7 @@ The worker forwards only W3C trace context and the JSON content type.
 Startup sets both `ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS` and
 `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` to `false`.
 The [in-memory exporter tests](../tests/test_runtime_tracing.py) verify the
-pinned SDK's tool argument and result handling. [Monitoring tests](../tests/test_runtime_monitoring.py)
+pinned SDK's tool argument and result handling. [Monitoring tests](../tests/test_monitoring_render.py)
 check that the emitted budget and dependency events still match selectors.
 
 ## Before enabling an exporter
@@ -43,8 +43,18 @@ review access and retention before resuming.
 
 [The desired resource definitions](../setup/monitoring_spec.py) drive both guarded provisioning and validation. Review the monitoring plan before any approved changes. Set the assistant and Toolbox service names, region, primary and analytics instances. Use full project-scoped notification channel names. The production cost profile requires `MONITORING_REQUIRE_NOTIFICATION_CHANNELS=true` and a nonempty `MONITORING_NOTIFICATION_CHANNELS` setting. When dispatch is enabled, set `WORKER_SERVICE_NAME` and `DISPATCH_QUEUE` for the worker metrics and dashboard. Keep dispatch disabled and triggers paused while suspended. Preserve the resource identifiers for any deployed worker, queue and scanner so [shutdown verification](SHUTDOWN.md) includes them.
 
-To validate synthetic inventory offline, run `python -m setup.observability_contract --inventory FILE` in a synthetic environment. Use an enabled synthetic monitoring contract. An empty policy set fails validation. Supply `MONITORING_ASSISTANT_HOST` for synthetic uptime checks. Keep real uptime checks off. The input is an object with six arrays of provider-shaped records named `policies`, `metrics`, `uptime`, `exclusions`, `channels` and `dashboards`. Use [the drift fixtures](../tests/test_inventory_drift.py) as examples. Name-only exports are insufficient. Failure codes use a control group, its zero-based position in the desired list and the failure reason. They omit provider payloads and channel destinations.
+To validate synthetic inventory offline, run `python -m setup.monitoring_contract --inventory FILE` in a synthetic environment. Use an enabled synthetic monitoring contract. An empty policy set fails validation. Supply `MONITORING_ASSISTANT_HOST` for synthetic uptime checks. Keep real uptime checks off. The input is an object with six arrays of provider-shaped records named `policies`, `metrics`, `uptime`, `exclusions`, `channels` and `dashboards`. Use [the drift fixtures](../tests/test_monitoring_inventory.py) as examples. Name-only exports are insufficient. Failure codes use a control group, its zero-based position in the desired list and the failure reason. They omit provider payloads and channel destinations.
 
 A live `monitoring-validate` action requires separate [operator authorization](CLOUD_AUTHORIZATION.md#operation-records). With `ENABLE_MONITORING=false`, validation fails without fetching the deployed inventory. A change requires its own `monitoring-apply` approval. Check filter scope, metric descriptors, enabled alert policies, trigger, alignment, threshold, duration, uptime endpoint and active channel references.
 
 If an alert conflicts with `Productivity Intelligence analytics instance CPU`, stop before applying changes or [tearing down resources](TEARDOWN_INVENTORY.md#failure-and-readback). Review policy IDs, ownership and the monitored instance with the operator. Resolve conflicts under separate approval. After validation passes, independently test delivery, acknowledgements and recovery on each required channel with authorization.
+
+## Goal and dispatch measurements
+
+The [aggregate snapshot](../setup/runtime_metrics.sql) reports
+`goal_approvals_24h` and `p95_goal_approval_seconds_24h` for goal decisions
+matched to their proposals. Booking and action approvals are separate.
+The pending age is a nonnegative whole number of seconds and is zero for
+an empty queue. The collector and the top-level result use the same value.
+The chat session reader uses `session_summaries`. Keep the distinct
+`session_list` label for callers of the older SQL operation.

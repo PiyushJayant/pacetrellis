@@ -19,6 +19,7 @@ from google.cloud import bigquery
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from productivity_intelligence.config_values import boolean  # noqa: E402
 from setup.cloud_guard import require_cloud_approval  # noqa: E402
 
 _IDENTIFIER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -401,7 +402,7 @@ def _ensure_dataset(client: bigquery.Client, project_id: str, dataset_id: str, r
     dataset_ref = bigquery.Dataset(f"{project_id}.{dataset_id}")
     dataset_ref.location = region
     dataset_ref.description = "Live federated productivity analytics"
-    if os.getenv("ENABLE_CMEK", "false").lower() == "true":
+    if boolean("ENABLE_CMEK", os.getenv("ENABLE_CMEK", "false")):
         key = (
             f"projects/{project_id}/locations/{region}/keyRings/"
             f"{required_env('KMS_KEYRING')}/cryptoKeys/"

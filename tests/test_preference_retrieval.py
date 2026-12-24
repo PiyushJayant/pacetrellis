@@ -15,7 +15,7 @@ from google.adk.agents.invocation_context import InvocationContext
 from google.adk.sessions import InMemorySessionService, Session
 from google.adk.tools import ToolContext, load_memory
 
-from productivity_intelligence import artifact_store, config, status
+from productivity_intelligence import config, memory_store, status
 from productivity_intelligence.identity import RequestIdentity, identity_scope
 
 
@@ -60,7 +60,7 @@ def test_adk_load_memory_uses_session_scope_and_never_grants_authority(monkeypat
         "expires_at": "2100-01-01T00:00:00Z",
     }
     store = AsyncMock(return_value={"memories": [row]})
-    monkeypatch.setattr(artifact_store, "execute", store)
+    monkeypatch.setattr(memory_store, "execute", store)
 
     def invoke(subject):
         context = InvocationContext(
@@ -68,7 +68,7 @@ def test_adk_load_memory_uses_session_scope_and_never_grants_authority(monkeypat
             invocation_id="turn",
             session=Session(id="s", app_name="productivity_intelligence", user_id=str(subject)),
             session_service=InMemorySessionService(),
-            memory_service=artifact_store.ScopedMemoryService(),
+            memory_service=memory_store.ScopedMemoryService(),
         )
         return asyncio.run(
             load_memory.run_async(args={"query": "time_format"}, tool_context=ToolContext(context))

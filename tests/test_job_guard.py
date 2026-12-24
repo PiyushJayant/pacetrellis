@@ -202,7 +202,7 @@ gcloud() {
 }
 PROJECT_ID=test-project REGION=us-central1 ALLOYDB_REGION=us-central1
 ALLOYDB_CLUSTER=example ALLOYDB_INSTANCE=primary
-MIGRATION_JOB_NAME=schema PRIVACY_JOB_NAME=privacy LIFECYCLE_JOB_NAME=database
+MIGRATION_JOB_NAME=schema PRIVACY_JOB_NAME=privacy LIFECYCLE_JOB_PREFIX=database
 ENABLE_SCHEDULED_LIFECYCLE=true ENABLE_SCHEDULED_PRIVACY=true
 run_migration
 deploy_lifecycle_automation

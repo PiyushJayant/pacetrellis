@@ -4,7 +4,7 @@ A signed-in member selects one to 32 existing tasks they created in the current 
 
 For example, a learner can select the tasks for a lesson and quiz, record the lesson as done, and check the goal. The next checkpoint shows one of two done. A second check with no new facts adds no message. Finishing the quiz closes the goal on the next check. Refreshing a closed goal reads the existing result.
 
-The [goal router](../productivity_intelligence/task_goals.py) is present only when `AUTH_MODE=identity_platform` and `APP_MODE=full`. It accepts bearer tokens through the [authentication middleware](IDENTITY.md). Authentication, database role, active subject, tenant and task ownership are independent checks. Viewers cannot use the workflow. The API rejects extra input fields including client-supplied tenant and owner IDs. Use synthetic data for local validation.
+The [goal router](../productivity_intelligence/task_goals_api.py) is present only when `AUTH_MODE=identity_platform` and `APP_MODE=full`. It accepts bearer tokens through the [authentication middleware](IDENTITY.md). Authentication, database role, active subject, tenant and task ownership are independent checks. Viewers cannot use the workflow. The API rejects extra input fields including client-supplied tenant and owner IDs. Use synthetic data for local validation.
 
 ## Interfaces
 
@@ -31,7 +31,7 @@ The deadline signals overdue work. It leaves dates and task status unchanged.
 | resume | None | Paused to active. Eligible immediately, retain spent budget |
 | cancel | None | Active or paused to cancelled. Keep tasks unchanged |
 | complete | None | Active to completed only if a fresh task read proves completion |
-| propose | task_id | Active. Replace any pending decision and return approval_id, approval_task and approval_expires |
+| propose | task_id | Active. Replace any pending decision and return approval_id, approval_task_id and approval_expires_at |
 | approve | task_id, approval_id, confirmation equal to MARK_TASK_DONE | Active. Verify the exact pending decision, mark one owned task done and schedule a progress refresh |
 
 For a goal at version 1, the first decision request could be `{"action":"propose","task_id":41,"version":1}`. Display the exact task and proposed change to the signed-in user. Submit the next request only on a separate affirmative action. Substitute the returned approval UUID and revision.
@@ -50,10 +50,15 @@ The decision expires after five minutes. A change of actor, tenant, goal, task, 
 
 Every snapshot contains `goal_id`, `workflow`, `version`, `state`, `task_ids`, `done_ids`, `done_count`, `criteria`, `blocker`, `next_action`, `next_check_at`, budget counters, and any pending decision or failure reason. Deduplicate inbox entries by goal ID and version. Notifications are persisted for in-app retrieval only.
 
+The goal reader maps the existing SQL fields `approval_task` and
+`approval_expires` to `approval_task_id` and `approval_expires_at`.
+The response retains both original fields for existing clients. Send
+`task_id` when proposing or approving a task.
+
 ## Launching a workflow
 
-The [skills catalog](../productivity_intelligence/skills.py) and
-[workflow API](../productivity_intelligence/workflows.py) require explicit
+The [skills catalog](../productivity_intelligence/skills_api.py) and
+[workflow API](../productivity_intelligence/workflows_api.py) require explicit
 user action. Send a fresh UUID `Idempotency-Key` for each launch, workflow
 creation or retry command. Reuse the same key on an identical retransmission.
 
@@ -105,7 +110,23 @@ queue and Scheduler to a separately authorized operation. Manual goal checks
 and workflow advancement remain available without the worker.
 
 The [plan renderer](../setup/dispatch_plan.py) has no apply mode. Review the
-disabled configuration offline using synthetic identifiers.
+disabled configuration offline using synthetic identifiers. Plan schema 3
+uses `mode=plan` and `cloud_accessed=false`. Only tools with an approved
+execution path can emit `mode=execute`.
+
+| Deployment key | Internal meaning |
+|---|---|
+| `WORKER_SERVICE_NAME` | `dispatch_worker_service_name`, the private Cloud Run service |
+| `DISPATCH_URL` | `dispatch_worker_url`, the exact worker origin and OIDC audience |
+| `DISPATCH_SCHEDULER_SA` | `scheduler_invoker_sa_email`, the scan caller |
+| `DISPATCH_TASKS_SA` | `tasks_invoker_sa_email`, the work caller |
+| `DISPATCH_DB_SECRET` | Optional dedicated Secret Manager resource ID for review |
+| `DISPATCH_DB_PASSWORD` | Injected runtime value only. Keep it out of plans and deployment files. |
+
+The worker uses a separate `runtime_sa_email`. Keys ending in `_SA_NAME`
+hold short account IDs. Supply worker name, scheduler name and queue together
+even for a paused deployment. Keep this inventory until absence has been
+verified. Execution and monitoring remain independently controlled.
 
 ```bash
 python -m setup.dispatch_plan \
@@ -156,7 +177,7 @@ worker instances and a 120-second worker timeout.
 
 | Identity | Permitted path |
 |---|---|
-| `workflow-toolbox` | Private [dispatch manifest](../mcp_toolbox/dispatch.yaml) on port 5000. Sole reader of the dedicated `DISPATCH_DB_PASSWORD` secret at a pinned numeric version. |
+| `workflow-toolbox` | Private [dispatch manifest](../mcp_toolbox/dispatch.yaml) on port 5000. Only this service reads the pinned version of the dedicated secret. It receives the value as `DISPATCH_DB_PASSWORD`. |
 | `workflow-runtime` | Invoke only the dispatch Toolbox, enqueue to the designated queue and act as `workflow-work` for task delivery. |
 | `workflow-scan` | Scheduler OIDC identity for `POST /internal/scan` only. |
 | `workflow-work` | Tasks OIDC identity for `POST /internal/work` only. |
@@ -169,6 +190,14 @@ in both directions. Deny cross-Toolbox invocation and anonymous access.
 [The worker](../productivity_intelligence/dispatch.py) requires the worker
 origin as audience. Swapped callers, missing, expired or wrong-audience
 tokens must fail before any operation.
+
+The [dispatch command](../mcp_toolbox/dispatch.yaml) accepts `scan` with
+`{"limit":10}` or `work` with `{"job_id":"<uuid>"}`. The job ID survives
+redelivery. The worker looks up the job's server-side binding and never accepts
+a run ID from a caller. In the database, `dispatch_jobs.workflow_id` stores a
+specific `workflow_runs.run_id`. The metrics query reads it as
+`workflow_run_id` and counts the subset `queued_workflow_jobs` inside
+`queued_jobs`. Neither the snapshot nor the queue payload includes run IDs.
 
 Keep the queue and Scheduler paused. Review a five-minute UTC scan with
 `{"limit":10}`, two queue deliveries per second, four concurrent deliveries,

@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from setup import runtime_probe, runtime_release, staging_probe
+from setup import candidate_probe, runtime_release, staging_probe
 
 SHA = "a" * 40
 DIGEST = "sha256:" + "b" * 64
@@ -42,11 +42,11 @@ def staging_env(approved_operation, monkeypatch):
         "PRODUCTION_ASSISTANT_HOST": PROD_HOST,
         "STAGING_SMOKE_ID_TOKEN": STAGING_TOKEN,
         "STAGING_ASSISTANT_INVOKER_TOKEN": STAGING_INVOKER,
-        "MONITORING_P95_LATENCY_MS": "2000",
+        "PROBE_MAX_READ_LATENCY_MS": "2000",
     }.items():
         monkeypatch.setenv(name, value)
     http = MagicMock()
-    monkeypatch.setattr(runtime_probe, "HTTPSConnection", http)
+    monkeypatch.setattr(candidate_probe, "HTTPSConnection", http)
     response = http.return_value.getresponse.return_value
     response.status = 200
     response.headers.get_content_type.return_value = "application/json"
@@ -56,7 +56,7 @@ def staging_env(approved_operation, monkeypatch):
 
 def test_staging_plan_makes_no_network_calls(monkeypatch, capsys):
     http = MagicMock(side_effect=AssertionError("unexpected network call"))
-    monkeypatch.setattr(runtime_probe, "HTTPSConnection", http)
+    monkeypatch.setattr(candidate_probe, "HTTPSConnection", http)
     monkeypatch.setattr(sys, "argv", ["staging_probe"])
     staging_probe.main()
     result = json.loads(capsys.readouterr().out)
@@ -72,8 +72,8 @@ def test_staging_plan_makes_no_network_calls(monkeypatch, capsys):
 def test_staging_default_is_ignored_exclusive_and_checked_before_transport(
     staging_env, monkeypatch, tmp_path,
 ):
-    assert "staging-probe.json" in (runtime_probe.ROOT / ".gitignore").read_text().splitlines()
-    monkeypatch.setattr(runtime_probe, "ROOT", tmp_path)
+    assert "staging-probe.json" in (candidate_probe.ROOT / ".gitignore").read_text().splitlines()
+    monkeypatch.setattr(candidate_probe, "ROOT", tmp_path)
     monkeypatch.chdir(tmp_path)
     path = tmp_path / "staging-probe.json"
     argv = ["probe", "--check-evidence", "--evidence", path.name]
@@ -123,7 +123,7 @@ def test_staging_execute_checks_all_five_paths_without_leaking_secrets(staging_e
     assert result["environment"] == "staging"
     assert result["evidence_type"] == "staging_runtime_probe"
     assert result["promotion_eligible"] is False
-    assert [check["path"] for check in result["checks"]] == list(runtime_probe.PATHS)
+    assert [check["path"] for check in result["checks"]] == list(candidate_probe.PATHS)
     rendered = json.dumps(result)
     for sensitive in (STAGING_HOST, STAGING_TOKEN, STAGING_INVOKER, "staging-project", "UTC"):
         assert sensitive not in rendered
@@ -149,7 +149,7 @@ def test_staging_execute_checks_all_five_paths_without_leaking_secrets(staging_e
     ("STAGING_SMOKE_ID_TOKEN", "bad token"),
     ("STAGING_ASSISTANT_INVOKER_TOKEN", "bad invoker"),
     ("CLOUD_APPROVED_ACTION", "runtime-probe"),
-    ("MONITORING_P95_LATENCY_MS", "5001"),
+    ("PROBE_MAX_READ_LATENCY_MS", "5001"),
 ])
 def test_staging_rejects_production_or_colliding_settings_before_network(
     staging_env, monkeypatch, name, value
@@ -177,7 +177,7 @@ def test_staging_response_latency_and_transport_failures_are_redacted(staging_en
         assert result["failure"] == expected and STAGING_TOKEN not in json.dumps(result)
         assert "secret" not in json.dumps(result)
     read.side_effect = [json.dumps(PAYLOADS["/api/console/overview"]).encode()]
-    monkeypatch.setattr(runtime_probe.time, "monotonic", iter([0, 3]).__next__)
+    monkeypatch.setattr(candidate_probe.time, "monotonic", iter([0, 3]).__next__)
     slow = staging_probe.staging_probe(True)
     assert slow["failure"] == "latency" and slow["checks"][0]["latency_ms"] == 3000
 
@@ -198,7 +198,7 @@ def test_staging_evidence_is_ineligible_for_production_promotion(
         encoding="utf-8",
         newline="\n",
     )
-    monkeypatch.setattr(runtime_probe, "ROOT", tmp_path)
+    monkeypatch.setattr(candidate_probe, "ROOT", tmp_path)
     monkeypatch.setattr(runtime_release, "release_manifest", lambda _: (
         hashlib.sha256(manifest.read_bytes()).hexdigest(), []
     ))

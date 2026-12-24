@@ -13,6 +13,7 @@ from google.cloud import bigquery
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from productivity_intelligence.config_values import boolean  # noqa: E402
 from setup.cloud_guard import require_cloud_approval  # noqa: E402
 from setup.env_values import required  # noqa: E402
 
@@ -141,7 +142,7 @@ def create_native_contracts(
     max_range_days: int,
 ) -> None:
     require_cloud_approval(project, "native")
-    if os.getenv("ENABLE_DATASTREAM") != "true":
+    if not boolean("ENABLE_DATASTREAM", os.getenv("ENABLE_DATASTREAM", "false")):
         raise RuntimeError("Native contracts require an explicitly activated CDC stream")
     sql = native_tvf_sql(project, dataset, table, tvf, max_range_days)
     client = bigquery.Client(project=project)
@@ -156,7 +157,7 @@ def create_native_contracts(
 
 def main() -> None:
     require_cloud_approval(os.getenv("GOOGLE_CLOUD_PROJECT", ""), "native")
-    if required("ENABLE_DATASTREAM").lower() != "true":
+    if not boolean("ENABLE_DATASTREAM", os.getenv("ENABLE_DATASTREAM", "false")):
         raise RuntimeError("native contracts require an explicitly activated CDC stream")
     create_native_contracts(
         required("GOOGLE_CLOUD_PROJECT"),

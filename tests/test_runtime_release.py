@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from setup import dr_contract, runtime_probe, runtime_release
+from setup import candidate_probe, dr_contract, runtime_release
 
 SHA = "a" * 40
 REVISION = "assistant-00001"
@@ -31,7 +31,7 @@ def reports(tmp_path, monkeypatch):
         "DR_MEASURED_RTO_SECONDS": "900",
         "DR_MEASURED_RPO_SECONDS": "300",
         "DR_RECOVERY_VERIFIED": "true",
-        "MONITORING_P95_LATENCY_MS": "2000",
+        "PROBE_MAX_READ_LATENCY_MS": "2000",
         "DR_RTO_TARGET_SECONDS": "900",
         "DR_RPO_TARGET_SECONDS": "300",
     }.items():
@@ -48,8 +48,8 @@ def reports(tmp_path, monkeypatch):
         300,
     )
     restore = dr_contract.result_evidence(plan, commit=SHA)
-    probe = runtime_probe.probe()
-    monkeypatch.setattr(runtime_probe, "ROOT", tmp_path)
+    probe = candidate_probe.probe()
+    monkeypatch.setattr(candidate_probe, "ROOT", tmp_path)
     manifest = tmp_path / "release-manifest.txt"
     names = ("assistant", "toolbox", "migrate", "toolbox-dispatch")
     images = "".join(
@@ -66,7 +66,7 @@ def reports(tmp_path, monkeypatch):
         cloud_accessed=True,
         checks=[
             dict(path=path, status=200, valid=True, latency_ms=2000.0)
-            for path in runtime_probe.PATHS
+            for path in candidate_probe.PATHS
         ],
     )
     probe_path, restore_path = tmp_path / "probe.json", tmp_path / "private-dr-id.json"
@@ -109,8 +109,16 @@ def check(capsys, cause):
     }
 
 
-def test_accepted_only_for_current_release_and_measured_restore(reports, capsys):
+def test_accepted_only_for_current_release_and_measured_restore(reports, capsys, monkeypatch):
+    monkeypatch.setenv("MONITORING_P95_LATENCY_MS", "1")
     check(capsys, None)
+
+
+@pytest.mark.parametrize("limit", ["1999", "5001", "", "0"])
+def test_release_requires_valid_per_read_limit(reports, capsys, monkeypatch, limit):
+    monkeypatch.setenv("MONITORING_P95_LATENCY_MS", "6000")
+    monkeypatch.setenv("PROBE_MAX_READ_LATENCY_MS", limit)
+    check(capsys, "probe")
 
 
 @pytest.mark.parametrize("ending", [b"", b"\r\n", b"\r", b"\v", b"\n\n"])
@@ -174,7 +182,7 @@ def test_rejects_wrong_scope_even_if_manifest_and_probe_agree(reports, tmp_path,
         ("probe", "checks", []),
         ("probe", "checks.0.status", 401),
         ("probe", "checks.0.status", 200.0),
-        ("probe", "checks.1.path", runtime_probe.PATHS[0]),
+        ("probe", "checks.1.path", candidate_probe.PATHS[0]),
         ("probe", "checks.1.valid", "true"),
         ("probe", "checks.2.latency_ms", 2000.1),
         ("probe", "checks.2.latency_ms", -1),

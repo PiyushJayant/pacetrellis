@@ -15,7 +15,7 @@ from setup.check_python import check_runtime
 from setup.dr_contract import DrPlan
 from setup.load_test import LoadTestContract
 from setup.migration_runner import discover_migrations, migration_manifest_sha256
-from setup.observability_contract import ObservabilityContract
+from setup.monitoring_contract import ObservabilityContract
 
 
 def sha256(path: Path) -> str:
@@ -70,20 +70,26 @@ def build_evidence(root: Path) -> dict[str, object]:
     observability = ObservabilityContract(300, 0, 2000, 80, 70, False, True, False)
     observability.validate()
     guarded_scripts = [root / "setup" / name for name in (
-        "load_test.py", "dr_drill.sh", "monitoring.sh", "observability_inventory.py",
+        "load_test.py", "dr_drill.sh", "monitoring.sh", "monitoring_inventory.py",
         "bigquery_setup.py", "native_bigquery_setup.py", "identity_setup.py",
-        "smoke_test.py", "cdc_reconcile.py", "runtime_probe.py", "monitoring_apply.py",
-        "stage_gate.py", "staging_probe.py",
+        "smoke_test.py", "cdc_reconcile.py", "candidate_probe.py", "monitoring_apply.py",
+        "rollout_stage_gate.py", "staging_probe.py",
     )]
     for script in guarded_scripts:
         entry = {
-            "identity_setup": "configure", "runtime_probe": "probe",
+            "identity_setup": "configure", "candidate_probe": "probe",
             "staging_probe": "staging_probe", "load_test": "_run",
         }.get(script.stem, "main")
         verify_operator_guard(script, entry)
     guarded_scripts.extend(root / "setup" / name for name in (
         "cloud_guard.py", "job_guard.py", "cloud_operations.sh", "common.sh", "monitoring_spec.py",
+        "monitoring_contract.py", "monitoring_render.py", "validate_config.py", "env_values.py",
+        "job_ownership.py", "teardown_inventory.py", "deploy.sh", "dispatch_plan.py",
     ))
+    guarded_scripts.extend(root / "productivity_intelligence" / name for name in (
+        "resource_names.py", "config_values.py",
+    ))
+    guarded_scripts.append(root / "cleanup" / "teardown_platform.sh")
     return {
         "schema_version": 1,
         "evidence_type": "offline_release_contract",

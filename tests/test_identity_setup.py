@@ -37,7 +37,7 @@ def provider(approved_operation, monkeypatch):
         "DEFAULT_TENANT_ID": TENANT,
         "IDENTITY_PASSWORD_MIN_LENGTH": "12",
         "IDENTITY_PASSWORD_MAX_LENGTH": "128",
-        "IDENTITY_CONTROLLED_REGISTRATION": "true",
+        "ENABLE_IDENTITY_CONTROLLED_REGISTRATION": "true",
         "IDENTITY_BEFORE_CREATE_URL": HOOK,
         "CLOUD_OPERATION_ACTIVE": "true", "ENABLE_BILLABLE_OPERATIONS": "true",
         "BILLING_ACK": "I_ACKNOWLEDGE_GCP_CHARGES",
@@ -56,6 +56,14 @@ def provider(approved_operation, monkeypatch):
     }}})
     session.patch.return_value = response({"name": PROJECT + "/config"})
     return session
+
+
+@pytest.mark.parametrize("value", ["True", "FALSE", " true ", "", "yes"])
+def test_registration_requires_canonical_boolean(provider, monkeypatch, value):
+    monkeypatch.setenv("ENABLE_IDENTITY_CONTROLLED_REGISTRATION", value)
+    with pytest.raises(ValueError, match="ENABLE_IDENTITY_CONTROLLED_REGISTRATION"):
+        identity_setup.configure(apply=False)
+    provider.adc.assert_not_called()
 
 
 def lookup(attributes, realm=""):
@@ -157,7 +165,7 @@ def test_tenant_requires_matching_hook_and_never_falls_back_to_project(provider,
 
 
 def test_ambiguous_claim_update_can_be_retried_without_rewriting(provider, monkeypatch, capsys):
-    monkeypatch.setenv("IDENTITY_CONTROLLED_REGISTRATION", "false")
+    monkeypatch.setenv("ENABLE_IDENTITY_CONTROLLED_REGISTRATION", "false")
     monkeypatch.setattr(sys, "argv", ["identity_setup.py", "--apply"])
     provider.post.side_effect = [
         lookup({}), requests.Timeout("sensitive transport error"), lookup(OWNER), lookup(OWNER)

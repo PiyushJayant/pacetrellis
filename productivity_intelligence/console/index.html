@@ -73,8 +73,9 @@
       <div class="layout">
         <div class="rail">
           <label for="filter">Show goals</label>
-          <select id="filter">
-            <option value="all">All goals</option>
+          <small id="filter-help">Filters up to 100 goals, with active deadlines first.</small>
+          <select id="filter" aria-describedby="filter-help">
+            <option value="all">All statuses</option>
             <option value="active">Active</option>
             <option value="paused">Paused</option>
             <option value="completed">Completed</option>

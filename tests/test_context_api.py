@@ -33,9 +33,11 @@ def service(monkeypatch):
     app.include_router(api.router)
     store = AsyncMock(return_value={"matches": [NOTE]})
     monkeypatch.setattr(api, "execute", store)
-    config = replace(api.settings, app_mode="full", auth_mode="identity_platform")
+    config = replace(
+        api.settings, app_mode="full", auth_mode="identity_platform",
+        enable_context_embeddings=False,
+    )
     monkeypatch.setattr(api, "settings", config)
-    monkeypatch.delenv("ENABLE_CONTEXT_EMBEDDINGS", raising=False)
     with identity_scope(USER), TestClient(app) as client:
         yield client, store
 
@@ -63,7 +65,7 @@ def test_operator_and_user_must_both_enable_semantic_lookup(service, monkeypatch
     request = dict(QUERY, limit=1, semantic=True)
     assert client.post(PATH, json=request).status_code == 403
     store.assert_not_awaited()
-    monkeypatch.setenv("ENABLE_CONTEXT_EMBEDDINGS", "true")
+    monkeypatch.setattr(api, "settings", replace(api.settings, enable_context_embeddings=True))
     store.return_value = {"matches": [dict(NOTE, source=source)]}
     assert client.post(PATH, json=request).json() == store.return_value
     store.assert_awaited_once_with("context_search", request)
@@ -97,7 +99,7 @@ def test_access_denials_and_redacted_failures(service):
 
 def test_root_receives_untrusted_sources_and_cannot_enable_embedding_or_write(service, monkeypatch):
     _, store = service
-    monkeypatch.setenv("ENABLE_CONTEXT_EMBEDDINGS", "true")
+    monkeypatch.setattr(api, "settings", replace(api.settings, enable_context_embeddings=True))
     tool = api.search_note_evidence
     assert tool not in root(monkeypatch, "full", "disabled").tools
     assert tool not in root(monkeypatch, "analytics_only", "identity_platform").tools

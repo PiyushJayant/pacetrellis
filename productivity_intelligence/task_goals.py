@@ -10,19 +10,33 @@ import time
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Body, HTTPException
-from pydantic import AwareDatetime, Field, StringConstraints, field_validator
+from fastapi import HTTPException
+from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, field_validator
 from toolbox_core import ToolboxSyncClient
 
-from productivity_intelligence.api_types import ApiModel, OperationKey, PositiveId
+from productivity_intelligence.api_types import ApiModel, BrowserId
 from productivity_intelligence.config import settings
 from productivity_intelligence.google_auth_headers import RefreshingGoogleAuthHeaders
 from productivity_intelligence.identity import require_identity
 from productivity_intelligence.runtime_tracing import runtime_span
 
-router = APIRouter(prefix="/api/task-goals", tags=["task-goals"])
 _LOG = logging.getLogger(__name__)
 _ERRORS = {"forbidden": 403, "not_found": 404, "conflict": 409, "invalid": 422, "expired": 409}
+
+
+class _NotificationIds(BaseModel):
+    version: BrowserId
+
+
+class _GoalIds(BaseModel):
+    """Validate identifiers in SQL snapshots without changing the public response."""
+
+    version: BrowserId
+    task_ids: list[BrowserId] = Field(default_factory=list, max_length=32)
+    done_ids: list[BrowserId] = Field(default_factory=list, max_length=32)
+    approval_task_id: BrowserId | None = None
+    approval_expires_at: AwareDatetime | None = None
+    notifications: list[_NotificationIds] = Field(default_factory=list, max_length=25)
 
 
 class _Plan(ApiModel):
@@ -48,7 +62,7 @@ class CreateGoal(_Plan):
     source_request: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)
     ]
-    task_ids: list[PositiveId] = Field(min_length=1, max_length=32)
+    task_ids: list[BrowserId] = Field(min_length=1, max_length=32)
     check_interval_seconds: int = Field(strict=True, ge=60, le=86400, default=3600)
     max_checks: int = Field(strict=True, ge=1, le=1000, default=100)
 
@@ -62,32 +76,26 @@ class CreateGoal(_Plan):
 
 class UpdateGoal(_Plan):
     action: Literal["update"]
-    version: PositiveId
+    version: BrowserId
 
 
 class Transition(ApiModel):
     action: Literal["pause", "resume", "cancel", "complete"]
-    version: PositiveId
+    version: BrowserId
 
 
 class ProposeTaskCompletion(ApiModel):
     action: Literal["propose"]
-    version: PositiveId
-    task_id: PositiveId
+    version: BrowserId
+    task_id: BrowserId
 
 
 class ApproveTaskCompletion(ApiModel):
     action: Literal["approve"]
-    version: PositiveId
-    task_id: PositiveId
+    version: BrowserId
+    task_id: BrowserId
     approval_id: UUID
     confirmation: Literal["MARK_TASK_DONE"]
-
-
-Command = Annotated[
-    UpdateGoal | Transition | ProposeTaskCompletion | ApproveTaskCompletion,
-    Body(discriminator="action"),
-]
 
 
 _lock = threading.Lock()
@@ -130,8 +138,15 @@ def _decode(raw: str, operation: str, payload: dict) -> dict:
     internal = {"lease_id", "lease_until", "last_checkpoint", "tenant_id", "owner_id"}
     if goal_id != payload.get("goal_id", goal_id) or not internal.isdisjoint(result):
         raise ValueError("Unexpected task goal")
-    if type(result.get("version")) is not int or result["version"] < 1:
-        raise ValueError("Invalid goal version")
+    # Keep legacy keys on the wire and give readers explicit ID and time fields.
+    for column, field in (
+        ("approval_task", "approval_task_id"), ("approval_expires", "approval_expires_at"),
+    ):
+        if column in result:
+            if field in result and result[field] != result[column]:
+                raise ValueError("Conflicting approval fields")
+            result[field] = result[column]
+    _GoalIds.model_validate(result)
     return result
 
 
@@ -175,34 +190,3 @@ def invoke(operation: str, payload: dict) -> dict:
     if status != 200:
         raise HTTPException(status, result["error"])
     return result
-
-
-@router.post("", status_code=201)
-def create_goal(payload: CreateGoal, key: OperationKey):
-    return invoke("create", {"key": str(key), **payload.model_dump(mode="json")})
-
-
-@router.get("/{goal_id}")
-def get_goal(goal_id: UUID):
-    return invoke("get", {"goal_id": str(goal_id)})
-
-
-@router.post("/{goal_id}/commands")
-def command_goal(goal_id: UUID, payload: Command, key: OperationKey):
-    return invoke(
-        payload.action,
-        {
-            "key": str(key),
-            "goal_id": str(goal_id),
-            **payload.model_dump(mode="json", exclude={"action"}),
-        },
-    )
-
-
-@router.post("/check-due")
-def check_due(payload: ApiModel | None = None):
-    """One claim and at most one checkpoint. A crash leaves recovery to lease expiry."""
-    claim = invoke("claim", {})
-    if claim.get("idle"):
-        return claim
-    return invoke("checkpoint", claim)

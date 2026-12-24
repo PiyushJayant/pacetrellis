@@ -97,6 +97,8 @@ def harness(monkeypatch):
     "variable,value",
     [
         ("ENVIRONMENT", "development"),
+        ("ENABLE_WORKFLOW_DISPATCH", "TRUE"),
+        ("ENABLE_WORKFLOW_DISPATCH", "0"),
         ("DISPATCH_TASKS_SA", SCANNER),
         ("DISPATCH_SCHEDULER_SA", "bad@example.com"),
         ("DISPATCH_URL", "http://insecure"),
@@ -104,7 +106,8 @@ def harness(monkeypatch):
         ("DISPATCH_URL", "https://..run.app"),
         ("DISPATCH_URL", "https://-bad.run.app"),
         ("DISPATCH_URL", TOOLBOX),
-        ("DISPATCH_QUEUE", "../bad"),
+        ("DISPATCH_QUEUE", "../bad"), ("DISPATCH_QUEUE", "_jobs"),
+        ("DISPATCH_QUEUE", "-jobs"), ("DISPATCH_QUEUE", "a" * 101),
     ],
 )
 def test_invalid_configuration_never_dispatches(harness, monkeypatch, variable, value):

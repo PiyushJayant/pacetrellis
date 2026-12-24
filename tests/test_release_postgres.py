@@ -12,6 +12,8 @@ import yaml
 
 from setup.migration_runner import apply_migrations, discover_migrations
 
+pytestmark = pytest.mark.postgres
+
 TENANT = "11111111-1111-4111-8111-111111111111"
 OWNER = "22222222-2222-4222-8222-222222222222"
 
@@ -106,7 +108,6 @@ def operational_database(*, through=None):
             admin.close()
 
 
-@pytest.mark.skipif(not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL")
 def test_bootstrap_and_toolbox_role_without_subject_table_access():
     with operational_database() as connection:
         cursor = connection.cursor()
@@ -152,7 +153,6 @@ def test_bootstrap_and_toolbox_role_without_subject_table_access():
         cursor.close()
 
 
-@pytest.mark.skipif(not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL")
 def test_personal_specialist_tools_require_both_creator_and_tenant():
     """Run the actual Toolbox statements, including bulk calls with a mixed selection."""
     tools = yaml.safe_load(Path("mcp_toolbox/tools.yaml").read_text(encoding="utf-8"))["tools"]

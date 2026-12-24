@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from setup import candidate_probe, staging_probe
 from setup import cloud_guard as guard
-from setup import runtime_probe, staging_probe
 
 
 @pytest.fixture
@@ -72,7 +72,7 @@ def identity_review(review, monkeypatch):
         "IDENTITY_PLATFORM_PROJECT_ID": "test-project", "IDENTITY_PLATFORM_TENANT_ID": "realm",
         "IDENTITY_TENANT_CLAIM": "app_tenant_id", "IDENTITY_ROLE_CLAIM": "app_role",
         "IDENTITY_PLATFORM_WEB_API_KEY_SECRET": "test-web-key",
-        "IDENTITY_CONTROLLED_REGISTRATION": "true",
+        "ENABLE_IDENTITY_CONTROLLED_REGISTRATION": "true",
         "DEFAULT_TENANT_ID": "11111111-1111-4111-8111-111111111111",
         "BOOTSTRAP_IDP_SUBJECT": "private-fixture-owner",
     }.items():
@@ -145,7 +145,8 @@ def test_runtime_review_rejects_resource_substitution(identity_review, monkeypat
 @pytest.mark.parametrize("key,value", [
     ("ASSISTANT_SA_NAME", "test-toolbox"), ("IDENTITY_PLATFORM_PROJECT_ID", "other-project"),
     ("IDENTITY_PLATFORM_TENANT_ID", "invalid/realm"), ("AUTH_MODE", "disabled"),
-    ("IDENTITY_PLATFORM_WEB_API_KEY_SECRET", ""), ("IDENTITY_CONTROLLED_REGISTRATION", "false"),
+    ("IDENTITY_PLATFORM_WEB_API_KEY_SECRET", ""),
+    ("ENABLE_IDENTITY_CONTROLLED_REGISTRATION", "false"),
 ])
 def test_private_runtime_rejects_unsafe_identity_scope(identity_review, monkeypatch, key, value):
     monkeypatch.setenv("ENVIRONMENT", "production")
@@ -161,6 +162,30 @@ def test_emergency_record_cannot_enable_billable_actions(review, monkeypatch):
     guard.verify_operation("suspend")
     with pytest.raises(RuntimeError):
         guard.verify_operation("resume")
+
+
+@pytest.mark.parametrize("action", ["suspend", "cost-status"])
+@pytest.mark.parametrize("name,value", [
+    ("COST_PROFILE", "demo"), ("ENVIRONMENT", "production"),
+    ("STAGING_PROJECT", ""), ("PRODUCTION_PROJECT", ""),
+    ("STAGING_PROJECT", "other-project"), ("PRODUCTION_PROJECT", "test-project"),
+    ("APP_MODE", "analytics_only"), ("AUTH_MODE", "disabled"),
+])
+def test_emergency_review_still_requires_staging_scope(review, monkeypatch, action, name, value):
+    for key, setting in {
+        "ENVIRONMENT": "staging", "COST_PROFILE": "staging", "STAGING_PROJECT": "test-project",
+        "PRODUCTION_PROJECT": "prod-project", "AUTH_MODE": "identity_platform",
+        "APP_MODE": "full", "ENABLE_BILLABLE_OPERATIONS": "false",
+    }.items():
+        monkeypatch.setenv(key, setting)
+    review.update(action=action, resources=guard._resources(action), spend_cap_minor=0,
+                  stop_at_minor=0)
+    guard.verify_operation(action)
+    monkeypatch.setenv(name, value)
+    with pytest.raises(ValueError):
+        guard._resources(action)
+    with pytest.raises(RuntimeError, match="independent"):
+        guard.verify_operation(action)
 
 
 def test_forged_flags_alone_or_duplicate_fields_fail(review, monkeypatch):
@@ -184,13 +209,13 @@ def test_independent_staging_inventory_precedes_transport(review, monkeypatch, k
         "STAGING_PROJECT": "test-project", "PRODUCTION_PROJECT": "prod-project",
         "STAGING_ASSISTANT_HOST": "staging.run.app", "PRODUCTION_ASSISTANT_HOST": "prod.run.app",
         "STAGING_SMOKE_ID_TOKEN": "user", "STAGING_ASSISTANT_INVOKER_TOKEN": "invoker",
-        "MONITORING_P95_LATENCY_MS": "1000",
+        "PROBE_MAX_READ_LATENCY_MS": "1000",
     }.items():
         monkeypatch.setenv(name, item)
     review.update(action="staging-probe", resources=guard._resources("staging-probe"))
     guard.verify_operation("staging-probe")
     monkeypatch.setenv(key, value)
-    monkeypatch.setattr(runtime_probe, "_read", lambda *_: pytest.fail("unexpected transport"))
+    monkeypatch.setattr(candidate_probe, "_read", lambda *_: pytest.fail("unexpected transport"))
     result = staging_probe.staging_probe(True)
     assert result["failure"] == "gate" and not result["cloud_accessed"]
 
@@ -201,8 +226,23 @@ def test_independent_staging_inventory_precedes_transport(review, monkeypatch, k
     ("IDENTITY_BEFORE_CREATE_URL=http://fixture.invalid", "IDENTITY_BEFORE_CREATE_URL"),
     ("DATASTREAM_PEERING_CIDR=10.0.0.0/24", "DATASTREAM_PEERING_CIDR"),
     ("", "Cloud operation approval"),
+    ("RESOURCE_LABELS=environment=staging", "RESOURCE_LABELS"),
+    ("MONITORING_ALIGNMENT_SECONDS=90", "alignment"),
+    ("MONITORING_ALLOYDB_CPU_THRESHOLD_PERCENT=0", "CPU"),
+    ("PROBE_MAX_READ_LATENCY_MS=5001", "PROBE_MAX_READ_LATENCY_MS"),
+    ("MODEL_TEMPERATURE=1e-1", "MODEL_TEMPERATURE"),
+    ("MODEL_TEMPERATURE=3", "MODEL_TEMPERATURE"),
+    ("PSEUDONYMIZATION_KEY=your-012345678901234567890123456789012", "PSEUDONYMIZATION_KEY"),
+    ("ENABLE_CONTEXT_EMBEDDINGS=True", "ENABLE_CONTEXT_EMBEDDINGS"),
+    ("ENABLE_STRUCTURED_LOGGING=False", "ENABLE_STRUCTURED_LOGGING"),
+    ("APP_MODE=FULL", "APP_MODE"),
+    ("PRIVACY_TIMEZONE=Foo/Bar", "PRIVACY_TIMEZONE"),
+    ("LIFECYCLE_TIMEZONE=Foo/Bar", "LIFECYCLE_TIMEZONE"),
+    ("DEFAULT_TIMEZONE=Foo/Bar", "DEFAULT_TIMEZONE"),
+    ("DEFAULT_TIMEZONE=America/Argentina/Buenos_Aires\nLOG_LEVEL=info\n"
+     "MONITORING_P95_LATENCY_MS=6000\nPROBE_MAX_READ_LATENCY_MS=5000", "Cloud operation approval"),
     ("ENVIRONMENT=staging\nCOST_PROFILE=staging\nIDENTITY_PLATFORM_WEB_API_KEY_SECRET=synthetic",
-     "Cloud operation approval"),
+     "STAGING_PROJECT"),
 ])
 def test_real_wrapper_rejects_before_any_provider(tmp_path, optimized, override, reason):
     bash = shutil.which("bash")
@@ -212,8 +252,15 @@ def test_real_wrapper_rejects_before_any_provider(tmp_path, optimized, override,
         pytest.skip("Bash required")
     directory = tmp_path / "setup"
     directory.mkdir()
-    for source in ("cloud_operations.sh", "common.sh", "cloud_guard.py"):
+    for source in (
+        "__init__.py", "cloud_operations.sh", "common.sh", "cloud_guard.py", "validate_config.py",
+        "env_values.py", "monitoring_contract.py", "monitoring_spec.py",
+    ):
         shutil.copyfile(Path("setup") / source, directory / source)
+    package = tmp_path / "productivity_intelligence"
+    package.mkdir()
+    for source in ("__init__.py", "config_values.py", "resource_names.py"):
+        shutil.copyfile(Path("productivity_intelligence") / source, package / source)
     config = Path(".env.example").read_text(encoding="utf8")
     config = config.replace("your-project-id", "test-project").replace("change-me", "fake")
     config = config.replace("replace-with-identity-platform-uid", "test-user")

@@ -1,18 +1,15 @@
 """Verify owner-scoped specialist reads, replay, crash recovery and cancellation."""
 
 import json
-import os
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from threading import Barrier
 
 import pytest
 from test_release_postgres import OWNER, TENANT, connect
-from test_task_goal_postgres import call, key, plan, scalar, task
+from test_task_goals_postgres import call, key, plan, scalar, task
 
-pytestmark = pytest.mark.skipif(
-    not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL"
-)
+pytestmark = pytest.mark.postgres
 
 
 def review(db, operation, params, *, tenant=TENANT, owner=OWNER):

@@ -143,7 +143,7 @@ def test_bounded_tenant_procedure_retires_unscoped_views(monkeypatch):
     assert '"SELECT * FROM EXTERNAL_QUERY(%T, %T)"' in procedure
 
 
-@pytest.mark.skipif(not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL")
+@pytest.mark.postgres
 def test_federated_payload_is_private_and_distinguishes_cohorts_from_activity(monkeypatch):
     procedure = bigquery_setup.render_procedure_sql(
         "test-project", "analytics", "us-central1.alloydb", "report", "Asia/Kolkata", 730, 90
@@ -485,7 +485,7 @@ def test_rehearse_read_only_credential_rollover_and_switchback(monkeypatch, caps
         assert value not in output.out + output.err
 
 
-@pytest.mark.skipif(not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL")
+@pytest.mark.postgres
 def test_federated_monthly_grain_and_empty_future_window(monkeypatch):
     procedure = bigquery_setup.render_procedure_sql(
         "test-project", "analytics", "us-central1.alloydb", "report", "Asia/Kolkata", 730, 90

@@ -51,6 +51,14 @@ def test_toolbox_configuration_is_valid_and_parameterized():
         for toolset in ("task-tools", "notes-tools", "calendar-tools")
         for name in config["toolsets"][toolset]
     }
+    grant = config["tools"]["authorize_session"]
+    assert [p["name"] for p in grant["parameters"]] == [
+        "tenant_id", "subject_id", "issuer", "external_subject",
+    ]
+    assert grant["statement"].strip() == (
+        "SELECT role, claim_id, valid_since FROM "
+        "public.authorize_session($1::uuid, $2::uuid, $3, $4);"
+    )
     private = set(config["toolsets"]["private-runtime"])
     assert private.isdisjoint(agent_tools)
     assert "action_command" in private
@@ -70,7 +78,7 @@ def test_toolbox_configuration_is_valid_and_parameterized():
         "workflow_command",
         "runtime_command",
         "task_goal_command",
-        "authorize_identity",
+        "authorize_session",
         "list_tenant_members",
         "provision_tenant_member",
         "update_tenant_member_role",
@@ -414,7 +422,7 @@ def test_scheduled_lifecycle_is_opt_in_private_and_cleanable():
     assert "services identity create --service=alloydb.googleapis.com" in provision
     assert "--oauth-service-account-email=${SCHEDULER_SA}" in deploy
     assert "--role=roles/run.invoker" in deploy
-    assert "LIFECYCLE_JOB_NAME" in cleanup
+    assert "LIFECYCLE_JOB_PREFIX" in cleanup
 
 
 def test_candidate_verification_runs_mode_aware_end_to_end_smoke_checks():

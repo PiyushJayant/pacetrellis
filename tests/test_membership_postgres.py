@@ -1,15 +1,12 @@
 """Exercise the real, permissioned membership functions on disposable PostgreSQL."""
 
-import os
 from contextlib import closing
 
 import pg8000.dbapi
 import pytest
 from test_release_postgres import OWNER, TENANT, connect, operational_database
 
-pytestmark = pytest.mark.skipif(
-    not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL"
-)
+pytestmark = pytest.mark.postgres
 
 ADMIN = "33333333-3333-4333-8333-333333333333"
 MEMBER = "44444444-4444-4444-8444-444444444444"

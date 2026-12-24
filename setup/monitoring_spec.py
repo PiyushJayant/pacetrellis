@@ -6,8 +6,14 @@ import os
 import re
 from typing import TYPE_CHECKING, Any
 
+from productivity_intelligence.resource_names import (
+    RUN_JOB_ID,
+    DispatchInventory,
+    service_names,
+)
+
 if TYPE_CHECKING:
-    from setup.observability_contract import ObservabilityContract
+    from setup.monitoring_contract import ObservabilityContract
 
 UPTIME_NAME = "Productivity Intelligence hosted liveness"
 EXCLUSION_NAME = "productivity-health-success"
@@ -31,7 +37,6 @@ POLICIES = frozenset({
     HTTP_FAILURES, P95_LATENCY, DATABASE_CONNECTIONS, ANALYTICS_CPU, PRIVACY_FAILURES,
     *LOG_POLICY_NAMES,
 })
-_SERVICE = r"[a-z](?:[a-z0-9-]{0,47}[a-z0-9])?"
 _INSTANCE = r"[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?"
 _REGION = r"[a-z]+-[a-z]+[0-9]+"
 _DNS_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
@@ -132,18 +137,16 @@ def desired_resources(
     project = _identifier("GOOGLE_CLOUD_PROJECT", r"[a-z][a-z0-9-]{4,28}[a-z0-9]")
     region = _identifier("REGION", _REGION)
     db_region = _identifier("ALLOYDB_REGION", _REGION, region)
-    assistant = _identifier("ASSISTANT_SERVICE_NAME", _SERVICE)
-    toolbox = _identifier("TOOLBOX_SERVICE_NAME", _SERVICE)
-    privacy = _identifier("PRIVACY_JOB_NAME", _SERVICE)
+    services = service_names(os.environ)
+    assistant, toolbox = services["assistant"], services["toolbox"]
+    privacy = _identifier("PRIVACY_JOB_NAME", RUN_JOB_ID)
     primary = _identifier("ALLOYDB_INSTANCE", _INSTANCE)
     analytics = _identifier("ANALYTICS_ALLOYDB_INSTANCE", _INSTANCE)
     channels = _channels(project, contract.notification_channels_required)
     resources["channels"] = [{"name": name, "enabled": True} for name in channels]
-    worker = ""
-    if monitoring_flag("ENABLE_WORKFLOW_DISPATCH", "false"):
-        worker = _identifier("WORKER_SERVICE_NAME", _SERVICE)
-    if assistant == toolbox or worker in {assistant, toolbox}:
-        raise ValueError("Distinct assistant, Toolbox and worker service names are required")
+    inventory = DispatchInventory.from_env(os.environ)
+    active = monitoring_flag("ENABLE_WORKFLOW_DISPATCH", "false")
+    worker = inventory.dispatch_worker_service_name if active and inventory else ""
 
     def policy(
         display: str, condition: str, selector: str, threshold: int, align: str, reduce: str,
@@ -229,10 +232,10 @@ def desired_resources(
                 "0s" if suffix in {"tenant_quota_denials", "model_budget_exhaustion"} else "300s",
             )
 
-    if worker:
-        from setup.runtime_monitoring import manifest
+    if worker and inventory:
+        from setup.monitoring_render import manifest
 
-        queue = _identifier("DISPATCH_QUEUE", r"[A-Za-z0-9_-]{1,100}")
+        queue = inventory.dispatch_queue
         runtime = manifest(worker, queue, region, contract, assistant_service=assistant)
         resources["metrics"].extend(runtime["log_metrics"])
         resources["dashboards"].append(runtime["dashboard"])
@@ -244,7 +247,7 @@ def desired_resources(
             rf"(?:{_DNS_LABEL}\.)+[a-z]{{2,63}}", host,
         ):
             raise ValueError("Invalid assistant hostname")
-        minutes = int(_identifier("UPTIME_CHECK_PERIOD", r"1|5|10|15", "5"))
+        minutes = int(_identifier("UPTIME_CHECK_PERIOD_MINUTES", r"1|5|10|15", "5"))
         resources["uptime"].append({
             "displayName": UPTIME_NAME,
             "monitoredResource": {

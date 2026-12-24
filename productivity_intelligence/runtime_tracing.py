@@ -14,7 +14,8 @@ GOAL_OPERATIONS = frozenset(
     "create get update pause resume cancel complete propose approve claim checkpoint".split()
 )
 STORAGE_OPERATIONS = frozenset("""
-    session_list session_create session_page session_append session_delete session_get
+    session_list session_summaries session_create session_page session_append
+    session_delete session_get
     artifact_load artifact_save artifact_delete artifact_keys artifact_versions
     create_task create_note create_batch action_propose action_list action_approve action_decline
     quota_reserve quota_settle console_overview console_tasks context_search

@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import uuid
 from contextlib import closing
 from typing import Any, Never, cast
 
 from google.cloud.alloydb.connector import Connector, IPTypes
 
+from productivity_intelligence.config_values import pseudonymization_key
 from productivity_intelligence.tokenization import subject_token, tenant_token
 from setup.env_values import bounded_integer, required
 from setup.job_guard import approved_instance_uri
@@ -37,7 +39,7 @@ def run_retention(connection: Any) -> dict[str, int]:
     batch_size = bounded_integer("PRIVACY_BATCH_SIZE", 1, 10_000)
     max_batches = bounded_integer("PRIVACY_MAX_BATCHES", 1, 1_000)
     retention_days = bounded_integer("PRIVACY_RETENTION_DAYS", 1, 3_650)
-    key = required("PSEUDONYMIZATION_KEY")
+    key = pseudonymization_key(os.getenv("PSEUDONYMIZATION_KEY", ""))
     purged = 0
     exported = 0
     batches = 0

@@ -25,10 +25,12 @@ from pydantic import Field
 from productivity_intelligence import runtime_store
 from productivity_intelligence.api_types import ApiModel
 from productivity_intelligence.config import settings
+from productivity_intelligence.config_values import boolean
 from productivity_intelligence.observability import (
     configure_logging,
     request_observability_middleware,
 )
+from productivity_intelligence.resource_names import QUEUE_ID
 from productivity_intelligence.runtime_tracing import queue_headers, runtime_span
 
 _LOG = logging.getLogger(__name__)
@@ -38,39 +40,49 @@ _TERMINAL = {"completed", "duplicate", "stale", "failed", "denied"}
 
 @dataclass(frozen=True)
 class DispatchConfig:
-    url: str
+    dispatch_worker_url: str
     queue: str
-    scheduler: str
-    worker: str
+    scheduler_invoker_sa_email: str
+    tasks_invoker_sa_email: str
 
     @classmethod
     def load(cls):
-        if os.getenv("ENABLE_WORKFLOW_DISPATCH", "false") != "true":
+        flag = "ENABLE_WORKFLOW_DISPATCH"
+        try:
+            enabled = boolean(flag, os.getenv(flag, "false"))
+        except ValueError:
+            raise HTTPException(500, "Invalid ENABLE_WORKFLOW_DISPATCH") from None
+        if not enabled:
             raise HTTPException(404, "Dispatch disabled")
         project = settings.google_cloud_project
         region = settings.region
-        url = os.getenv("DISPATCH_URL", "")
-        scheduler = os.getenv("DISPATCH_SCHEDULER_SA", "")
-        worker = os.getenv("DISPATCH_TASKS_SA", "")
+        dispatch_worker_url = os.getenv("DISPATCH_URL", "")
+        scheduler_invoker_sa_email = os.getenv("DISPATCH_SCHEDULER_SA", "")
+        tasks_invoker_sa_email = os.getenv("DISPATCH_TASKS_SA", "")
         queue = os.getenv("DISPATCH_QUEUE", "")
         account = rf"[a-z][a-z0-9-]{{4,28}}[a-z0-9]@{re.escape(project)}\.iam\.gserviceaccount\.com"
         if not (
             os.getenv("ENVIRONMENT") == "production"
             and settings.app_mode == "full"
             and settings.auth_mode == "identity_platform"
-            and re.fullmatch(_ORIGIN, url)
+            and re.fullmatch(_ORIGIN, dispatch_worker_url)
             and re.fullmatch(_ORIGIN, settings.toolbox_url)
             and settings.toolbox_url == settings.toolbox_audience
-            and url != settings.toolbox_url
+            and dispatch_worker_url != settings.toolbox_url
             and re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", project)
             and re.fullmatch(r"[a-z]+-[a-z]+[0-9]+", region)
-            and re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", queue)
-            and re.fullmatch(account, scheduler)
-            and re.fullmatch(account, worker)
-            and scheduler != worker
+            and re.fullmatch(QUEUE_ID, queue)
+            and re.fullmatch(account, scheduler_invoker_sa_email)
+            and re.fullmatch(account, tasks_invoker_sa_email)
+            and scheduler_invoker_sa_email != tasks_invoker_sa_email
         ):
             raise HTTPException(500, "Invalid dispatch configuration")
-        return cls(url, f"projects/{project}/locations/{region}/queues/{queue}", scheduler, worker)
+        return cls(
+            dispatch_worker_url,
+            f"projects/{project}/locations/{region}/queues/{queue}",
+            scheduler_invoker_sa_email,
+            tasks_invoker_sa_email,
+        )
 
 
 class Scan(ApiModel):
@@ -113,15 +125,18 @@ async def _authenticate(request: Request, *, scan: bool) -> DispatchConfig:
     if scheme.lower() != "bearer" or not token or len(token) > 8192:
         raise HTTPException(401, "Missing service identity")
     try:
-        claims = await asyncio.wait_for(asyncio.to_thread(_verify, token, cfg.url), timeout=8)
+        claims = await asyncio.wait_for(
+            asyncio.to_thread(_verify, token, cfg.dispatch_worker_url), timeout=8
+        )
     except (TimeoutError, TransportError):
         raise _retry() from None
     except (GoogleAuthError, ValueError, KeyError, TypeError):
         raise HTTPException(401, "Invalid service identity") from None
     if (
         claims.get("email_verified") is not True
-        or claims.get("email") != (cfg.scheduler if scan else cfg.worker)
-        or claims.get("aud") != cfg.url
+        or claims.get("email")
+        != (cfg.scheduler_invoker_sa_email if scan else cfg.tasks_invoker_sa_email)
+        or claims.get("aud") != cfg.dispatch_worker_url
         or claims.get("iss") not in ("accounts.google.com", "https://accounts.google.com")
         or type(claims.get("exp")) is not int
         or claims["exp"] <= time.time()
@@ -160,9 +175,12 @@ def _enqueue(cfg: DispatchConfig, jobs: list[Work]) -> int:
                 "name": f"{cfg.queue}/tasks/{job.job_id}",
                 "httpRequest": {
                     "httpMethod": "POST",
-                    "url": f"{cfg.url}/internal/work",
+                    "url": f"{cfg.dispatch_worker_url}/internal/work",
                     "headers": queue_headers(),
-                    "oidcToken": {"serviceAccountEmail": cfg.worker, "audience": cfg.url},
+                    "oidcToken": {
+                        "serviceAccountEmail": cfg.tasks_invoker_sa_email,
+                        "audience": cfg.dispatch_worker_url,
+                    },
                     "body": base64.b64encode(job.model_dump_json().encode()).decode("ascii"),
                 },
             }

@@ -1,17 +1,14 @@
 """Actual ledger triggers and private watch delivery on disposable PostgreSQL."""
 
 import json
-import os
 from datetime import timedelta
 
 import pg8000.dbapi
 import pytest
 from test_release_postgres import OWNER, TENANT
-from test_task_goal_postgres import key, scalar, task
+from test_task_goals_postgres import key, scalar, task
 
-pytestmark = pytest.mark.skipif(
-    not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL"
-)
+pytestmark = pytest.mark.postgres
 RULE = {"source": "task", "confirmation": "SUBSCRIBE", "timezone": "UTC", "muted": False}
 
 

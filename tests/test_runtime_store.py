@@ -6,9 +6,10 @@ import pytest
 from google.adk.cli.service_registry import get_service_registry
 
 from productivity_intelligence import runtime_store
-from productivity_intelligence.artifact_store import ScopedMemoryService, TenantArtifactService
+from productivity_intelligence.artifact_store import TenantArtifactService
+from productivity_intelligence.chat_session_store import TenantSessionService
 from productivity_intelligence.identity import RequestIdentity, identity_scope
-from productivity_intelligence.session_store import TenantSessionService
+from productivity_intelligence.memory_store import ScopedMemoryService
 
 
 def test_registry_selects_all_private_services():

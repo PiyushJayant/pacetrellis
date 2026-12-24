@@ -38,6 +38,12 @@ _SERVICES = {
 }
 
 
+def authorize_scope(app_name: str, user_id: str) -> None:
+    """Bind every ADK storage service to this application and signed-in subject."""
+    if app_name != "productivity_intelligence" or user_id != str(require_identity().subject_id):
+        raise PermissionError("The requested scope is not authorized.")
+
+
 class StorageUnavailable(RuntimeError):
     """Safe to surface through ADK exception handlers."""
 
@@ -109,8 +115,9 @@ async def execute(operation: str, payload: dict) -> dict:
 
 def register_services() -> str:
     """Select dedicated ADK backends without changing public user or session IDs."""
-    from productivity_intelligence.artifact_store import ScopedMemoryService, TenantArtifactService
-    from productivity_intelligence.session_store import TenantSessionService
+    from productivity_intelligence.artifact_store import TenantArtifactService
+    from productivity_intelligence.chat_session_store import TenantSessionService
+    from productivity_intelligence.memory_store import ScopedMemoryService
 
     registry = get_service_registry()
     registry.register_session_service("productivity", lambda uri, **kw: TenantSessionService())

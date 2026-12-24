@@ -44,7 +44,9 @@ Independent offline diagnostics can continue.
    no tunnel. The [SQL fixtures](../tests/test_release_postgres.py) create
    databases and fixed role names. Reject shared instances, missing settings
    and concurrent suites. Identify substitutes for managed vector and
-   embedding operations.
+   embedding operations. Use `python -m pytest --collect-only --no-cov -m postgres`
+   to list every database case, including those inside mixed modules. Dedicated
+   suites end in `_postgres.py`. Keep CI and complete runs unfiltered.
 4. **Run every test.** Point `TEST_CHROMIUM` to a sandboxed browser. Run
    `python -m pytest -ra --basetemp <fresh-child> -p setup.ci_pytest`.
    Use a nonexistent child of a unique temporary directory because pytest
@@ -54,7 +56,7 @@ Independent offline diagnostics can continue.
    and coverage. Pytest measures `main` and `productivity_intelligence`.
    Check scripts, SQL and JavaScript separately.
 5. **Check contracts and dependencies.** Run `python -m setup.evaluate_contracts`,
-   `python -m setup.offline_release_checks`, `python -m setup.runtime_probe`
+   `python -m setup.offline_release_checks`, `python -m setup.candidate_probe`
    and `python -m setup.staging_probe` without execution flags. Check that the
    evidence covers the load command and both probes. Require `passed=false`,
    `cloud_accessed=false` and `cloud_change_performed=false` on both plans
@@ -94,7 +96,7 @@ the order below. Only independent fixtures and checks may run in parallel.
 | [Privacy](PRIVACY_MAINTENANCE.md) · privacy engineering and DBA | Exercise every retention boundary, locked rows, backlog, batch replay, memory correction, erasure, revocation, privileged reconfirmation and restore reconciliation. Check dependent exports, embeddings, sessions and receipts. Prevent double counting and preserve unrelated data. |
 | [Personal reporting](REPORTING.md) · data engineering and database security | Test owner scope, revocation, retained dates, time zones, query limits, retry, empty results and cohorts. Rehearse shadow deployment, credential rollover and rollback. Reject invalid [CDC evidence](REPORTING.md#cdc-review-threshold), transient spikes and empty comparisons. Simulate interrupted stream operations and uncertain ownership without provisioning anything. |
 | [Cloud authorization](CLOUD_AUTHORIZATION.md) · platform security and FinOps | Use fake tools and synthetic configuration to reject missing or substituted approval, wrong project, operator, resource, budget, expiry, job, credential and configuration drift before side effects. Test separately authorized emergency actions with billing off. |
-| [Sessions and write recovery](PERSISTENT_RUNTIME.md) · application backend | Verify restart, scoped artifacts, paging, expiration and concurrent updates. Simulate lost responses, changed payloads, mixed keys, partial failure, retries and revocation for single and [bulk creation](../tests/test_bulk_creates.py). Require atomic batches and one effect per valid retry. |
+| [Sessions and write recovery](PERSISTENT_RUNTIME.md) · application backend | Verify restart, scoped artifacts, paging, expiration and concurrent updates. Simulate lost responses, changed payloads, mixed keys, partial failure, retries and revocation for single and [bulk creation](../tests/test_bulk_creates_postgres.py). Require atomic batches and one effect per valid retry. |
 | [Consent and calendar](PERSISTENT_RUNTIME.md#consent-and-scheduling) · application engineering and QA | Reject chat-only consent, competing decisions and expired or changed targets, including edit-then-undo. Check time zones, gaps, folds, conflicts, partial availability and unresolved event times. Require read-only previews and a single booking on retry. |
 | [Console journey](CONSOLE.md) · frontend engineering and QA | Require consistent browser, HTTP and SQL outcomes across tenant boundaries. Test focus, navigation, competing tabs, lost replies, token expiry, sign-out and interrupted streams. Simulate optimized-Python smoke failures and incomplete cleanup. Suppress false success and keep provider details private. |
 | [Monitoring and load validation](MONITORING_AND_LOAD_VALIDATION.md) · SRE and data engineering | Test success, timeout and failure signals, alert selectors, active channels and [redaction](TELEMETRY.md). Rehearse independent fixture counts, both load profiles, cleanup and the five scoped reads. Reject stale evidence, incorrect projections and any staging report offered for production. |

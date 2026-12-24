@@ -13,11 +13,12 @@ from pathlib import Path
 from typing import Never
 from zoneinfo import ZoneInfo
 
+from productivity_intelligence.resource_names import SERVICE_ID, DispatchInventory, service_names
 from setup import runtime_release
+from setup.candidate_probe import release_manifest
 from setup.dr_contract import RESOURCE_ID
 from setup.load_inventory import require_cleanup
 from setup.load_test import LoadTestContract
-from setup.runtime_probe import release_manifest
 from setup.runtime_release import _exact_fields, _require
 
 COMPONENTS = ("assistant", "worker", "toolbox", "dispatch-toolbox", "reporting")
@@ -89,16 +90,8 @@ def _scope(component: str) -> dict:
         _require(bool(IDENTIFIER.fullmatch(dataset) and IDENTIFIER.fullmatch(name)))
         target = f"{project}.{dataset}.{name}"
     else:
-        toolbox = env["TOOLBOX_SERVICE_NAME"]
-        services = {
-            "assistant": env["ASSISTANT_SERVICE_NAME"], "toolbox": toolbox,
-            "dispatch-toolbox": toolbox + "-dispatch",
-        }
-        if component == "worker" or env.get("WORKER_SERVICE_NAME"):
-            services["worker"] = env["WORKER_SERVICE_NAME"]
-        target = services[component]
-        _require(len(set(services.values())) == len(services))
-        _require(bool(RESOURCE_ID.fullmatch(target)))
+        DispatchInventory.from_env(env)
+        target = service_names(env)[component]
     return dict(component=component, target=target, project=project, region=region)
 
 
@@ -114,7 +107,7 @@ def _version(data: dict, scope: dict) -> dict:
         os.environ["ASSISTANT_SERVICE_NAME"] if scope["component"] == "worker" else scope["target"]
     )
     repo = os.environ["AR_REPO"]
-    _require(bool(RESOURCE_ID.fullmatch(repo) and RESOURCE_ID.fullmatch(name)))
+    _require(bool(RESOURCE_ID.fullmatch(repo) and re.fullmatch(SERVICE_ID, name)))
     prefix = f"{scope['region']}-docker.pkg.dev/{scope['project']}/{repo}/{name}@sha256:"
     image = data["image"]
     _require(image.startswith(prefix) and _hex(image[len(prefix):]))

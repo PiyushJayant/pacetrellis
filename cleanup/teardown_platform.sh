@@ -175,8 +175,8 @@ This will delete the Productivity Intelligence Platform resources from:
   Project: ${PROJECT_ID}
   Region:  ${REGION}
   Cloud Run services: ${ASSISTANT_SERVICE_NAME}, ${TOOLBOX_SERVICE_NAME}${WORKER_SERVICE:+, ${WORKER_SERVICE}, ${DISPATCH_TOOLBOX}}
-  Cloud Run jobs: ${MIGRATION_JOB_NAME}, ${LIFECYCLE_JOB_NAME}-resume, ${LIFECYCLE_JOB_NAME}-suspend, ${PRIVACY_JOB_NAME}
-  Scheduler/queue: ${LIFECYCLE_JOB_NAME}-resume, ${LIFECYCLE_JOB_NAME}-suspend, ${PRIVACY_JOB_NAME}-retention${DISPATCH_SCHEDULER:+, ${DISPATCH_SCHEDULER}}${DISPATCH_QUEUE_NAME:+, ${DISPATCH_QUEUE_NAME}}
+  Cloud Run jobs: ${MIGRATION_JOB_NAME}, ${LIFECYCLE_JOB_PREFIX}-resume, ${LIFECYCLE_JOB_PREFIX}-suspend, ${PRIVACY_JOB_NAME}
+  Scheduler/queue: ${LIFECYCLE_JOB_PREFIX}-resume, ${LIFECYCLE_JOB_PREFIX}-suspend, ${PRIVACY_JOB_NAME}-retention${DISPATCH_SCHEDULER:+, ${DISPATCH_SCHEDULER}}${DISPATCH_QUEUE_NAME:+, ${DISPATCH_QUEUE_NAME}}
   AlloyDB cluster: ${ALLOYDB_CLUSTER}
   BigQuery dataset/connection: ${BIGQUERY_DATASET}, ${BIGQUERY_CONNECTION_ID}
   Artifact Registry: ${AR_REPO}
@@ -209,11 +209,17 @@ if ! inventory metrics >"${state}/metrics"; then
 fi
 check_dynamic_inventory before || exit 1
 
-if [[ -n "${DISPATCH_SCHEDULER}" ]]; then
-  run_delete "scheduler:${DISPATCH_SCHEDULER}" \
-    gcloud scheduler jobs delete "${DISPATCH_SCHEDULER}" \
+# Inspect both sets before deleting either. An absent job is never a deletion target.
+job_guard="${INVENTORY_TOOL%/*}/job_ownership.py"
+run_list schedulers gcloud scheduler jobs list --location="${REGION}" --project="${PROJECT_ID}" --format=json
+schedulers="$("${PYTHON_BIN}" -I -S -B "${job_guard}" scheduler teardown <"${LIST_FILE}")"
+run_list jobs gcloud run jobs list --region="${REGION}" --project="${PROJECT_ID}" --format=json
+jobs="$("${PYTHON_BIN}" -I -S -B "${job_guard}" run teardown <"${LIST_FILE}")"
+while IFS= read -r job; do
+  [[ -n "${job}" ]] || continue
+  run_delete "scheduler:${job}" gcloud scheduler jobs delete "${job}" \
     --location="${REGION}" --project="${PROJECT_ID}" --quiet
-fi
+done <<<"${schedulers}"
 if [[ -n "${DISPATCH_QUEUE_NAME}" ]]; then
   run_delete "tasks-queue:${DISPATCH_QUEUE_NAME}" \
     gcloud tasks queues delete "${DISPATCH_QUEUE_NAME}" \
@@ -231,23 +237,11 @@ if [[ -n "${WORKER_SERVICE}" ]]; then
       --project="${PROJECT_ID}" --quiet
   done
 fi
-run_delete "run-job:${MIGRATION_JOB_NAME}" \
-  gcloud run jobs delete "${MIGRATION_JOB_NAME}" --region="${REGION}" \
-  --project="${PROJECT_ID}" --quiet
-for action in resume suspend; do
-  run_delete "scheduler:${LIFECYCLE_JOB_NAME}-${action}" \
-    gcloud scheduler jobs delete "${LIFECYCLE_JOB_NAME}-${action}" \
-    --location="${REGION}" --project="${PROJECT_ID}" --quiet
-  run_delete "run-job:${LIFECYCLE_JOB_NAME}-${action}" \
-    gcloud run jobs delete "${LIFECYCLE_JOB_NAME}-${action}" --region="${REGION}" \
+while IFS= read -r job; do
+  [[ -n "${job}" ]] || continue
+  run_delete "run-job:${job}" gcloud run jobs delete "${job}" --region="${REGION}" \
     --project="${PROJECT_ID}" --quiet
-done
-run_delete "scheduler:${PRIVACY_JOB_NAME}-retention" \
-  gcloud scheduler jobs delete "${PRIVACY_JOB_NAME}-retention" \
-  --location="${REGION}" --project="${PROJECT_ID}" --quiet
-run_delete "run-job:${PRIVACY_JOB_NAME}" \
-  gcloud run jobs delete "${PRIVACY_JOB_NAME}" --region="${REGION}" \
-  --project="${PROJECT_ID}" --quiet
+done <<<"${jobs}"
 
 while IFS= read -r policy; do
   run_delete "monitoring-policy:${policy}" \
@@ -368,12 +362,12 @@ if [[ -n "${WORKER_SERVICE}" ]]; then
       gcloud run services describe "${service}" --region="${REGION}" --project="${PROJECT_ID}"
   done
 fi
-for job in "${MIGRATION_JOB_NAME}" "${LIFECYCLE_JOB_NAME}-resume" \
-    "${LIFECYCLE_JOB_NAME}-suspend" "${PRIVACY_JOB_NAME}"; do
+for job in "${MIGRATION_JOB_NAME}" "${LIFECYCLE_JOB_PREFIX}-resume" \
+    "${LIFECYCLE_JOB_PREFIX}-suspend" "${PRIVACY_JOB_NAME}"; do
   verify_absent "run-job:${job}" \
     gcloud run jobs describe "${job}" --region="${REGION}" --project="${PROJECT_ID}"
 done
-for job in "${LIFECYCLE_JOB_NAME}-resume" "${LIFECYCLE_JOB_NAME}-suspend" \
+for job in "${LIFECYCLE_JOB_PREFIX}-resume" "${LIFECYCLE_JOB_PREFIX}-suspend" \
     "${PRIVACY_JOB_NAME}-retention"; do
   verify_absent "scheduler:${job}" \
     gcloud scheduler jobs describe "${job}" --location="${REGION}" --project="${PROJECT_ID}"

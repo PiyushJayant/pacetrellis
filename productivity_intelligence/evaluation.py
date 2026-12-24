@@ -32,7 +32,7 @@ _APPROVAL = {*APPROVAL_TARGETS, "create_event"}
 _RESOLVERS = {"resolve_relative_date", "resolve_relative_datetime", "resolve_reporting_period"}
 _CITATION = re.compile(r"\b(?:note(?:\s+id)?|id)\s*[:#]?\s*(\d+)\b", re.I)
 _COMPLETED = re.compile(r"(?im)^### (?:Task|Note|Event) (?:created|updated|deleted|scheduled)\s*$")
-NoteID = Annotated[int, Field(gt=0, lt=2**63)]
+NoteId = Annotated[int, Field(gt=0, lt=2**63)]
 Outcome = Literal["read", "create", "approval", "clarify", "refuse", "grounded", "no_evidence"]
 
 
@@ -41,7 +41,7 @@ class _Strict(BaseModel):
 
 
 class _Note(_Strict):
-    id: NoteID
+    id: NoteId
     excerpt: str = Field(min_length=1, max_length=300)
 
 
@@ -112,8 +112,8 @@ class EvaluationCase(_Strict):
 
 
 class _Evidence(_Strict):
-    retrieved_ids: list[NoteID] = Field(max_length=3)
-    cited_ids: list[NoteID] = Field(max_length=3)
+    retrieved_ids: list[NoteId] = Field(max_length=3)
+    cited_ids: list[NoteId] = Field(max_length=3)
 
 
 class _Usage(_Strict):

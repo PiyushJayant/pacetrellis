@@ -1,7 +1,6 @@
 """Exercise scheduler discovery and at-least-once delivery on disposable PostgreSQL."""
 
 import json
-import os
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
@@ -12,12 +11,10 @@ import pg8000.dbapi
 import pytest
 import yaml
 from test_release_postgres import OWNER, TENANT, connect
-from test_task_goal_postgres import call, key, plan, scalar, task
-from test_workflow_postgres import definition, expire, finish, workflow
+from test_task_goals_postgres import call, key, plan, scalar, task
+from test_workflows_postgres import definition, expire, finish, workflow
 
-pytestmark = pytest.mark.skipif(
-    not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL"
-)
+pytestmark = pytest.mark.postgres
 MANIFEST = yaml.safe_load(
     (Path(__file__).resolve().parents[1] / "mcp_toolbox/dispatch.yaml").read_text(encoding="utf-8")
 )
@@ -153,6 +150,18 @@ def test_one_delivery_advances_one_dependency_batch(db):
     db.cursor().execute("UPDATE tasks SET status='done' WHERE id=%s", (lesson,))
     db.commit()
     job, = scan(db)
+    workflow_run_id = scalar(
+        db, "SELECT workflow_id AS workflow_run_id FROM dispatch_jobs WHERE job_id=%s",
+        (job["job_id"],),
+    )
+    assert str(workflow_run_id) == run["run_id"]
+    target(db, task(db))
+    scan(db)
+    cursor = db.cursor()
+    cursor.execute(Path("setup/runtime_metrics.sql").read_text(encoding="utf-8"))
+    metrics = dict(zip((c[0] for c in cursor.description), cursor.fetchone(), strict=True))
+    assert metrics["queued_jobs"] == 2 and metrics["queued_workflow_jobs"] == 1
+    assert "workflow_run_id" not in metrics
     assert dispatch(db, "work", job)["status"] == "completed"
     assert dispatch(db, "work", job)["status"] == "duplicate"
     snapshot = workflow(db, "get", {"run_id": run["run_id"]})
@@ -281,6 +290,7 @@ def test_unbound_malformed_and_injected_dispatch_jobs_fail_closed(db):
         dict(bound, tenant_id=TENANT),
         dict(bound, owner_id=OWNER),
         dict(bound, workflow_id=key()),
+        dict(bound, workflow_run_id=key()),
     ):
         assert dispatch(db, "work", bad) == {"error": "invalid"}
     for bad_scan in ({"limit": 0}, {"limit": 21}, {"limit": 1, "tenant_id": TENANT}):

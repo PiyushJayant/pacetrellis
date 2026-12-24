@@ -10,6 +10,22 @@ from pathlib import Path
 ROOT = Path(__file__).parents[1]
 TEMPLATE = ROOT / ".env.example"
 TARGET = ROOT / ".env"
+# Sync must never invent default values for renamed operator settings.
+# Keep the original file untouched until the operator has reviewed the transition.
+RENAMED_SETTINGS = {
+    "ALLOYDB_USER": "APP_DB_USER",
+    "STRUCTURED_LOGGING": "ENABLE_STRUCTURED_LOGGING",
+    "IDENTITY_CONTROLLED_REGISTRATION": "ENABLE_IDENTITY_CONTROLLED_REGISTRATION",
+    "DR_CONFIRM": "DR_OPERATION_ACK",
+    "ASSISTANT_TIMEOUT": "ASSISTANT_TIMEOUT_SECONDS",
+    "TOOLBOX_TIMEOUT": "TOOLBOX_TIMEOUT_SECONDS",
+    "MIGRATION_TIMEOUT": "MIGRATION_TIMEOUT_SECONDS",
+    "UPTIME_CHECK_PERIOD": "UPTIME_CHECK_PERIOD_MINUTES",
+    "MONITORING_ALLOYDB_CPU_THRESHOLD": "MONITORING_ALLOYDB_CPU_THRESHOLD_PERCENT",
+    "BUDGET_THRESHOLDS": "BUDGET_THRESHOLD_FRACTIONS",
+    "MONITORING_5XX_RATE_THRESHOLD": "MONITORING_5XX_REQUESTS_PER_SECOND_THRESHOLD",
+    "LIFECYCLE_JOB_NAME": "LIFECYCLE_JOB_PREFIX",
+}
 SECRET_KEYS = {
     "ADMIN_DB_PASSWORD",
     "APP_DB_PASSWORD",
@@ -82,6 +98,9 @@ def sync_missing(*, template: Path = TEMPLATE, target: Path = TARGET) -> Path:
         for line in current
         if line and not line.lstrip().startswith("#") and "=" in line
     }
+    for old, new in RENAMED_SETTINGS.items():
+        if old in existing and new not in existing:
+            raise ValueError(f"Review the rename from {old} to {new} before synchronizing")
     additions: list[str] = []
     for line in template.read_text(encoding="utf-8").splitlines():
         if not line or line.lstrip().startswith("#") or "=" not in line:

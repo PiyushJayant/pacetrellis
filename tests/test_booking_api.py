@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import os
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -18,7 +17,7 @@ from google.adk.models.llm_response import LlmResponse
 from google.adk.runners import InMemoryRunner
 from google.genai import types
 from test_release_postgres import OWNER, TENANT, operational_database
-from test_task_goal_postgres import call, key, plan, scalar, task
+from test_task_goals_postgres import call, key, plan, scalar, task
 
 from productivity_intelligence import booking_api as api
 from productivity_intelligence import learning_api, runtime_store
@@ -64,6 +63,19 @@ def store(monkeypatch):
     fake = AsyncMock(return_value=PENDING)
     monkeypatch.setattr(api, "execute", fake)
     return fake
+
+
+def test_study_identifiers_round_trip_without_precision_loss(client, store):
+    safe = 2**53 - 1
+    study = dict(goal_id=str(uuid4()), version=safe, task_id=safe)
+    store.return_value = {"bookings": [dict(PENDING, study=study)]}
+    assert client.get(BASE).json()["bookings"][0]["study"] == study
+    for field in ("task_id", "version"):
+        unsafe = study | {field: 2**53}
+        store.return_value = {"bookings": [dict(PENDING, study=unsafe)]}
+        assert client.get(BASE).status_code == 503
+        body = dict(unsafe, title="Read", start=PENDING["start"], timezone="Asia/Kolkata")
+        assert client.post(BASE + "/study", json=body).status_code == 422
 
 
 @pytest.mark.parametrize("fail", [False, True])
@@ -183,7 +195,7 @@ def test_consent_is_exact_and_cannot_be_reassigned(client, store):
     assert declined.status_code == 200 and declined.json()["event_id"] is None
 
 
-@pytest.mark.skipif(not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL")
+@pytest.mark.postgres
 def test_console_preview_consent_and_retry_through_owner_sql(client, monkeypatch):
     with operational_database() as db:
         # Keep the first slot stable at 09:00 tomorrow independent of clock rollover.

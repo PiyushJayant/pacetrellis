@@ -95,7 +95,7 @@ def test_probe_is_separate_private_and_short_lived():
         ("cleanup", "none", "true", "", False),
     ],
 )
-def test_stage_gate_runs_before_auth(tmp_path, action, percent, private, revision, ok):
+def test_rollout_stage_gate_runs_before_auth(tmp_path, action, percent, private, revision, ok):
     result = _bash(
         tmp_path,
         _step(CHECK)["run"],

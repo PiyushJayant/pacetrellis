@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from google.cloud import bigquery
 
-from setup import load_inventory, load_test, runtime_probe
+from setup import candidate_probe, load_inventory, load_test
 
 SUBJECT = "55555555-5555-4555-8555-555555555555"
 TENANT = "44444444-4444-4444-8444-444444444444"
@@ -177,16 +177,16 @@ def test_load_evidence_must_be_reserved_before_any_query(configured, monkeypatch
     if mode == "existing":
         report.write_bytes(b"original")
     elif mode == "checkout":
-        monkeypatch.setattr(runtime_probe, "ROOT", report.parent)
+        monkeypatch.setattr(candidate_probe, "ROOT", report.parent)
     elif mode == "race":
-        original = runtime_probe._destination
+        original = candidate_probe._destination
 
         def claim_file(path, name):
             safe = original(path, name)
             safe.write_bytes(b"original")
             return safe
 
-        monkeypatch.setattr(runtime_probe, "_destination", claim_file)
+        monkeypatch.setattr(candidate_probe, "_destination", claim_file)
     else:
         monkeypatch.setattr(sys, "argv", ["load_test", "--ex", "--evidence", str(report)])
     with pytest.raises(SystemExit if mode == "abbreviation" else ValueError):

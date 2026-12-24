@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import APIRouter, HTTPException
 from pydantic import AwareDatetime, Field, ValidationError
 
-from productivity_intelligence.api_types import ApiModel, PositiveId
+from productivity_intelligence.api_types import BROWSER_ID_LIMIT, ApiModel, BrowserId
 from productivity_intelligence.config import settings
 from productivity_intelligence.identity import require_identity
 from productivity_intelligence.runtime_store import StorageUnavailable, execute
@@ -42,20 +42,20 @@ def _allowed(topic: str, value: str) -> bool:
 
 class SaveMemory(ApiModel):
     value: str = Field(min_length=1, max_length=64)
-    version: int = Field(ge=0, le=2**63 - 1, strict=True)
+    version: int = Field(ge=0, lt=BROWSER_ID_LIMIT, strict=True)
     confirmation: Literal["SAVE_MEMORY", "RECORD_OBSERVATION"]
     ttl_days: int = Field(default=30, ge=1, le=90, strict=True)
 
 
 class ForgetMemory(ApiModel):
-    version: PositiveId
+    version: BrowserId
     confirmation: Literal["FORGET_MEMORY"]
 
 
 class _Memory(ApiModel):
     topic: Topic
     value: str = Field(min_length=1, max_length=64)
-    version: PositiveId
+    version: BrowserId
     kind: Literal["fact", "preference", "observation", "inference"]
     source: Literal["user_confirmed", "user_observations"]
     evidence_days: list[date] = Field(max_length=3)

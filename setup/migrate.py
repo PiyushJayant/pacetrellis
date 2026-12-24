@@ -10,6 +10,7 @@ from pathlib import Path
 
 from google.cloud.alloydb.connector import Connector, IPTypes
 
+from productivity_intelligence.config_values import boolean
 from setup.job_guard import approved_instance_uri
 from setup.migration_runner import (
     Migration,
@@ -46,7 +47,7 @@ def main() -> None:
     templates = discover_migrations(setup_dir)
     database = required("ALLOYDB_DATABASE")
     admin_user = required("ADMIN_DB_USER")
-    app_user = required("ALLOYDB_USER")
+    app_user = required("APP_DB_USER")
     analytics_user = required("ANALYTICS_DB_USER")
     privacy_user = required("PRIVACY_DB_USER")
     cdc_user = required("CDC_DB_USER")
@@ -78,7 +79,8 @@ def main() -> None:
     if analytics_timeout_ms < 1000:
         raise ValueError("ANALYTICS_QUERY_TIMEOUT_SECONDS must be positive")
     default_tenant_id = str(uuid.UUID(required("DEFAULT_TENANT_ID")))
-    auth_mode = required("AUTH_MODE").lower()
+    seed_demo = boolean("SEED_DEMO", required("SEED_DEMO"))
+    auth_mode = required("AUTH_MODE")
     if auth_mode == "identity_platform":
         identity_project = required("IDENTITY_PLATFORM_PROJECT_ID")
         bootstrap_external_subject = required("BOOTSTRAP_IDP_SUBJECT")
@@ -136,7 +138,7 @@ def main() -> None:
         # History uses template checksums, independent of role and tenant substitution.
         initial_plan = plan_migrations(cursor, templates)
         role_identifiers = {
-            app_user: quote_identifier(app_user, "ALLOYDB_USER"),
+            app_user: quote_identifier(app_user, "APP_DB_USER"),
             analytics_user: quote_identifier(analytics_user, "ANALYTICS_DB_USER"),
             privacy_user: quote_identifier(privacy_user, "PRIVACY_DB_USER"),
             cdc_user: quote_identifier(cdc_user, "CDC_DB_USER"),
@@ -224,7 +226,7 @@ def main() -> None:
             f"ALTER ROLE {role_identifiers[cdc_user]} LOGIN PASSWORD "
             f"{quote_literal(cdc_password)}"
         )
-        if required("SEED_DEMO").lower() == "true":
+        if seed_demo:
             seed = (setup_dir / "seed_demo.sql").read_text(encoding="utf-8")
             seed = seed.replace("__EMBEDDING_MODEL__", embedding_model)
             seed = seed.replace("__DEFAULT_TENANT_ID__", default_tenant_id)

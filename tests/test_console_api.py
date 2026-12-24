@@ -11,7 +11,13 @@ from google.adk.cli.adk_web_server import AdkWebServer
 from google.adk.events.event import Event
 from google.genai import types
 
-from productivity_intelligence import config, console_api, identity, observability, session_store
+from productivity_intelligence import (
+    chat_session_store,
+    config,
+    console_api,
+    identity,
+    observability,
+)
 from productivity_intelligence.response_validation import REPLY_FAILURE
 
 
@@ -88,7 +94,7 @@ def test_console_conversation_uses_authenticated_adk_session_and_stream(monkeypa
         assert app_name == "productivity_intelligence"
         return Runner()
 
-    monkeypatch.setattr(session_store, "execute", store)
+    monkeypatch.setattr(chat_session_store, "execute", store)
     monkeypatch.setattr(AdkWebServer, "get_runner_async", runner)
     app = runpy.run_path("main.py")["app"]
     with TestClient(app, headers={"Authorization": "Bearer synthetic"}) as client:

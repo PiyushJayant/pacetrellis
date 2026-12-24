@@ -11,7 +11,7 @@ dispatch, budgets and recovery. [The console](CONSOLE.md) uses the same APIs.
 
 ## Sessions and artifacts
 
-The authenticated ADK service URI is `productivity://private`. App, subject, tenant and membership scope precede access to session state and artifacts. Session IDs use 1–128 ASCII letters, digits, hyphens or underscores. The [session store](../productivity_intelligence/session_store.py) uses [bounded summary reads](../setup/migrations/0038_session_summaries.sql). The list returns the newest 100 session summaries without state. An older active session is still accessible by ID.
+The authenticated ADK service URI is `productivity://private`. App, subject, tenant and membership scope precede access to session state and artifacts. Session IDs use 1–128 ASCII letters, digits, hyphens or underscores. The [session store](../productivity_intelligence/chat_session_store.py) uses [bounded summary reads](../setup/migrations/0038_session_summaries.sql). The list returns the newest 100 session summaries without state. An older active session is still accessible by ID.
 
 The default history is the newest 64 matching events in append order over at most four 16-event reads. Set `GetSessionConfig.num_recent_events` to request up to 256. A timestamp alone retains the default limit. A window limits reads and leaves older events stored. A changed revision, failed page or cancelled read invalidates the partial result. Retry from the first page. The cursor follows
 append order even when timestamps tie or revision numbers have gaps.
@@ -125,8 +125,15 @@ preserves the original wall time and checks the event's current version.
 | `GET /api/watches` and `GET /api/watches/inbox` | Read subscriptions and up to 50 delivered notices. Non-synthetic task completions, calendar additions and deletions qualify. Event IDs deduplicate watches. Goal notices have a separate scope and use goal versions. |
 | `DELETE /api/watches/{source}` | Drop the subscription and inbox records. Revocation also clears watches. |
 
-[Memory settings](../productivity_intelligence/memory_api.py) require the
-current version for changes. [Watch settings](../productivity_intelligence/watch.py)
+For watches, `activity_event_id` identifies the activity record and
+`entity_id` identifies the watched task or calendar entry. The legacy
+`event_id` is an alias for `activity_event_id`. On a booking, `event_id`
+is the `calendar_event_id` of the calendar entry. Match calendar notices
+to bookings using `entity_id` and the calendar source.
+
+[ADK memory](../productivity_intelligence/memory_store.py) retrieves relevant,
+confirmed records from the current subject. [Memory settings](../productivity_intelligence/memory_api.py) require the
+current version for changes. [Watch settings](../productivity_intelligence/watch_api.py)
 require explicit subscription and either two distinct quiet-hour boundaries
 or neither. Scheduled consolidation and delivery depend on the optional
 scanner, which remains disabled while GCP is suspended.

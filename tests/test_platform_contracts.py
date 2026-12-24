@@ -103,7 +103,7 @@ def test_cdc_evaluator_keeps_healthy_federation():
 def test_identity_plan_is_offline(monkeypatch):
     monkeypatch.setenv("IDENTITY_PLATFORM_PROJECT_ID", "test-project")
     monkeypatch.setenv("BOOTSTRAP_IDP_SUBJECT", "identity-uid")
-    monkeypatch.setenv("IDENTITY_CONTROLLED_REGISTRATION", "true")
+    monkeypatch.setenv("ENABLE_IDENTITY_CONTROLLED_REGISTRATION", "true")
     monkeypatch.setenv("IDENTITY_BEFORE_CREATE_URL", "")
     monkeypatch.setenv("IDENTITY_PASSWORD_MIN_LENGTH", "12")
     monkeypatch.setenv("IDENTITY_PASSWORD_MAX_LENGTH", "128")

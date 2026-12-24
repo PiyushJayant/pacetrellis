@@ -2,7 +2,6 @@
 
 import base64
 import json
-import os
 from contextlib import closing
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -13,13 +12,11 @@ from test_dispatch import QUEUE, SCAN, SCHEDULER, WORK, harness  # noqa: F401
 from test_dispatch_postgres import dispatch as dispatch_sql
 from test_dispatch_postgres import target
 from test_release_postgres import connect, operational_database
-from test_task_goal_postgres import scalar, task
+from test_task_goals_postgres import scalar, task
 
 from productivity_intelligence import dispatch
 
-pytestmark = pytest.mark.skipif(
-    not os.getenv("TEST_POSTGRES_HOST"), reason="requires disposable PostgreSQL"
-)
+pytestmark = pytest.mark.postgres
 LIMIT = 4
 GOALS = 2 * LIMIT + 1
 

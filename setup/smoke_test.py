@@ -21,17 +21,16 @@ REPO_ROOT = Path(__file__).parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from productivity_intelligence.config_values import pseudonymization_key  # noqa: E402
 from productivity_intelligence.response_validation import validate_visible_response  # noqa: E402
 from productivity_intelligence.tokenization import subject_token, tenant_token  # noqa: E402
+from setup.candidate_probe import _command  # noqa: E402
 from setup.cloud_guard import require_cloud_approval  # noqa: E402
-from setup.runtime_probe import _command  # noqa: E402
 
 
 def create_bindings(identity: dict[str, str]) -> dict[str, str]:
     """Keep the HMAC key out of command arguments and tool payloads."""
-    key = os.environ.get("PSEUDONYMIZATION_KEY", "")
-    if len(key) < 32 or key.startswith(("change-me", "replace-", "your-")):
-        raise ValueError("A configured PSEUDONYMIZATION_KEY is required for smoke tests")
+    key = pseudonymization_key(os.getenv("PSEUDONYMIZATION_KEY", ""))
     return {
         **identity,
         "tenant_token": tenant_token(key, identity["tenant_id"]),

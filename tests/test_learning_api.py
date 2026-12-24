@@ -36,6 +36,18 @@ def service(monkeypatch):
         yield client, store
 
 
+def test_plan_requires_safe_browser_identifiers(service):
+    client, store = service
+    safe = 2**53 - 1
+    store.return_value = dict(SNAPSHOT, version=safe, tasks=[dict(TASKS[0], task_id=safe)])
+    result = client.post(PATH, json=REQUEST).json()
+    assert result["version"] == result["slots"][0]["task_id"] == safe
+    for change in ({"version": 2**53}, {"tasks": [dict(TASKS[0], task_id=2**53)]},
+                   {"missing_ids": [2**53]}):
+        store.return_value = SNAPSHOT | change
+        assert client.post(PATH, json=REQUEST).status_code == 503
+
+
 def test_overlap_order_daily_limit_and_deadline(service):
     client, store = service
     store.return_value = dict(SNAPSHOT, busy=[
@@ -108,6 +120,18 @@ def test_deny_overrides_and_unbounded_parameters(service, extra):
     client, store = service
     assert client.post(PATH, json=REQUEST | extra).status_code == 422
     store.assert_not_awaited()
+
+
+def test_unconfirmed_calendar_has_a_distinct_recovery_code(service):
+    client, store = service
+    store.return_value = {"unresolved_calendar": True}
+    response = client.post(PATH, json=REQUEST)
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] == "unresolved_calendar"
+    store.return_value = {"error": "conflict"}
+    response = client.post(PATH, json=REQUEST)
+    assert response.status_code == 409
+    assert "unresolved_calendar" not in response.text
 
 
 def test_membership_and_private_snapshot_validation(service):
