@@ -56,7 +56,7 @@ def reports(tmp_path, monkeypatch):
         f"us-central1-docker.pkg.dev/test/registry/{name}@sha256:{i:064x}\n"
         for i, name in enumerate(names, start=1)
     )
-    manifest.write_text(f"{SHA}\n{images}")
+    manifest.write_text(f"{SHA}\n{images}", newline="\n")
     probe.update(
         mode="execute",
         passed=True,
@@ -113,11 +113,24 @@ def test_accepted_only_for_current_release_and_measured_restore(reports, capsys)
     check(capsys, None)
 
 
+@pytest.mark.parametrize("ending", [b"", b"\r\n", b"\r", b"\v", b"\n\n"])
+def test_rejects_noncanonical_manifest_even_with_matching_hash(reports, capsys, tmp_path, ending):
+    path = tmp_path / "release-manifest.txt"
+    original = path.read_bytes()
+    assert original.endswith(b"\n") and b"\r" not in original
+    changed = original[:-1] + ending
+    path.write_bytes(changed)
+    probe_path, probe = reports["probe"]
+    probe["release_manifest_sha256"] = hashlib.sha256(changed).hexdigest()
+    probe_path.write_text(json.dumps(probe))
+    check(capsys, "probe")
+
+
 @pytest.mark.parametrize("image", [1, 2, 3, 4])
 def test_rejects_change_to_any_pinned_image_at_same_commit(reports, capsys, tmp_path, image):
     path = tmp_path / "release-manifest.txt"
     original = path.read_text()
-    path.write_text(original.replace(f"sha256:{image:064x}", f"sha256:{99:064x}"))
+    path.write_text(original.replace(f"sha256:{image:064x}", f"sha256:{99:064x}"), newline="\n")
     check(capsys, "probe")
 
 
@@ -133,7 +146,8 @@ def test_rejects_wrong_scope_even_if_manifest_and_probe_agree(reports, tmp_path,
         probe["checks"] = probe["checks"][:3]
     else:
         original = {"project": "/test/", "region": "us-central1", "registry": "/registry/"}
-        manifest.write_text(manifest.read_text().replace(original[drift], "/different/"))
+        changed = manifest.read_text().replace(original[drift], "/different/")
+        manifest.write_text(changed, newline="\n")
         probe["release_manifest_sha256"] = hashlib.sha256(manifest.read_bytes()).hexdigest()
     probe_path.write_text(json.dumps(probe))
     check(capsys, "probe")

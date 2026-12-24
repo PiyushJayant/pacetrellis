@@ -196,6 +196,7 @@ def test_staging_evidence_is_ineligible_for_production_promotion(
     manifest.write_text(
         f"{SHA}\n" + "".join(f"{registry}/{name}@{DIGEST}\n" for name in names),
         encoding="utf-8",
+        newline="\n",
     )
     monkeypatch.setattr(runtime_probe, "ROOT", tmp_path)
     monkeypatch.setattr(runtime_release, "release_manifest", lambda _: (

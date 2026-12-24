@@ -87,8 +87,9 @@ def release_manifest(sha: str) -> tuple[str, list[str]]:
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 4096:
         raise ValueError()
     raw = path.read_bytes()
-    release, *images = raw.decode("ascii").splitlines()
-    if release != sha or len(images) != len(names):
+    # Match deploy.sh byte for byte, including the final LF and no trailing data.
+    release, *images, trailer = raw.decode("ascii").split("\n")
+    if trailer or release != sha or len(images) != len(names):
         raise ValueError()
     for name, pinned in zip(names, images, strict=True):
         image = f"{region}-docker.pkg.dev/{project}/{repo}/{name}"

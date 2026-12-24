@@ -66,7 +66,7 @@ def fake(approved_operation, monkeypatch, tmp_path):
     registry = "us-central1-docker.pkg.dev/test-project/test-repo"
     names = ("assistant", "toolbox", "migrate", "toolbox-dispatch")
     images = "".join(f"{registry}/{name}@{DIGEST}\n" for name in names)
-    (tmp_path / "release-manifest.txt").write_text(f"{SHA}\n{images}")
+    (tmp_path / "release-manifest.txt").write_text(f"{SHA}\n{images}", newline="\n")
     monkeypatch.setattr(probe, "ROOT", tmp_path)
     monkeypatch.setattr(probe, "discover_migrations", lambda _: [])
     candidate = {"revisionName": "assistant-001", "url": f"https://{HOST}", "tag": "candidate"}
@@ -291,7 +291,7 @@ def test_untrusted_target_is_never_contacted(fake, bad):
 @pytest.mark.parametrize("key", [SHA, DIGEST])
 def test_different_release_or_registry_digest_blocks_token_forwarding(fake, tmp_path, key):
     manifest = tmp_path / "release-manifest.txt"
-    manifest.write_text(manifest.read_text().replace(key, key[:-1] + "c"))
+    manifest.write_text(manifest.read_text().replace(key, key[:-1] + "c"), newline="\n")
     assert probe.probe(True)["failure"] == "candidate"
     fake[1].assert_not_called()
 
@@ -337,7 +337,7 @@ def test_dispatch_image_is_part_of_the_release_contract(fake, tmp_path, change):
         lines[-1] = lines[1]
     else:
         lines[-1] = lines[-1][:-1] + "c"
-    manifest.write_text("\n".join(lines))
+    manifest.write_text("\n".join(lines) + "\n", newline="\n")
     assert probe.probe(True)["failure"] == "candidate"
     fake[1].assert_not_called()
 
@@ -369,6 +369,17 @@ def test_rejects_tag_change_between_requests(fake):
 
     fake[1].return_value.close.side_effect = change
     assert probe.probe(True)["failure"] == "candidate_changed"
+
+
+def test_rejects_crlf_manifest_before_registry_lookup(fake, tmp_path, monkeypatch):
+    manifest = tmp_path / "release-manifest.txt"
+    manifest.write_bytes(manifest.read_bytes().replace(b"\n", b"\r\n"))
+    lookup = MagicMock()
+    monkeypatch.setattr(probe, "_command", lookup)
+    with pytest.raises(ValueError):
+        probe._candidate(SHA)
+    lookup.assert_not_called()
+    fake[1].assert_not_called()
 
 
 def test_rejects_manifest_byte_drift_even_if_digests_match(fake, tmp_path):
