@@ -40,7 +40,6 @@ def test_migration_and_assistant_deployment_environment_matches_consumers():
     assert "TAXONOMY_VERSION=${TAXONOMY_VERSION}" in job
     app = deploy.split("deploy_assistant() {")[1].split("setup_analytics() {")[0]
     assert "ENVIRONMENT=${ENVIRONMENT}" in app
-    assert "BIGQUERY_MCP_URL" not in app
     assert "TAXONOMY_VERSION=" not in app
     assert "BIGQUERY_CONNECTION_ID=" not in app
     full = deploy.split("  full)")[1].split("    ;;")[0]

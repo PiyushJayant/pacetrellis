@@ -8,7 +8,7 @@ import json
 import re
 
 from pacetrellis.resource_names import QUEUE_ID
-from setup.migration_runner import DISPATCH_ROLE, LEGACY_DISPATCH_ROLE
+from setup.migration_runner import DISPATCH_ROLE
 
 _ORIGIN = r"https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+run\.app"
 
@@ -34,7 +34,7 @@ def plan(
     ):
         if not re.fullmatch(pattern, value):
             raise ValueError(f"Invalid {name}")
-    if dispatch_role not in (DISPATCH_ROLE, LEGACY_DISPATCH_ROLE):
+    if dispatch_role != DISPATCH_ROLE:
         raise ValueError("Unknown migration dispatch role")
     if len({url, toolbox_url, dispatch_toolbox_url}) != 3:
         raise ValueError("The worker and both Toolbox services require distinct origins")
@@ -183,7 +183,7 @@ def main() -> None:
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--queue", default="workflow")
     parser.add_argument(
-        "--dispatch-role", choices=(DISPATCH_ROLE, LEGACY_DISPATCH_ROLE), default=DISPATCH_ROLE,
+        "--dispatch-role", choices=(DISPATCH_ROLE,), default=DISPATCH_ROLE,
         help="Database group from verified migration evidence",
     )
     try:

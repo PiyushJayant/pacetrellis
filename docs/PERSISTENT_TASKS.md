@@ -182,11 +182,9 @@ worker instances and a 120-second worker timeout.
 | `workflow-scan` | Scheduler OIDC identity for `POST /internal/scan` only. |
 | `workflow-work` | Tasks OIDC identity for `POST /internal/work` only. |
 
-The dedicated `DISPATCH_DB_USER` login must inherit only the non-login group
-in the verified migration result (`dispatch_role`). New databases use
-`pacetrellis_dispatch`. For an upgraded database that retains
-`productivity_dispatch`, pass `--dispatch-role productivity_dispatch` to the
-offline plan. Verify schema usage and execution of `dispatch_command`. Deny superuser, database creation, role creation and
+The dedicated `DISPATCH_DB_USER` login must inherit only the non-login
+`pacetrellis_dispatch` group reported as `dispatch_role` in the verified
+migration result. Verify schema usage and execution of `dispatch_command`. Deny superuser, database creation, role creation and
 replication privileges. Verify [SQL isolation](../setup/migrations/0016_dispatch_isolation.sql)
 in both directions. Deny cross-Toolbox invocation and anonymous access.
 [The worker](../pacetrellis/dispatch.py) requires the worker

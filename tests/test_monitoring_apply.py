@@ -97,8 +97,8 @@ def test_matching_controls_need_no_writes_and_are_reread(monkeypatch, offline, a
     initial = deepcopy(expected)
     initial["metrics"][0]["description"] = "operator note"
     initial["metrics"].append({"name": "unrelated"})
-    initial["metrics"].append({"name": "productivity_other_service"})
-    initial["policies"].append({"displayName": "Productivity Intelligence unrelated"})
+    initial["metrics"].append({"name": "other_service_metric"})
+    initial["policies"].append({"displayName": "Unrelated service alert"})
     initial["exclusions"][0].pop("disabled")
     fetch.side_effect = [initial, deepcopy(initial)]
     apply.main([])
@@ -217,24 +217,7 @@ def test_repair_uptime_and_exclusion_without_replacing_other_rules(monkeypatch, 
     assert rule[4].endswith(f"filter={expected['exclusions'][0]['filter']},disabled=")
 
 
-@pytest.mark.parametrize(("kind", "prior"), [
-    ("uptime", {"name": CHECK, "displayName": "Productivity Intelligence hosted liveness"}),
-    ("policies", {"displayName": "Productivity Intelligence 5xx rate"}),
-    ("policies", {"displayName": "Productivity Intelligence dispatch delay"}),
-    ("metrics", {"name": f"projects/{PROJECT}/metrics/productivity_bigquery_errors"}),
-    ("exclusions", {"name": "productivity-health-success"}),
-])
-def test_prior_controls_cannot_be_duplicated_by_reconciliation(monkeypatch, offline, kind, prior):
-    before = configure(monkeypatch)
-    before[kind] = [prior]
-    _, fetch, run = offline
-    fetch.side_effect = [before]
-    with pytest.raises(RuntimeError, match=f"{kind}:unexpected"):
-        apply.main([])
-    run.assert_not_called()
-
-
-@pytest.mark.parametrize("display", [UPTIME_NAME, "Productivity Intelligence hosted liveness"])
+@pytest.mark.parametrize("display", [UPTIME_NAME])
 def test_explicit_disable_removes_only_the_named_uptime_and_exclusion(
     monkeypatch, offline, display,
 ):

@@ -25,63 +25,10 @@ remote secrets. Use the fresh profile only for a new installation.
 Review [model and cost defaults](QUOTAS.md) and run `python -m setup.init_env --check-demo`.
 Leave billing disabled and the owner and registration hook pending for offline work.
 
-## Repairing a private demo offline
-
-Run these commands from the repository root with the release interpreter.
-They read the local file as literal assignments and do not call cloud services.
-Use the first command on its own for a read-only check.
-
-~~~sh
-python -m setup.init_env --check-demo
-python -m setup.init_env --migrate-demo
-python -m setup.init_env --check-demo
-~~~
-
-Use migration only for an existing local demo after reviewing the mapping below.
-Both profiles must explicitly say `demo`. Keep Identity Platform and controlled registration
-enabled, the analytics backend federated, AlloyDB activation at `NEVER` and both service
-minimums at zero. Leave scheduling, workflow dispatch, uptime checks and Datastream off.
-The migration resets all acknowledgments and disables billable operations. It
-preserves independent database passwords and existing pseudonymization keys.
-If the key is missing, empty or still the template value, it generates a local key.
-Recover the previous key first if existing pseudonyms must remain stable.
-
-The migration preserves comments and explicit overrides, appends missing defaults
-and gives colliding load fixtures dedicated UUIDs. It replaces the retired native
-table default only for the original source schema and table. Check any external
-use of `BIGQUERY_MCP_URL` before retiring it. Duplicate assignments, conflicting
-renames, unrecognized keys and shell expressions stop migration before replacement.
-Each successful write replaces the private file atomically. A repeated migration
-leaves an unchanged file alone. Use `--sync` for append-only updates.
-
-A successful local check can still report outstanding deployment requirements.
-Supply `BOOTSTRAP_IDP_SUBJECT` and `IDENTITY_BEFORE_CREATE_URL` privately only after
-verifying the owner and the HTTPS registration hook. The offline check validates
-their syntax only. Deployment preflight and per-operation decisions still apply.
-Keep the CDC host and evidence fields inactive until a separate CDC review.
-
-## Reviewing configuration changes
+## Reviewing configuration settings
 
 Use [the template](../.env.example) to review a protected copy before an
-approved operation. The [initializer](../setup/init_env.py) stops a sync
-when a previous key would be replaced by a default. Review each rename,
-keep billing disabled, and obtain new approval for any changed configuration.
-
-| Previous setting | Current setting | Review |
-|---|---|---|
-| `LIFECYCLE_JOB_NAME` | `LIFECYCLE_JOB_PREFIX` | Keep the prefix. Review the final resume and suspend names. |
-| `ALLOYDB_USER` | `APP_DB_USER` | Keep the application login and `APP_DB_PASSWORD`. Only Toolbox receives `ALLOYDB_USER` and `ALLOYDB_PASSWORD`. |
-| `STRUCTURED_LOGGING` | `ENABLE_STRUCTURED_LOGGING` | Use lowercase `true` or `false` for all switches. |
-| `IDENTITY_CONTROLLED_REGISTRATION` | `ENABLE_IDENTITY_CONTROLLED_REGISTRATION` | Keep registration controls enabled for private profiles. |
-| `ENABLE_BILLABLE_PHASE` | `ENABLE_BILLABLE_OPERATIONS` | Always reset to `false` and leave billing unacknowledged. |
-| `DR_CONFIRM` | `DR_OPERATION_ACK` | Reset to `NOT_ACKNOWLEDGED`. A new drill requires its own approval. |
-| `ASSISTANT_TIMEOUT`, `TOOLBOX_TIMEOUT`, `MIGRATION_TIMEOUT` | `ASSISTANT_TIMEOUT_SECONDS`, `TOOLBOX_TIMEOUT_SECONDS`, `MIGRATION_TIMEOUT_SECONDS` | Preserve whole seconds without a suffix. |
-| `UPTIME_CHECK_PERIOD` | `UPTIME_CHECK_PERIOD_MINUTES` | Keep the period in minutes. Five minutes renders as `300s`. |
-| `MONITORING_ALLOYDB_CPU_THRESHOLD` | `MONITORING_ALLOYDB_CPU_THRESHOLD_PERCENT` | Use 1 through 100. |
-| `MONITORING_5XX_RATE_THRESHOLD` | `MONITORING_5XX_REQUESTS_PER_SECOND_THRESHOLD` | Use a nonnegative rate. Load testing has its own error percentage. |
-| `BUDGET_THRESHOLDS` | `BUDGET_THRESHOLD_FRACTIONS` | Keep the comma-separated fractions between 0 and 1. |
-
-Set `PROBE_MAX_READ_LATENCY_MS` separately from the percentile alert.
+approved operation. Set `PROBE_MAX_READ_LATENCY_MS` separately from the percentile alert.
 Use the exact lowercase mode names in the template. `LOG_LEVEL` is
 normalized to uppercase. `MODEL_TEMPERATURE` accepts an unsigned plain
 decimal from 0 through 2. Each of `DEFAULT_TIMEZONE`, `PRIVACY_TIMEZONE`

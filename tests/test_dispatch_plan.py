@@ -117,12 +117,3 @@ def test_deploy_full_does_not_apply_optional_worker_plan():
 def test_plan_rejects_invalid_targets(override):
     with pytest.raises(ValueError):
         plan(**(ARGS | override))
-
-
-def test_existing_database_keeps_the_verified_dispatch_group():
-    proposal = plan(**ARGS, dispatch_role="productivity_dispatch")
-    private = proposal["dispatch_toolbox"]
-    assert private["database"]["group"] == "productivity_dispatch"
-    assert any("only productivity_dispatch." in line for line in private["preconditions"])
-    assert proposal["service"]["args"][0] == "pacetrellis.dispatch:app"
-    assert proposal["queue"]["paused"] and proposal["scheduler"]["paused"]

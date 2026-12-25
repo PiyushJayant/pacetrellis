@@ -35,33 +35,16 @@ Verify both the serving and candidate clients against the shared schema, Toolbox
 
 ### Database replay
 
-For a populated installation, recover the approved database and login names,
-tenant IDs, secret versions and existing worker inventory before migration.
-Changing a default name cannot move data. The job refuses to create the new
-default database when it finds the earlier default on the same cluster.
-Verify any custom names separately. Stop on an uncertain ownership mapping.
+The [runner](../setup/migration_runner.py) holds an advisory lock, checks the
+packaged template checksums before connecting and rejects mixed histories,
+gaps, unknown versions or drift. Keep applied checksums and timestamps
+unchanged and never replay an installed prefix.
 
-The [runner](../setup/migration_runner.py) takes both release families' locks
-and uses the recorded baseline to select one complete SQL history. Blank
-installations use PaceTrellis. For the `6e1d550` history it reproduces the
-38 original templates and checks the complete archived manifest before role
-or model substitution. Only the two documented comment-only checksum pairs
-for 0001 and 0004 are accepted as earlier variants. Mixed histories, gaps,
-unknown versions, conflicting grants or provenance, and drift block migration.
-Keep the original checksums and timestamps. Never replay an installed prefix.
-Any new SQL suffix needs an explicit compatibility review for both histories.
-
-For the original schema, retain its topic objects, subject records, note
-binding and `productivity_dispatch` group. New installations use
-`pacetrellis_dispatch`. Require direct grants to the existing service roles
-and use the verified `dispatch_role` from the migration evidence when
-reviewing worker access. Record the schema `lineage`, the release template
-digest `manifest_sha256` used by release checks and the actual ordered
-`installed_manifest_sha256` separately. Compare the installed digest to
-the inventory for that history. The [database rehearsals](../tests/test_migrate_config.py)
-exercise populated 0022, 0034 and 0038 upgrades and replay with the original
-application login. Confirm both clients and the dispatch permission boundary
-in isolated staging before serving.
+New installations use the `pacetrellis_dispatch` group. Record the release
+template digest `manifest_sha256` and the ordered `installed_manifest_sha256`
+from the migration evidence, and confirm `dispatch_role` when reviewing worker
+access. The [database rehearsals](../tests/test_migrate_config.py) verify
+populated upgrades and replay safety.
 
 The [migration job](../setup/migrate.py) creates new roles with login disabled.
 Only the application, reporting, privacy and CDC accounts created by that run

@@ -120,9 +120,9 @@ review record. Resolve each warning. Missing evidence, required skips,
 unresolved failures or unverified cleanup block acceptance.
 
 The single-maintainer decision for domain, database, reliability and change
-control applies separately to each frozen candidate. For every successor,
-record a fresh decision on its own commit and reviewed inputs. A successful
-offline qualification can only establish `OFFLINE-QUALIFIED / LIVE-UNVERIFIED`.
+control applies separately to each clean candidate commit and its reviewed
+inputs. A successful offline qualification can only establish
+`OFFLINE-QUALIFIED / LIVE-UNVERIFIED`.
 
 ## Phase 11 entry
 
@@ -134,7 +134,7 @@ for production and any activity outside that model.
 | Checkpoint | Acceptance evidence |
 |---|---|
 | Offline release controls | Test scope drift, separate decisions, risk acceptance, cost arithmetic, expiry, exclusive launch, permit consumption, repeat child verification, interruption and emergency shutdown. Verify rejection of unsupported profiles and mismatched hosted evidence. |
-| Hosted CI | After separate authorization, require successful checks on the exact commit on `main`. Verify checkout, job results, secret and dependency scans and all image checks. A successor cannot qualify the frozen tag retroactively. |
+| Hosted CI | After separate authorization, require successful checks on the exact commit on `main`. Verify checkout, job results, secret and dependency scans and all image checks. |
 | Live window | Follow the [operator checklist](OPERATOR_CHECKLIST.md#before-opening-a-window). Document the window, per-action owner and cost decisions, maximum spend, stop conditions, recovery access and closure evidence. Billing activation requires its own approval. |
 | First installation | Test the [provisioning order](OPERATOR_CHECKLIST.md#first-installation-order), identity secret checks before writes and separate recovery when application services are missing. Require a verified Docker repository before submitting builds. |
 | Deployment | Require a separate protected build on that commit, verified manifest and four immutable images. Validate the isolated staging boundary and approved rollback before provider changes. |

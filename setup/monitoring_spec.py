@@ -16,8 +16,6 @@ if TYPE_CHECKING:
     from setup.monitoring_contract import ObservabilityContract
 
 UPTIME_NAME = "PaceTrellis hosted liveness"
-# Both display names identify existing checks. Only the current name may be created.
-UPTIME_NAMES = frozenset({UPTIME_NAME, "Productivity Intelligence hosted liveness"})
 EXCLUSION_NAME = "pacetrellis-health-success"
 _PREFIX = "PaceTrellis "
 _LOG_POLICIES = {

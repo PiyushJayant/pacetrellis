@@ -1,6 +1,6 @@
 # Single-maintainer staging approval
 
-**Phase 11 is on hold.** These instructions define a future review. They do not authorize sign-in, hosted runs, provider reads, billing, deployment or spend. Preserve both frozen release tags unchanged. A successor needs its own clean commit, offline evidence and decision.
+**Phase 11 is on hold.** These instructions define a future review. They do not authorize sign-in, hosted runs, provider reads, billing, deployment or spend. A release candidate needs its own clean commit, offline evidence and decision.
 
 ## What one maintainer can approve
 
