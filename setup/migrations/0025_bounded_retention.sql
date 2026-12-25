@@ -81,4 +81,4 @@ REVOKE ALL ON FUNCTION public.rollup_and_purge_activity(INTEGER),
   public.list_pending_analytics_export(INTEGER, INTEGER) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.rollup_and_purge_activity(INTEGER),
   public.rollup_and_purge_activity(INTEGER, INTEGER),
-  public.list_pending_analytics_export(INTEGER, INTEGER) TO productivity_privacy;
+  public.list_pending_analytics_export(INTEGER, INTEGER) TO pacetrellis_privacy;

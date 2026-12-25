@@ -7,7 +7,7 @@ import base64
 import json
 import re
 
-from productivity_intelligence.resource_names import QUEUE_ID
+from pacetrellis.resource_names import QUEUE_ID
 
 _ORIGIN = r"https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+run\.app"
 
@@ -56,7 +56,7 @@ def plan(
             "min_instances": 0,
             "port": 5000,
             "database": {
-                "group": "productivity_dispatch",
+                "group": "pacetrellis_dispatch",
                 "login_setting": "DISPATCH_DB_USER",
                 "password_runtime_setting": "DISPATCH_DB_PASSWORD",
                 "password_secret_id_setting": "DISPATCH_DB_SECRET",
@@ -65,7 +65,7 @@ def plan(
             },
             "preconditions": [
                 "Verify migration 0016 and denial of dispatch access by the assistant role.",
-                "Approve a dedicated database login inheriting only productivity_dispatch.",
+                "Approve a dedicated database login inheriting only pacetrellis_dispatch.",
                 "Grant only this Toolbox service access to the dedicated password secret.",
                 "Verify worker and assistant cannot invoke each other's Toolbox.",
             ],
@@ -74,7 +74,7 @@ def plan(
             "image": "approved assistant image pinned by digest",
             "command": ["uvicorn"],
             "args": [
-                "productivity_intelligence.dispatch:app",
+                "pacetrellis.dispatch:app",
                 "--app-dir",
                 "/app/agents",
                 "--host",

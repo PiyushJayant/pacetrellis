@@ -9,9 +9,9 @@ import pytest
 from google.api_core.exceptions import BadRequest, ServiceUnavailable
 from google.auth.exceptions import DefaultCredentialsError
 
-from productivity_intelligence import analytics_contract, analytics_tools
-from productivity_intelligence.identity import RequestIdentity, identity_scope
-from productivity_intelligence.tokenization import subject_token, tenant_token
+from pacetrellis import analytics_contract, analytics_tools
+from pacetrellis.identity import RequestIdentity, identity_scope
+from pacetrellis.tokenization import subject_token, tenant_token
 
 EVENTS = {
     "period": "2026-07", "tasks_created": 3, "tasks_completed": 6,
@@ -97,7 +97,7 @@ def test_over_budget_month_is_refused_before_client_construction(backend, monkey
     )
     monkeypatch.setattr(analytics_tools.bigquery, "Client", lambda **_: pytest.fail("provider I/O"))
     with pytest.raises(ValueError, match="byte budget"):
-        analytics_tools.get_productivity_trends("2026-07-01", "2026-07-31", "month")
+        analytics_tools.get_pacetrellis_trends("2026-07-01", "2026-07-31", "month")
 
 
 def test_exact_local_budget_matches_the_provider_ceiling(monkeypatch, report_actor):
@@ -108,7 +108,7 @@ def test_exact_local_budget_matches_the_provider_ceiling(monkeypatch, report_act
         replace(analytics_tools.settings, analytics_max_bytes_billed=31_000,
                 analytics_scan_bytes_per_day=1000),
     )
-    analytics_tools.get_productivity_trends("2026-07-01", "2026-07-31", "month")
+    analytics_tools.get_pacetrellis_trends("2026-07-01", "2026-07-31", "month")
     assert len(FakeClient.calls) == 1
     assert FakeClient.calls[0][1].maximum_bytes_billed == 31_000
 
@@ -123,7 +123,7 @@ def test_ambiguous_submission_does_not_start_a_second_paid_job(monkeypatch, repo
     monkeypatch.setattr(FakeClient, "query", submit)
     monkeypatch.setattr(analytics_tools.bigquery, "Client", FakeClient)
     with pytest.raises(analytics_tools.AnalyticsUnavailableError) as error:
-        analytics_tools.get_productivity_trends("2026-07-01", "2026-07-31", "month")
+        analytics_tools.get_pacetrellis_trends("2026-07-01", "2026-07-31", "month")
     assert len(submitted) == 1
     assert submitted[0]["job_retry"] is None
     assert "sensitive" not in str(error.value)
@@ -135,16 +135,16 @@ def test_client_initialization_error_never_reaches_the_model(monkeypatch, report
 
     monkeypatch.setattr(analytics_tools.bigquery, "Client", unavailable)
     with pytest.raises(analytics_tools.AnalyticsUnavailableError) as error:
-        analytics_tools.get_productivity_trends("2026-07-01", "2026-07-31", "month")
+        analytics_tools.get_pacetrellis_trends("2026-07-01", "2026-07-31", "month")
     assert "sensitive" not in str(error.value) and error.value.__suppress_context__
 
 
-def test_productivity_trends_call_one_parameterized_bounded_procedure(monkeypatch, report_actor):
+def test_pacetrellis_trends_call_one_parameterized_bounded_procedure(monkeypatch, report_actor):
     FakeClient.calls.clear()
     monkeypatch.setattr(analytics_tools.bigquery, "Client", FakeClient)
 
     result = json.loads(
-        analytics_tools.get_productivity_trends(
+        analytics_tools.get_pacetrellis_trends(
             "2026-07-01", "2026-07-31", "month"
         )
     )
@@ -153,8 +153,8 @@ def test_productivity_trends_call_one_parameterized_bounded_procedure(monkeypatc
     query, job_config, location = FakeClient.calls[0]
     assert (
         query
-        == "CALL `test-project.productivity_analytics."
-        "get_productivity_trends_v2`"
+        == "CALL `test-project.pacetrellis_analytics."
+        "get_pacetrellis_trends_v2`"
         "(@start_date, @end_date, @grain, @tenant_id, @subject_id)"
     )
     assert "@start_date" in query and "@end_date" in query
@@ -176,7 +176,7 @@ def test_productivity_trends_call_one_parameterized_bounded_procedure(monkeypatc
 
 def test_native_analytics_uses_only_server_derived_tokens(native_report):
     result = json.loads(
-        analytics_tools.get_productivity_trends("2026-07-01", "2026-07-31", "month")
+        analytics_tools.get_pacetrellis_trends("2026-07-01", "2026-07-31", "month")
     )
 
     query, job_config, _ = FakeClient.calls[0]
@@ -201,7 +201,7 @@ def test_verified_identity_binds_each_report_even_with_a_shared_client(monkeypat
     principals = ((tenant, subject), (tenant, uuid.uuid4()), (uuid.uuid4(), subject))
     for t, u in principals:
         with identity_scope(RequestIdentity(t, u, "actor", "issuer", "member")):
-            result = analytics_tools.get_productivity_trends("2026-07-01", "2026-07-31", "month")
+            result = analytics_tools.get_pacetrellis_trends("2026-07-01", "2026-07-31", "month")
         params = FakeClient.calls[-1][1].query_parameters
         expected = [str(t), str(u)]
         if backend == "native":
@@ -223,9 +223,9 @@ def test_verified_identity_binds_each_report_even_with_a_shared_client(monkeypat
         ("2026-01-01", "2026-01-02", "day", "retention"),
     ],
 )
-def test_productivity_trends_reject_invalid_parameters(start, end, grain, message):
+def test_pacetrellis_trends_reject_invalid_parameters(start, end, grain, message):
     with pytest.raises(ValueError, match=message):
-        analytics_tools.get_productivity_trends(start, end, grain)
+        analytics_tools.get_pacetrellis_trends(start, end, grain)
 
 
 def test_retention_excludes_a_partial_day_in_the_reporting_timezone():
@@ -246,7 +246,7 @@ def test_model_never_receives_invalid_or_stale_native_rows(native_report, monkey
         FakeQuery, "result", lambda self, **kwargs: [CONTRACT | row for row in rows]
     )
     with pytest.raises(analytics_tools.AnalyticsUnavailableError, match="invalid result shape"):
-        analytics_tools.get_productivity_trends("2026-07-01", "2026-07-31", "month")
+        analytics_tools.get_pacetrellis_trends("2026-07-01", "2026-07-31", "month")
 
 
 def test_cohort_rate_cannot_be_derived_from_unrelated_completion_events():
@@ -268,14 +268,14 @@ def test_legacy_tenant_wide_and_wrong_zone_results_are_rejected(contract):
         )
 
 
-def test_productivity_trends_hide_dependency_timeout(monkeypatch, report_actor):
+def test_pacetrellis_trends_hide_dependency_timeout(monkeypatch, report_actor):
     monkeypatch.setattr(analytics_tools.bigquery, "Client", TimeoutClient)
 
     with pytest.raises(
         analytics_tools.AnalyticsUnavailableError,
         match="temporarily unavailable",
     ) as failure:
-        analytics_tools.get_productivity_trends(
+        analytics_tools.get_pacetrellis_trends(
             "2026-07-01", "2026-07-31", "month"
         )
 
@@ -304,7 +304,7 @@ def test_only_transient_bigquery_errors_are_retried(monkeypatch, failure, report
 
     monkeypatch.setattr(analytics_tools.bigquery, "Client", FailedClient)
     with pytest.raises(analytics_tools.AnalyticsUnavailableError):
-        analytics_tools.get_productivity_trends(
+        analytics_tools.get_pacetrellis_trends(
             "2026-07-01", "2026-07-31", "month"
         )
     assert query_calls == 1
@@ -318,7 +318,7 @@ def test_empty_and_future_ranges_return_empty_rows_without_invented_rates(
     FakeClient.calls.clear()
     monkeypatch.setattr(analytics_tools.bigquery, "Client", FakeClient)
     monkeypatch.setattr(FakeQuery, "result", lambda self, **kwargs: [])
-    result = json.loads(analytics_tools.get_productivity_trends(start, end, "day"))
+    result = json.loads(analytics_tools.get_pacetrellis_trends(start, end, "day"))
     assert result["rows"] == []
     assert result["task_cohorts_available"] is True
 

@@ -7,8 +7,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from productivity_intelligence import workflows_api as workflows
-from productivity_intelligence.identity import RequestIdentity, identity_scope
+from pacetrellis import workflows_api as workflows
+from pacetrellis.identity import RequestIdentity, identity_scope
 
 OWNER = RequestIdentity(uuid4(), uuid4(), "owner", "issuer", "owner")
 GOAL, RUN, LEASE, KEY = (str(uuid4()) for _ in range(4))

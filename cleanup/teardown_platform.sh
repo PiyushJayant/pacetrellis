@@ -171,7 +171,7 @@ fi
 
 cat <<EOF
 WARNING: Full project teardown only. Never use teardown_platform.sh for temporary-resource cleanup.
-This will delete the Productivity Intelligence Platform resources from:
+This will delete the PaceTrellis resources from:
   Project: ${PROJECT_ID}
   Region:  ${REGION}
   Cloud Run services: ${ASSISTANT_SERVICE_NAME}, ${TOOLBOX_SERVICE_NAME}${WORKER_SERVICE:+, ${WORKER_SERVICE}, ${DISPATCH_TOOLBOX}}
@@ -184,7 +184,7 @@ This will delete the Productivity Intelligence Platform resources from:
   Optional CDC stream/profile/private connection: ${DATASTREAM_STREAM}, ${DATASTREAM_SOURCE_PROFILE}, ${DATASTREAM_DESTINATION_PROFILE}, ${DATASTREAM_PRIVATE_CONNECTION}
   Optional KMS key ring: ${KMS_KEYRING}
   Runtime service accounts: ${ASSISTANT_SA}, ${TOOLBOX_SA}, ${MIGRATION_SA}, ${LIFECYCLE_SA}, ${PRIVACY_SA}, ${SCHEDULER_SA}
-  Monitoring: Productivity Intelligence policies, uptime check, and log metrics
+  Monitoring: PaceTrellis policies, uptime check, and log metrics
   Billing budget: ${BUDGET_NAME}
   Network: ${VPC_NETWORK}/${VPC_SUBNET}
 EOF
@@ -265,9 +265,9 @@ while IFS= read -r metric; do
     gcloud logging metrics delete "${metric}" --project="${PROJECT_ID}" --quiet
 done <"${state}/metrics"
 if [[ -s "${state}/before-sink" ]]; then
-  run_delete "log-exclusion:productivity-health-success" \
+  run_delete "log-exclusion:pacetrellis-health-success" \
     gcloud logging sinks update _Default --project="${PROJECT_ID}" \
-    --remove-exclusions=productivity-health-success
+    --remove-exclusions=pacetrellis-health-success
 fi
 
 run_delete "bigquery-dataset:${BIGQUERY_DATASET}" \

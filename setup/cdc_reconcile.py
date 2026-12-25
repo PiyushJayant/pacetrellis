@@ -19,15 +19,15 @@ from google.cloud import bigquery
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from productivity_intelligence.analytics_contract import (  # noqa: E402
+from pacetrellis.analytics_contract import (  # noqa: E402
     EVENT_COUNTS,
     parse_scan_bytes_per_day,
     require_query_budget,
     require_retained_start,
     validate_rows,
 )
-from productivity_intelligence.config_values import boolean, pseudonymization_key  # noqa: E402
-from productivity_intelligence.tokenization import subject_token, tenant_token  # noqa: E402
+from pacetrellis.config_values import boolean, pseudonymization_key  # noqa: E402
+from pacetrellis.tokenization import subject_token, tenant_token  # noqa: E402
 from setup.cloud_guard import require_cloud_approval  # noqa: E402
 
 SCHEMA_VERSION = 2

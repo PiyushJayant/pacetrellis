@@ -58,10 +58,10 @@ def build_evidence(root: Path) -> dict[str, object]:
     dr = DrPlan(
         project="offline-validation",
         region="us-central1",
-        source_cluster="productivity-cluster",
-        source_instance="productivity-instance",
-        restore_cluster="productivity-cluster-dr-restore",
-        restore_instance="productivity-dr-primary",
+        source_cluster="pacetrellis-cluster",
+        source_instance="pacetrellis-instance",
+        restore_cluster="pacetrellis-cluster-dr-restore",
+        restore_instance="pacetrellis-dr-primary",
         pitr_timestamp="",
         rto_target_seconds=900,
         rpo_target_seconds=300,
@@ -88,7 +88,7 @@ def build_evidence(root: Path) -> dict[str, object]:
         "monitoring_contract.py", "monitoring_render.py", "validate_config.py", "env_values.py",
         "job_ownership.py", "teardown_inventory.py", "deploy.sh", "dispatch_plan.py",
     ))
-    guarded_scripts.extend(root / "productivity_intelligence" / name for name in (
+    guarded_scripts.extend(root / "pacetrellis" / name for name in (
         "resource_names.py", "config_values.py",
     ))
     guarded_scripts.append(root / "cleanup" / "teardown_platform.sh")

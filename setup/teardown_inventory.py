@@ -13,7 +13,7 @@ from pathlib import Path
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from productivity_intelligence.resource_names import validate_inventory
+from pacetrellis.resource_names import validate_inventory
 from setup.monitoring_contract import ObservabilityContract
 from setup.monitoring_render import manifest
 from setup.monitoring_spec import LOG_METRICS, POLICIES, conflicts_with_analytics_cpu
@@ -272,7 +272,7 @@ def main() -> None:
     elif mode == "sink":
         require(data["name"] == "_Default")
         for item in rows(data.get("exclusions", [])):
-            if item["name"] == "productivity-health-success":
+            if item["name"] == "pacetrellis-health-success":
                 print(item["name"])
     elif mode == "peering":
         for item in rows(data):

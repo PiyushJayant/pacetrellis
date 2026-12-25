@@ -11,8 +11,8 @@ from typing import Any, Never, cast
 
 from google.cloud.alloydb.connector import Connector, IPTypes
 
-from productivity_intelligence.config_values import pseudonymization_key
-from productivity_intelligence.tokenization import subject_token, tenant_token
+from pacetrellis.config_values import pseudonymization_key
+from pacetrellis.tokenization import subject_token, tenant_token
 from setup.env_values import bounded_integer, required
 from setup.job_guard import approved_instance_uri
 

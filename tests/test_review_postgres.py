@@ -13,7 +13,7 @@ pytestmark = pytest.mark.postgres
 
 
 def review(db, operation, params, *, tenant=TENANT, owner=OWNER):
-    db.cursor().execute("SET LOCAL ROLE productivity_app")
+    db.cursor().execute("SET LOCAL ROLE pacetrellis_app")
     result = scalar(
         db, "SELECT review_command(%s,%s,%s,%s::jsonb)",
         (tenant, owner, "review_" + operation, json.dumps(params)),
@@ -36,7 +36,7 @@ def test_parallel_children_record_only_owned_evidence_and_replan(db):
     database = scalar(db, "SELECT current_database()")
     task_id = task(db)
     request, handle = start(db, task_id, task(db))
-    assert not scalar(db, "SELECT has_table_privilege('productivity_app','goal_reviews','SELECT')")
+    assert not scalar(db, "SELECT has_table_privilege('pacetrellis_app','goal_reviews','SELECT')")
     other = key()
     cursor = db.cursor()
     cursor.execute(

@@ -14,10 +14,10 @@ from google.adk.models.llm_response import LlmResponse
 from google.adk.runners import InMemoryRunner
 from google.genai import types
 
-from productivity_intelligence import context_policy as local
-from productivity_intelligence import runtime_store
-from productivity_intelligence import tenant_quota as quota
-from productivity_intelligence.identity import RequestIdentity, identity_scope
+from pacetrellis import context_policy as local
+from pacetrellis import runtime_store
+from pacetrellis import tenant_quota as quota
+from pacetrellis.identity import RequestIdentity, identity_scope
 
 
 @pytest.fixture(autouse=True)

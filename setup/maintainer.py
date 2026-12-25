@@ -22,14 +22,14 @@ from setup import cloud_guard as guard
 
 SCHEMA = "operation/sole-v1"
 REQUEST = "request/sole-v1"
-JOURNAL = Path("/var/lib/productivity-intelligence/operations")
+JOURNAL = Path("/var/lib/pacetrellis/operations")
 PERMITS = JOURNAL.parent / "permits"
 EMERGENCY = {"suspend", "cost-status"}
 RELEASE_ACTIONS = {
     "migrate", "deploy", "bootstrap-assistant", "assistant", "toolbox", "verify",
     "lifecycle", "privacy", "staging-probe", "resume",
 }
-REPOSITORY = "PiyushJayant/productivity-intelligence-platform"
+REPOSITORY = "PiyushJayant/pacetrellis"
 DECISION = "APPROVE_STAGING_AND_ACCEPT_SINGLE_MAINTAINER_RISK"
 
 

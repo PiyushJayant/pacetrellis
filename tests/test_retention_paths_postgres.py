@@ -13,7 +13,7 @@ HISTORY = 101
 
 
 def runtime(db, operation, **payload):
-    db.cursor().execute("SET LOCAL ROLE productivity_app")
+    db.cursor().execute("SET LOCAL ROLE pacetrellis_app")
     result = scalar(
         db, "SELECT runtime_command(%s,%s,%s,%s::jsonb)",
         (TENANT, OWNER, operation, json.dumps(payload)),

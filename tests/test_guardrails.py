@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from productivity_intelligence.guardrails import enforce_destructive_confirmation
+from pacetrellis.guardrails import enforce_destructive_confirmation
 
 
 def content(text: str):

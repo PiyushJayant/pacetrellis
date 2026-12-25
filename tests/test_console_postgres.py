@@ -12,7 +12,7 @@ pytestmark = pytest.mark.postgres
 
 
 def overview(db, *, owner=OWNER, tenant=TENANT, op="console_overview", **payload):
-    db.cursor().execute("SET LOCAL ROLE productivity_app")
+    db.cursor().execute("SET LOCAL ROLE pacetrellis_app")
     result = scalar(
         db, "SELECT console_command(%s,%s,%s,%s::jsonb)",
         (tenant, owner, op, json.dumps(payload)),
@@ -111,7 +111,7 @@ def test_task_picker_paginates_owned_open_tasks_and_rechecks_membership():
         assert overview(db, op=op, owner_id=peer) == {"error": "invalid"}
         assert overview(db, op=op, limit=2000) == {"error": "invalid"}
         assert not scalar(
-            db, "SELECT has_function_privilege('productivity_app',"
+            db, "SELECT has_function_privilege('pacetrellis_app',"
             "'public.console_goal_overview(uuid,uuid,text,jsonb)','execute')"
         )
         cursor.execute("SELECT * FROM revoke_tenant_member(%s,%s,%s)", (TENANT, OWNER, peer))

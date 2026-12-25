@@ -5,4 +5,4 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp A
   SELECT public.tenant_actor_role(t,u) IS NOT NULL
 $$;
 REVOKE ALL ON FUNCTION public.reporting_actor_active(uuid,uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.reporting_actor_active(uuid,uuid) TO productivity_analytics;
+GRANT EXECUTE ON FUNCTION public.reporting_actor_active(uuid,uuid) TO pacetrellis_analytics;

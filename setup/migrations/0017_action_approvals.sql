@@ -19,7 +19,7 @@ CREATE TABLE action_approvals (
   CHECK ((state='pending')=(decided_at IS NULL))
 );
 CREATE INDEX action_approval_expiry ON action_approvals(tenant_id,owner_id,expires_at);
-REVOKE ALL ON action_approvals FROM PUBLIC,productivity_app;
+REVOKE ALL ON action_approvals FROM PUBLIC,pacetrellis_app;
 
 -- Once authority is lost, reactivation cannot revive a pending decision.
 CREATE FUNCTION action_deauthorize() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
@@ -179,4 +179,4 @@ EXCEPTION WHEN data_exception THEN RETURN invalid;
 END
 $$;
 REVOKE ALL ON FUNCTION action_command(uuid,uuid,text,jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION action_command(uuid,uuid,text,jsonb) TO productivity_app;
+GRANT EXECUTE ON FUNCTION action_command(uuid,uuid,text,jsonb) TO pacetrellis_app;

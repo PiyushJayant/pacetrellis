@@ -8,8 +8,8 @@ import pytest
 from google.adk.models.llm_request import LlmRequest
 from google.genai import _api_client, types
 
-from productivity_intelligence import model_config
-from productivity_intelligence.model_config import (
+from pacetrellis import model_config
+from pacetrellis.model_config import (
     apply_request_timeout,
     gemini_generate_content_config,
 )

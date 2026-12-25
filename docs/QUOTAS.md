@@ -1,6 +1,6 @@
 # Turn limits and shared tenant allowance
 
-The orchestrator and four specialists apply [request limits](../productivity_intelligence/context_policy.py) before [shared admission](../productivity_intelligence/tenant_quota.py). Authenticated runs require a successful private Toolbox reservation. Local development with authentication disabled uses only the request limits.
+The orchestrator and four specialists apply [request limits](../pacetrellis/context_policy.py) before [shared admission](../pacetrellis/tenant_quota.py). Authenticated runs require a successful private Toolbox reservation. Local development with authentication disabled uses only the request limits.
 
 ## Demo model and cost estimates
 
@@ -54,7 +54,7 @@ with the wrong vector width requires a separate migration before it can be used.
 | `AGENT_MAX_COST_USD` | The demo stops further calls at an estimated $0.01 per turn. An in-flight request can exceed the threshold. Both token rates must be set. |
 | Tool and repeat limits | 24 tool reservations. A third identical recognized read stops the turn and blocks later calls and proposals. |
 
-See [runtime configuration](../productivity_intelligence/config.py) for overrides and [evaluation](EVALUATION.md) for the fixed comparison profile.
+See [runtime configuration](../pacetrellis/config.py) for overrides and [evaluation](EVALUATION.md) for the fixed comparison profile.
 
 After shared admission, the callback checks elapsed time, token and cost totals and any concurrent stop again. It does not count the call twice. An intercepted tool consumes its attempt. A model intercepted before dispatch consumes its attempt and settles the unused token hold at zero. Uncertain outcomes retain the full hold. The SDK gets a single HTTP attempt with a timeout capped by the remaining turn allowance. This limits transport waits and avoids hidden retries. It is not proof of a provider-side cancellation or a wall-clock limit for a continuously active stream.
 

@@ -5,8 +5,8 @@ import uuid
 
 import pytest
 
-from productivity_intelligence import membership, privacy, toolbox_store
-from productivity_intelligence.toolbox_store import decode_rows
+from pacetrellis import membership, privacy, toolbox_store
+from pacetrellis.toolbox_store import decode_rows
 
 TENANT_ID = uuid.UUID("11111111-1111-4111-8111-111111111111")
 SUBJECT_ID = uuid.UUID("22222222-2222-4222-8222-222222222222")

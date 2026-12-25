@@ -16,9 +16,9 @@ from fastapi.testclient import TestClient
 from toolbox_core.client import McpHttpTransportV20250618
 from toolbox_core.protocol import ManifestSchema
 
-from productivity_intelligence import task_goals as goals
-from productivity_intelligence import task_goals_api
-from productivity_intelligence.identity import RequestIdentity, identity_scope
+from pacetrellis import task_goals as goals
+from pacetrellis import task_goals_api
+from pacetrellis.identity import RequestIdentity, identity_scope
 
 BASE = "/api/task-goals"
 USER = RequestIdentity(uuid.uuid4(), uuid.uuid4(), "actor", "issuer", "member")

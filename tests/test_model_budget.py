@@ -19,11 +19,11 @@ from google.adk.models.llm_response import LlmResponse
 from google.adk.runners import InMemoryRunner
 from google.genai import types
 
-from productivity_intelligence import action_api, config, status, tools
-from productivity_intelligence import context_policy as policy
-from productivity_intelligence.config import Settings
-from productivity_intelligence.identity import RequestIdentity, identity_scope
-from productivity_intelligence.observability import (
+from pacetrellis import action_api, config, status, tools
+from pacetrellis import context_policy as policy
+from pacetrellis.config import Settings
+from pacetrellis.identity import RequestIdentity, identity_scope
+from pacetrellis.observability import (
     JsonLogFormatter,
     request_observability_middleware,
 )
@@ -216,10 +216,10 @@ def tool(name, args=None, context=ROOT):
 def test_third_identical_read_stops_the_turn_and_redacts_arguments(caplog):
     policy.check_model_budget(ROOT, None)
     args = {"start_date": "private-boundary", "grain": "day"}
-    assert tool("get_productivity_trends", args) is None
-    assert tool("get_productivity_trends", {**args, "grain": "week"}) is None
-    assert tool("get_productivity_trends", dict(reversed(args.items())), SPECIALIST) is None
-    result = tool("get_productivity_trends", args)
+    assert tool("get_pacetrellis_trends", args) is None
+    assert tool("get_pacetrellis_trends", {**args, "grain": "week"}) is None
+    assert tool("get_pacetrellis_trends", dict(reversed(args.items())), SPECIALIST) is None
+    result = tool("get_pacetrellis_trends", args)
     assert result["status"] == "blocked"
     assert tool("create_note")["status"] == "blocked"
     budget = policy.request_budget.get()
@@ -270,14 +270,14 @@ def test_shared_http_tool_budget_has_one_winner_for_the_last_slot():
 
 
 def test_every_agent_budgets_before_any_approval_callback(monkeypatch):
-    from productivity_intelligence import tenant_quota
-    from productivity_intelligence.booking_api import propose_event
+    from pacetrellis import tenant_quota
+    from pacetrellis.booking_api import propose_event
 
     monkeypatch.setattr(status, "capabilities", status.CapabilityRegistry())
     monkeypatch.setattr(config, "settings", replace(config.settings, app_mode="full"))
     monkeypatch.setattr(tools, "load_toolset", lambda name: [])
     for name in ("analytics_agent", "task_agent", "notes_agent", "calendar_agent"):
-        agent = runpy.run_path(f"productivity_intelligence/sub_agents/{name}.py")[name]
+        agent = runpy.run_path(f"pacetrellis/sub_agents/{name}.py")[name]
         expected = [policy.check_tool_budget, tenant_quota.reserve_tool]
         assert agent.canonical_before_model_callbacks == [
             policy.compact_specialist_history, tenant_quota.reserve_model
@@ -291,10 +291,10 @@ def test_every_agent_budgets_before_any_approval_callback(monkeypatch):
             expected.append(action_api.intercept_mutations)
         assert agent.canonical_before_tool_callbacks == expected
         monkeypatch.setitem(
-            sys.modules, f"productivity_intelligence.sub_agents.{name}",
+            sys.modules, f"pacetrellis.sub_agents.{name}",
             SimpleNamespace(**{name: agent}),
         )
-    root = runpy.run_path("productivity_intelligence/agent.py")["root_agent"]
+    root = runpy.run_path("pacetrellis/agent.py")["root_agent"]
     assert root.canonical_before_tool_callbacks == [
         policy.check_tool_budget, tenant_quota.reserve_tool
     ]

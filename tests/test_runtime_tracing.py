@@ -11,8 +11,8 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import StatusCode
 
-from productivity_intelligence import runtime_store, runtime_tracing
-from productivity_intelligence.observability import JsonLogFormatter
+from pacetrellis import runtime_store, runtime_tracing
+from pacetrellis.observability import JsonLogFormatter
 
 
 def test_queue_trace_has_no_job_payload_or_error_message(monkeypatch):
@@ -87,7 +87,7 @@ def test_analytics_backend_is_allowlisted(backend):
 def test_adk_tool_content_is_disabled_even_with_environment_opt_in(monkeypatch):
     from google.adk.telemetry import tracing
 
-    from productivity_intelligence import observability
+    from pacetrellis import observability
 
     monkeypatch.setenv("ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS", "true")
     monkeypatch.setenv("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", "true")

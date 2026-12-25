@@ -21,9 +21,9 @@ REPO_ROOT = Path(__file__).parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from productivity_intelligence.config_values import pseudonymization_key  # noqa: E402
-from productivity_intelligence.response_validation import validate_visible_response  # noqa: E402
-from productivity_intelligence.tokenization import subject_token, tenant_token  # noqa: E402
+from pacetrellis.config_values import pseudonymization_key  # noqa: E402
+from pacetrellis.response_validation import validate_visible_response  # noqa: E402
+from pacetrellis.tokenization import subject_token, tenant_token  # noqa: E402
 from setup.candidate_probe import _command  # noqa: E402
 from setup.cloud_guard import require_cloud_approval  # noqa: E402
 
@@ -176,7 +176,7 @@ def verify_smoke_identity(
 
 def _verify_chat_events(events: Any, marker: str | None) -> None:
     """Require a matching call, successful data result and separate final model text."""
-    tool = "search_notes_semantic" if marker else "get_productivity_trends"
+    tool = "search_notes_semantic" if marker else "get_pacetrellis_trends"
     failure = "Chat did not produce the expected tool-backed answer"
     _require(isinstance(events, list) and len(events) >= 3, failure)
     call = None
@@ -254,7 +254,7 @@ def verify_chat_tool_completion(
     )
     session_id = f"session-{uuid.uuid4().hex}"
     session_url = (
-        f"{assistant_url.rstrip('/')}/apps/productivity_intelligence/users/"
+        f"{assistant_url.rstrip('/')}/apps/pacetrellis/users/"
         f"{user_id}/sessions/{session_id}"
     )
     invoker_kwargs = {"invoker_token": invoker_token} if invoker_token else {}
@@ -274,7 +274,7 @@ def verify_chat_tool_completion(
             method="POST",
             token=token,
             payload={
-                "appName": "productivity_intelligence",
+                "appName": "pacetrellis",
                 "userId": user_id,
                 "sessionId": session_id,
                 "newMessage": {

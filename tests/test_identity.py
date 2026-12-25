@@ -8,7 +8,7 @@ import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
-from productivity_intelligence import identity
+from pacetrellis import identity
 
 
 def test_subject_id_is_stable_and_issuer_scoped():
@@ -127,12 +127,12 @@ def test_identity_mode_rejects_missing_token_and_cross_user_scope(monkeypatch, v
     app = FastAPI()
     app.middleware("http")(identity.identity_middleware)
 
-    @app.get("/apps/productivity_intelligence/users/{user_id}/sessions")
+    @app.get("/apps/pacetrellis/users/{user_id}/sessions")
     def sessions(user_id: str):
         return {"user_id": user_id}
 
     client = TestClient(app)
-    users = "/apps/productivity_intelligence/users"
+    users = "/apps/pacetrellis/users"
     sessions_path = f"{users}/{verified_actor.subject_id}/sessions"
     assert client.get(sessions_path).status_code == 401
     headers = {"Authorization": "Bearer valid"}
@@ -233,7 +233,7 @@ def adk_client(monkeypatch):
 
 def _turn(user_id):
     return {
-        "appName": "productivity_intelligence",
+        "appName": "pacetrellis",
         "userId": user_id,
         "sessionId": "chat",
         "newMessage": {"role": "user", "parts": [{"text": "Show tasks"}]},
@@ -301,7 +301,7 @@ def test_chat_rejects_conflicting_identity_and_client_owned_agent_state(adk_clie
 
 def test_session_creation_preserves_ids_but_rejects_imported_events_and_state(adk_client):
     client, user_id = adk_client
-    base = f"/apps/productivity_intelligence/users/{user_id}"
+    base = f"/apps/pacetrellis/users/{user_id}"
     sessions = base + "/sessions"
     assert client.post(sessions).status_code == 200
     assert client.post(sessions, json={"sessionId": "one"}).status_code == 200

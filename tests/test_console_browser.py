@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 pytestmark = pytest.mark.skipif(not os.getenv("TEST_CHROMIUM"), reason="requires Chromium")
-ASSETS = Path(__file__).parents[1] / "productivity_intelligence" / "console"
+ASSETS = Path(__file__).parents[1] / "pacetrellis" / "console"
 
 
 _HARNESS = """
@@ -733,7 +733,7 @@ def test_unsafe_final_model_text_yields_only_safe_failure(tmp_path, monkeypatch)
     frames = unsafe_chat_responses(monkeypatch)
     run_console(tmp_path, "const frames = " + json.dumps(frames) + ";\n" + """
     await signIn();
-    const sessions = '/apps/productivity_intelligence/users/' + login.subject_id + '/sessions';
+    const sessions = '/apps/pacetrellis/users/' + login.subject_id + '/sessions';
     routes[sessions] = {id: crypto.randomUUID()};
     for (const raw of frames) {
       routes['/run_sse'] = () => new Response(raw, {
@@ -753,7 +753,7 @@ def test_keyboard_stream_final_text_retry_and_signout_mid_turn(tmp_path):
     run_console(tmp_path, r"""
     await signIn();
     const session = crypto.randomUUID();
-    const sessions = '/apps/productivity_intelligence/users/' + login.subject_id + '/sessions';
+    const sessions = '/apps/pacetrellis/users/' + login.subject_id + '/sessions';
     let created = 0;
     routes[sessions] = () => { created++; return {id: session}; };
     const reply = 'Available at 17:00 🌏 <img src="unexpected">';
@@ -767,7 +767,7 @@ def test_keyboard_stream_final_text_retry_and_signout_mid_turn(tmp_path):
     routes['/run_sse'] = options => {
       keys.push(options.headers['Idempotency-Key']);
       const body = JSON.parse(options.body);
-      check(body.appName === 'productivity_intelligence' && body.userId === login.subject_id
+      check(body.appName === 'pacetrellis' && body.userId === login.subject_id
         && body.sessionId === session && body.streaming && body.newMessage.role === 'user'
         && body.newMessage.parts[0].text === 'Plan a slot', 'unexpected chat request');
       if (keys.length === 1) return stream(data + frame({error: 'private stack trace'}));
@@ -815,7 +815,7 @@ def test_keyboard_stream_final_text_retry_and_signout_mid_turn(tmp_path):
 def test_stream_rejects_partial_malformed_and_oversize_responses(tmp_path):
     run_console(tmp_path, r"""
     await signIn();
-    routes['/apps/productivity_intelligence/users/' + login.subject_id + '/sessions'] =
+    routes['/apps/pacetrellis/users/' + login.subject_id + '/sessions'] =
       {id: crypto.randomUUID()};
     const frame = 'data: {"content":{"role":"model","parts":[{"text":"private"}]}}\n\n';
     const stream = body => new Response(body, {headers: {'Content-Type': 'text/event-stream'}});

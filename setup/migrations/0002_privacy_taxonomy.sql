@@ -1,14 +1,14 @@
 -- Privacy-minimized semantic enrichment and lifecycle controls.
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
-CREATE TABLE IF NOT EXISTS productivity_topics (
+CREATE TABLE IF NOT EXISTS pacetrellis_topics (
   topic_id TEXT PRIMARY KEY,
   display_name TEXT NOT NULL,
   taxonomy_version TEXT NOT NULL,
   is_active BOOLEAN NOT NULL DEFAULT true
 );
 
-INSERT INTO productivity_topics(topic_id, display_name, taxonomy_version)
+INSERT INTO pacetrellis_topics(topic_id, display_name, taxonomy_version)
 VALUES
   ('planning', 'Planning', '__TAXONOMY_VERSION__'),
   ('engineering', 'Engineering', '__TAXONOMY_VERSION__'),
@@ -27,7 +27,7 @@ ALTER TABLE events ADD COLUMN IF NOT EXISTS topic_id TEXT;
 ALTER TABLE activity_events ADD COLUMN IF NOT EXISTS topic_id TEXT;
 ALTER TABLE activity_events ADD COLUMN IF NOT EXISTS subject_token CHAR(64);
 
-CREATE OR REPLACE FUNCTION classify_productivity_topic(input_text TEXT)
+CREATE OR REPLACE FUNCTION classify_pacetrellis_topic(input_text TEXT)
 RETURNS TEXT
 LANGUAGE sql IMMUTABLE PARALLEL SAFE
 AS $$
@@ -42,11 +42,11 @@ AS $$
   END
 $$;
 
-UPDATE tasks SET topic_id = classify_productivity_topic(title || ' ' || description)
+UPDATE tasks SET topic_id = classify_pacetrellis_topic(title || ' ' || description)
 WHERE topic_id IS NULL;
-UPDATE notes SET topic_id = classify_productivity_topic(title || ' ' || content)
+UPDATE notes SET topic_id = classify_pacetrellis_topic(title || ' ' || content)
 WHERE topic_id IS NULL;
-UPDATE events SET topic_id = classify_productivity_topic(title || ' ' || description)
+UPDATE events SET topic_id = classify_pacetrellis_topic(title || ' ' || description)
 WHERE topic_id IS NULL;
 UPDATE activity_events SET topic_id = 'uncategorized' WHERE topic_id IS NULL;
 
@@ -142,4 +142,4 @@ $$;
 REVOKE ALL ON privacy_erasure_requests, daily_activity_aggregates FROM PUBLIC;
 REVOKE ALL ON FUNCTION rollup_and_purge_activity(INTEGER) FROM PUBLIC;
 REVOKE ALL ON FUNCTION erase_subject_data(UUID) FROM PUBLIC;
-GRANT SELECT ON productivity_topics, daily_activity_aggregates TO productivity_analytics;
+GRANT SELECT ON pacetrellis_topics, daily_activity_aggregates TO pacetrellis_analytics;

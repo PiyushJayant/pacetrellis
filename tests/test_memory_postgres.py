@@ -20,7 +20,7 @@ SEARCH = {"topics": ["work_hours"]}
 
 def command(connection, op, data, *, tenant=TENANT, user=OWNER):
     cursor = connection.cursor()
-    cursor.execute("SET LOCAL ROLE productivity_app")
+    cursor.execute("SET LOCAL ROLE pacetrellis_app")
     cursor.execute(
         "SELECT memory_command(%s,%s,%s,%s::jsonb)", (tenant, user, op, json.dumps(data))
     )
@@ -33,8 +33,8 @@ def test_memory_is_scoped_versioned_and_revocable():
     with operational_database() as conn:
         cursor = conn.cursor()
         cursor.execute(
-            "SELECT has_table_privilege('productivity_app','scoped_memories','SELECT'),"
-            "has_function_privilege('productivity_app','consolidate_memories(integer)','EXECUTE')"
+            "SELECT has_table_privilege('pacetrellis_app','scoped_memories','SELECT'),"
+            "has_function_privilege('pacetrellis_app','consolidate_memories(integer)','EXECUTE')"
         )
         assert not any(cursor.fetchone())
         for change in (

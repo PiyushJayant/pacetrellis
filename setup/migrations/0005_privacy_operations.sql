@@ -37,20 +37,20 @@ CREATE INDEX IF NOT EXISTS privacy_erasure_status_requested_idx
 
 UPDATE tasks SET topic_id = 'uncategorized'
 WHERE topic_id IS NULL OR NOT EXISTS (
-  SELECT 1 FROM productivity_topics WHERE productivity_topics.topic_id = tasks.topic_id
+  SELECT 1 FROM pacetrellis_topics WHERE pacetrellis_topics.topic_id = tasks.topic_id
 );
 UPDATE notes SET topic_id = 'uncategorized'
 WHERE topic_id IS NULL OR NOT EXISTS (
-  SELECT 1 FROM productivity_topics WHERE productivity_topics.topic_id = notes.topic_id
+  SELECT 1 FROM pacetrellis_topics WHERE pacetrellis_topics.topic_id = notes.topic_id
 );
 UPDATE events SET topic_id = 'uncategorized'
 WHERE topic_id IS NULL OR NOT EXISTS (
-  SELECT 1 FROM productivity_topics WHERE productivity_topics.topic_id = events.topic_id
+  SELECT 1 FROM pacetrellis_topics WHERE pacetrellis_topics.topic_id = events.topic_id
 );
 UPDATE activity_events SET topic_id = 'uncategorized'
 WHERE topic_id IS NULL OR NOT EXISTS (
-  SELECT 1 FROM productivity_topics
-  WHERE productivity_topics.topic_id = activity_events.topic_id
+  SELECT 1 FROM pacetrellis_topics
+  WHERE pacetrellis_topics.topic_id = activity_events.topic_id
 );
 
 DO $$
@@ -59,39 +59,39 @@ BEGIN
     SELECT 1 FROM pg_constraint WHERE conname = 'tasks_topic_fk'
   ) THEN
     ALTER TABLE tasks ADD CONSTRAINT tasks_topic_fk
-      FOREIGN KEY (topic_id) REFERENCES productivity_topics(topic_id);
+      FOREIGN KEY (topic_id) REFERENCES pacetrellis_topics(topic_id);
   END IF;
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint WHERE conname = 'notes_topic_fk'
   ) THEN
     ALTER TABLE notes ADD CONSTRAINT notes_topic_fk
-      FOREIGN KEY (topic_id) REFERENCES productivity_topics(topic_id);
+      FOREIGN KEY (topic_id) REFERENCES pacetrellis_topics(topic_id);
   END IF;
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint WHERE conname = 'events_topic_fk'
   ) THEN
     ALTER TABLE events ADD CONSTRAINT events_topic_fk
-      FOREIGN KEY (topic_id) REFERENCES productivity_topics(topic_id);
+      FOREIGN KEY (topic_id) REFERENCES pacetrellis_topics(topic_id);
   END IF;
   IF NOT EXISTS (
     SELECT 1 FROM pg_constraint WHERE conname = 'activity_events_topic_fk'
   ) THEN
     ALTER TABLE activity_events ADD CONSTRAINT activity_events_topic_fk
-      FOREIGN KEY (topic_id) REFERENCES productivity_topics(topic_id);
+      FOREIGN KEY (topic_id) REFERENCES pacetrellis_topics(topic_id);
   END IF;
 END $$;
 
-CREATE OR REPLACE FUNCTION assign_productivity_topic()
+CREATE OR REPLACE FUNCTION assign_pacetrellis_topic()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
 BEGIN
   IF TG_TABLE_NAME = 'tasks' THEN
-    NEW.topic_id := classify_productivity_topic(NEW.title || ' ' || NEW.description);
+    NEW.topic_id := classify_pacetrellis_topic(NEW.title || ' ' || NEW.description);
   ELSIF TG_TABLE_NAME = 'notes' THEN
-    NEW.topic_id := classify_productivity_topic(NEW.title || ' ' || NEW.content);
+    NEW.topic_id := classify_pacetrellis_topic(NEW.title || ' ' || NEW.content);
   ELSIF TG_TABLE_NAME = 'events' THEN
-    NEW.topic_id := classify_productivity_topic(NEW.title || ' ' || NEW.description);
+    NEW.topic_id := classify_pacetrellis_topic(NEW.title || ' ' || NEW.description);
   ELSE
     RAISE EXCEPTION 'unsupported classification table' USING ERRCODE = '22023';
   END IF;
@@ -102,15 +102,15 @@ $$;
 DROP TRIGGER IF EXISTS tasks_assign_topic ON tasks;
 CREATE TRIGGER tasks_assign_topic
 BEFORE INSERT OR UPDATE OF title, description ON tasks
-FOR EACH ROW EXECUTE FUNCTION assign_productivity_topic();
+FOR EACH ROW EXECUTE FUNCTION assign_pacetrellis_topic();
 DROP TRIGGER IF EXISTS notes_assign_topic ON notes;
 CREATE TRIGGER notes_assign_topic
 BEFORE INSERT OR UPDATE OF title, content ON notes
-FOR EACH ROW EXECUTE FUNCTION assign_productivity_topic();
+FOR EACH ROW EXECUTE FUNCTION assign_pacetrellis_topic();
 DROP TRIGGER IF EXISTS events_assign_topic ON events;
 CREATE TRIGGER events_assign_topic
 BEFORE INSERT OR UPDATE OF title, description ON events
-FOR EACH ROW EXECUTE FUNCTION assign_productivity_topic();
+FOR EACH ROW EXECUTE FUNCTION assign_pacetrellis_topic();
 
 -- Replace ledger triggers so the non-identifying topic is captured at ingest.
 CREATE OR REPLACE FUNCTION record_task_activity()
@@ -382,7 +382,7 @@ BEGIN
     SELECT 1 FROM tenant_memberships WHERE subject_id = request_row.subject_id
   ) THEN
     UPDATE subjects SET
-      issuer = 'urn:productivity-intelligence:erased',
+      issuer = 'urn:pacetrellis:erased',
       external_subject = 'erased:' || request_uuid::text,
       disabled_at = now()
     WHERE id = request_row.subject_id;
@@ -414,7 +414,7 @@ BEGIN
 END
 $$;
 
-REVOKE ALL ON FUNCTION assign_productivity_topic() FROM PUBLIC;
+REVOKE ALL ON FUNCTION assign_pacetrellis_topic() FROM PUBLIC;
 REVOKE ALL ON FUNCTION request_subject_erasure(UUID, UUID, UUID) FROM PUBLIC;
 REVOKE ALL ON FUNCTION list_subject_erasure_requests(UUID, UUID) FROM PUBLIC;
 REVOKE ALL ON FUNCTION list_unpseudonymized_activity(INTEGER) FROM PUBLIC;
@@ -424,19 +424,19 @@ REVOKE ALL ON FUNCTION erase_subject_data(UUID) FROM PUBLIC;
 REVOKE ALL ON FUNCTION mark_erasure_request_failed(UUID, TEXT) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION request_subject_erasure(UUID, UUID, UUID)
-  TO productivity_app;
+  TO pacetrellis_app;
 GRANT EXECUTE ON FUNCTION list_subject_erasure_requests(UUID, UUID)
-  TO productivity_app;
-GRANT USAGE ON SCHEMA public TO productivity_privacy;
+  TO pacetrellis_app;
+GRANT USAGE ON SCHEMA public TO pacetrellis_privacy;
 GRANT EXECUTE ON FUNCTION list_unpseudonymized_activity(INTEGER)
-  TO productivity_privacy;
+  TO pacetrellis_privacy;
 GRANT EXECUTE ON FUNCTION apply_activity_subject_tokens(JSONB)
-  TO productivity_privacy;
+  TO pacetrellis_privacy;
 GRANT EXECUTE ON FUNCTION rollup_and_purge_activity(INTEGER)
-  TO productivity_privacy;
-GRANT EXECUTE ON FUNCTION erase_subject_data(UUID) TO productivity_privacy;
+  TO pacetrellis_privacy;
+GRANT EXECUTE ON FUNCTION erase_subject_data(UUID) TO pacetrellis_privacy;
 GRANT EXECUTE ON FUNCTION mark_erasure_request_failed(UUID, TEXT)
-  TO productivity_privacy;
+  TO pacetrellis_privacy;
 
-ALTER ROLE productivity_privacy SET statement_timeout = '60s';
-ALTER ROLE productivity_privacy SET idle_in_transaction_session_timeout = '60s';
+ALTER ROLE pacetrellis_privacy SET statement_timeout = '60s';
+ALTER ROLE pacetrellis_privacy SET idle_in_transaction_session_timeout = '60s';

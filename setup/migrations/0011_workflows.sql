@@ -29,13 +29,13 @@ CREATE TABLE workflow_receipts (
   request_key uuid NOT NULL, operation text NOT NULL, payload jsonb NOT NULL, response jsonb NOT NULL,
   PRIMARY KEY(run_id,request_key)
 );
-REVOKE ALL ON workflow_runs, workflow_steps, workflow_receipts FROM PUBLIC, productivity_app;
+REVOKE ALL ON workflow_runs, workflow_steps, workflow_receipts FROM PUBLIC, pacetrellis_app;
 
 -- Keep the original command API for flat goals. Once a graph is attached its
 -- scheduler owns the work. A manual check must not skip the join or starve
 -- unrelated flat goals behind a due workflow.
 ALTER FUNCTION task_goal_command(uuid,uuid,text,jsonb) RENAME TO task_goal_base;
-REVOKE ALL ON FUNCTION task_goal_base(uuid,uuid,text,jsonb) FROM PUBLIC,productivity_app;
+REVOKE ALL ON FUNCTION task_goal_base(uuid,uuid,text,jsonb) FROM PUBLIC,pacetrellis_app;
 CREATE FUNCTION task_goal_command(p_tenant uuid,p_owner uuid,op text,body jsonb) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
 DECLARE g task_goals%ROWTYPE;
@@ -67,7 +67,7 @@ BEGIN
 END
 $$;
 REVOKE ALL ON FUNCTION task_goal_command(uuid,uuid,text,jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION task_goal_command(uuid,uuid,text,jsonb) TO productivity_app;
+GRANT EXECUTE ON FUNCTION task_goal_command(uuid,uuid,text,jsonb) TO pacetrellis_app;
 
 CREATE FUNCTION workflow_snapshot(r workflow_runs) RETURNS jsonb LANGUAGE sql STABLE
 SET search_path = pg_catalog, public, pg_temp AS $$
@@ -287,4 +287,4 @@ EXCEPTION WHEN check_violation OR unique_violation OR data_exception OR not_null
 END
 $$;
 REVOKE ALL ON FUNCTION workflow_command(uuid,uuid,text,jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION workflow_command(uuid,uuid,text,jsonb) TO productivity_app;
+GRANT EXECUTE ON FUNCTION workflow_command(uuid,uuid,text,jsonb) TO pacetrellis_app;

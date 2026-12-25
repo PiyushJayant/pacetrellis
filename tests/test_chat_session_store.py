@@ -13,12 +13,12 @@ from google.adk.sessions.base_session_service import GetSessionConfig
 from google.adk.sessions.session import Session
 from google.genai import types
 
-from productivity_intelligence import chat_session_store
-from productivity_intelligence.chat_session_store import TenantSessionService
-from productivity_intelligence.identity import RequestIdentity, identity_scope
+from pacetrellis import chat_session_store
+from pacetrellis.chat_session_store import TenantSessionService
+from pacetrellis.identity import RequestIdentity, identity_scope
 
 ACTOR = RequestIdentity(uuid4(), uuid4(), "user", "test", "member")
-SCOPE = {"app_name": "productivity_intelligence", "user_id": str(ACTOR.subject_id)}
+SCOPE = {"app_name": "pacetrellis", "user_id": str(ACTOR.subject_id)}
 ARGS = {**SCOPE, "session_id": "lesson-2"}
 ROW = dict(session_id="lesson-2", version=4, updated_at=2.5, state={}, events=[])
 

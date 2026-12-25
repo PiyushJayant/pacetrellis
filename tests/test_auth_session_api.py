@@ -10,9 +10,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from productivity_intelligence import auth_session_api, identity, identity_provider
-from productivity_intelligence.identity_provider import BINDING, Tokens, provider
-from productivity_intelligence.membership import MembershipUnavailableError, membership_store
+from pacetrellis import auth_session_api, identity, identity_provider
+from pacetrellis.identity_provider import BINDING, Tokens, provider
+from pacetrellis.membership import MembershipUnavailableError, membership_store
 
 TENANT = "11111111-1111-4111-8111-111111111111"
 INVITE = str(uuid.uuid4())
@@ -329,7 +329,7 @@ def test_provider_outage_denies_protected_routes_and_refresh(monkeypatch, auth, 
 def test_tenant_admin_route_uses_database_role_not_claimed_owner(
     monkeypatch, db_role, expected,
 ):
-    from productivity_intelligence import tenant_admin_api
+    from pacetrellis import tenant_admin_api
 
     configured = replace(identity.settings, auth_mode="identity_platform")
     for module in (identity, tenant_admin_api):

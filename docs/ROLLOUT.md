@@ -45,7 +45,7 @@ Include the following build fields in the baseline and in a stage request. A rol
 
 | Field | Required value |
 |---|---|
-| `repository`, `workflow` | `PiyushJayant/productivity-intelligence-platform`, `.github/workflows/cloud-validation.yml` |
+| `repository`, `workflow` | `PiyushJayant/pacetrellis`, `.github/workflows/cloud-validation.yml` |
 | `event`, `build_action`, `conclusion` | `workflow_dispatch`, `build` or `full`, `success` |
 | `run_id`, `release_sha` | Positive integer and full 40-character lowercase commit SHA |
 

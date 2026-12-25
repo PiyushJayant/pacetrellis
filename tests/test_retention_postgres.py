@@ -43,7 +43,7 @@ def test_job_resumes_same_day_without_exporting_expired_backlog(monkeypatch):
         )
         cursor.execute("SELECT count(*) FROM analytics_export_events")
         assert cursor.fetchone()[0] == 1
-        cursor.execute("SET ROLE productivity_privacy")
+        cursor.execute("SET ROLE pacetrellis_privacy")
         connection.commit()
 
         assert run_retention(connection) == dict(NO_EXPIRED_STATE, purged=2, exported=1, batches=1)
@@ -55,7 +55,7 @@ def test_job_resumes_same_day_without_exporting_expired_backlog(monkeypatch):
         assert [row[0] for row in cursor.fetchall()] == [5]
         cursor.execute("SELECT count(*) FROM activity_events")
         assert cursor.fetchone()[0] == 3
-        cursor.execute("SET ROLE productivity_privacy")
+        cursor.execute("SET ROLE pacetrellis_privacy")
         assert run_retention(connection) == dict(NO_EXPIRED_STATE, purged=2, exported=0, batches=0)
         assert run_retention(connection) == dict(NO_EXPIRED_STATE, purged=0, exported=0, batches=0)
         cursor.execute("RESET ROLE")
@@ -80,19 +80,19 @@ def test_locked_rows_and_rolled_back_purges_remain_eligible():
         held.execute("SELECT id FROM activity_events WHERE entity_id = 1 FOR UPDATE")
         with closing(connect(database)) as second:
             worker = second.cursor()
-            worker.execute("SET LOCAL ROLE productivity_privacy")
+            worker.execute("SET LOCAL ROLE pacetrellis_privacy")
             worker.execute("SET LOCAL lock_timeout = '1s'")
             worker.execute(PURGE, (90, 3))
             assert worker.fetchone()[0] == 2
             second.commit()
         first.rollback()
-        held.execute("SET LOCAL ROLE productivity_privacy")
+        held.execute("SET LOCAL ROLE pacetrellis_privacy")
         held.execute(PURGE, (90, 3))
         assert held.fetchone()[0] == 1
         first.rollback()
         held.execute("SELECT event_count FROM daily_activity_aggregates")
         assert held.fetchone()[0] == 2
-        held.execute("SET LOCAL ROLE productivity_privacy")
+        held.execute("SET LOCAL ROLE pacetrellis_privacy")
         held.execute(PURGE, (90, 3))
         assert held.fetchone()[0] == 1
         held.execute("RESET ROLE")
@@ -104,10 +104,10 @@ def test_legacy_entry_point_permissions_and_bounds():
     with operational_database() as connection:
         cursor = connection.cursor()
         seed(cursor, 1001)
-        cursor.execute("SET LOCAL ROLE productivity_app")
+        cursor.execute("SET LOCAL ROLE pacetrellis_app")
         rejected(cursor, PURGE, (90, 10))
         rejected(cursor, PENDING, (10, 90))
-        cursor.execute("SET LOCAL ROLE productivity_privacy")
+        cursor.execute("SET LOCAL ROLE pacetrellis_privacy")
         rejected(cursor, "SELECT * FROM activity_events", ())
         for days, limit in ((None, 1), (1, None), (0, 1), (3651, 1), (1, 0), (1, 10001)):
             rejected(cursor, PURGE, (days, limit), "22023")

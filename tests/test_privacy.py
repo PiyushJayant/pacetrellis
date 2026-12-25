@@ -6,7 +6,7 @@ from functools import partial
 
 import pytest
 
-from productivity_intelligence import privacy_api
+from pacetrellis import privacy_api
 
 TENANT_ID = uuid.UUID("11111111-1111-4111-8111-111111111111")
 ACTOR_ID = uuid.UUID("22222222-2222-4222-8222-222222222222")

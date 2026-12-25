@@ -24,7 +24,7 @@ def simulated_cloud_approval(monkeypatch, approved_operation, tmp_path):
     FakeClient.routines.clear()
     for name, value in {
         "ANALYTICS_SNAPSHOT_DIR": str(tmp_path / "release"),
-        "ANALYTICS_OPERATION": "shadow", "BIGQUERY_CONNECTION_ID": "productivity_alloydb",
+        "ANALYTICS_OPERATION": "shadow", "BIGQUERY_CONNECTION_ID": "pacetrellis_alloydb",
         "CLOUD_OPERATION_ACTIVE": "true", "ENABLE_BILLABLE_OPERATIONS": "true",
         "BILLING_ACK": "I_ACKNOWLEDGE_GCP_CHARGES",
         "CLOUD_APPROVED_PROJECT": "test-project", "CLOUD_APPROVED_ACTION": "analytics",
@@ -84,13 +84,13 @@ class FakeClient:
 
 
 ARGS = (
-    "test-project", "us-central1", "productivity_analytics", "productivity_alloydb",
-    "get_productivity_trends_v2", "Asia/Kolkata", 730,
+    "test-project", "us-central1", "pacetrellis_analytics", "pacetrellis_alloydb",
+    "get_pacetrellis_trends_v2", "Asia/Kolkata", 730,
 )
-TARGET = "test-project.productivity_analytics.get_productivity_trends_v2"
+TARGET = "test-project.pacetrellis_analytics.get_pacetrellis_trends_v2"
 PRIOR = bigquery_setup.render_procedure_sql(
-    "test-project", "productivity_analytics", "us-central1.previous_connection",
-    "get_productivity_trends_v2", "Asia/Kolkata", 730, 90,
+    "test-project", "pacetrellis_analytics", "us-central1.previous_connection",
+    "get_pacetrellis_trends_v2", "Asia/Kolkata", 730, 90,
 ).rstrip() + "\n"
 
 
@@ -114,9 +114,9 @@ def test_bounded_tenant_procedure_retires_unscoped_views(monkeypatch):
     bigquery_setup.create_analytics_contracts(
         "test-project",
         "us-central1",
-        "productivity_analytics",
-        "productivity_alloydb",
-        "get_productivity_trends_v2",
+        "pacetrellis_analytics",
+        "pacetrellis_alloydb",
+        "get_pacetrellis_trends_v2",
         "Asia/Kolkata",
         730,
     )
@@ -128,7 +128,7 @@ def test_bounded_tenant_procedure_retires_unscoped_views(monkeypatch):
     procedure, location = FakeClient.queries[-1]
     assert location == "us-central1"
     assert "CREATE OR REPLACE PROCEDURE" in procedure
-    assert "get_productivity_trends_v2" in procedure
+    assert "get_pacetrellis_trends_v2" in procedure
     assert "DATE_DIFF(p_end_date, p_start_date, DAY) + 1 > 730" in procedure
     assert "e.occurred_at >= b.start_at" in procedure
     assert "e.occurred_at < b.end_at" in procedure
@@ -172,12 +172,12 @@ def test_federated_payload_is_private_and_distinguishes_cohorts_from_activity(mo
                 "VALUES('task', %s, %s, %s, %s, %s, %s, 'uncategorized')",
                 (task, kind, instant, tenant, actor, synthetic),
             )
-        cursor.execute("SET LOCAL ROLE productivity_analytics")
+        cursor.execute("SET LOCAL ROLE pacetrellis_analytics")
         query = template % ("2026-07-01", "2026-07-02", period, TENANT, OWNER, "YYYY-MM-DD")
         cursor.execute(
             "SELECT has_table_privilege(current_user,'public.subjects','SELECT'), "
             "has_function_privilege(current_user,'public.tenant_actor_role(uuid,uuid)','EXECUTE'), "
-            "has_function_privilege('productivity_app',"
+            "has_function_privilege('pacetrellis_app',"
             "'public.reporting_actor_active(uuid,uuid)','EXECUTE')"
         )
         assert not any(cursor.fetchone())
@@ -190,7 +190,7 @@ def test_federated_payload_is_private_and_distinguishes_cohorts_from_activity(mo
         )
         cursor.execute("RESET ROLE")
         cursor.execute("UPDATE subjects SET disabled_at=clock_timestamp() WHERE id=%s", (OWNER,))
-        cursor.execute("SET LOCAL ROLE productivity_analytics")
+        cursor.execute("SET LOCAL ROLE pacetrellis_analytics")
         cursor.execute(query)
         assert not cursor.fetchall()
         cursor.execute("RESET ROLE")
@@ -199,7 +199,7 @@ def test_federated_payload_is_private_and_distinguishes_cohorts_from_activity(mo
         assert cursor.fetchall() == rows
         cursor.execute("UPDATE tenant_memberships SET status = 'revoked' WHERE tenant_id=%s",
                        (TENANT,))
-        cursor.execute("SET LOCAL ROLE productivity_analytics")
+        cursor.execute("SET LOCAL ROLE pacetrellis_analytics")
         cursor.execute(query)
         assert not cursor.fetchall()
 
@@ -271,8 +271,8 @@ def test_bounded_procedure_configuration_is_validated(
         bigquery_setup.create_analytics_contracts(
             "test-project",
             "us-central1",
-            "productivity_analytics",
-            "productivity_alloydb",
+            "pacetrellis_analytics",
+            "pacetrellis_alloydb",
             procedure,
             timezone,
             max_days,
@@ -353,7 +353,7 @@ def test_reviewed_reporting_bundle_can_move_between_runners(monkeypatch, tmp_pat
     monkeypatch.setattr(sys, "argv", ["analytics", "--preflight-promotion"])
     bigquery_setup.main()
     bigquery_setup.create_analytics_contracts(*ARGS)
-    assert "productivity_alloydb" in FakeClient.routines[TARGET]
+    assert "pacetrellis_alloydb" in FakeClient.routines[TARGET]
     monkeypatch.setenv("ANALYTICS_OPERATION", "rollback")
     bigquery_setup.create_analytics_contracts(*ARGS)
     assert FakeClient.routines[TARGET] == PRIOR
@@ -393,7 +393,7 @@ def test_switchback_after_interrupted_promotion_and_verified_retry(monkeypatch, 
     monkeypatch.setenv("ANALYTICS_OPERATION", "promote")
     with pytest.raises(TimeoutError):
         bigquery_setup.create_analytics_contracts(*ARGS)
-    assert "productivity_alloydb" in FakeClient.routines[TARGET]
+    assert "pacetrellis_alloydb" in FakeClient.routines[TARGET]
     assert (bundle / "prior.sql").exists() == bool(prior)
     monkeypatch.setattr(bigquery_setup.bigquery, "Client", FakeClient)
     monkeypatch.setenv("ANALYTICS_OPERATION", "rollback")
@@ -421,12 +421,12 @@ def test_promotion_requires_verified_readback(monkeypatch):
 def test_rehearse_read_only_credential_rollover_and_switchback(monkeypatch, capsys):
     from dataclasses import replace
 
-    from productivity_intelligence import analytics_tools
+    from pacetrellis import analytics_tools
 
     _, metadata = _shadow(monkeypatch)
     connections = {
         "previous_connection": (7, "synthetic-old-password"),
-        "productivity_alloydb": (8, "synthetic-new-password"),
+        "pacetrellis_alloydb": (8, "synthetic-new-password"),
     }
 
     today = datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()
@@ -468,7 +468,7 @@ def test_rehearse_read_only_credential_rollover_and_switchback(monkeypatch, caps
                     analytics_tools.settings, bigquery_analytics_procedure=target.split(".")[-1],
                 ),
             )
-            result = json.loads(analytics_tools.get_productivity_trends(today, today, "day"))
+            result = json.loads(analytics_tools.get_pacetrellis_trends(today, today, "day"))
             assert result["scope"] == "own_activity" and result["rows"][0]["pending_tasks"] == 1
             return versions[-1]
 
@@ -508,7 +508,7 @@ def test_federated_monthly_grain_and_empty_future_window(monkeypatch):
                 "VALUES('task', %s, %s, %s, %s, %s, false, 'uncategorized')",
                 (task_id, kind, instant, TENANT, OWNER),
             )
-        cursor.execute("SET LOCAL ROLE productivity_analytics")
+        cursor.execute("SET LOCAL ROLE pacetrellis_analytics")
         query = template % ("2026-07-01", "2026-08-01", month_expr, TENANT, OWNER, "YYYY-MM")
         cursor.execute(query)
         rows = cursor.fetchall()

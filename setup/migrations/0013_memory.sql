@@ -19,7 +19,7 @@ CREATE TABLE scoped_memories (
 CREATE INDEX memory_expiry ON scoped_memories(expires_at);
 CREATE INDEX memory_pending ON scoped_memories(updated_at)
   WHERE kind='observation' AND cardinality(evidence_days)=3;
-REVOKE ALL ON scoped_memories FROM PUBLIC, productivity_app;
+REVOKE ALL ON scoped_memories FROM PUBLIC, pacetrellis_app;
 
 CREATE FUNCTION memory_command(t uuid,u uuid,op text,p jsonb) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
@@ -110,7 +110,7 @@ EXCEPTION WHEN data_exception OR check_violation THEN RETURN invalid;
 END
 $$;
 REVOKE ALL ON FUNCTION memory_command(uuid,uuid,text,jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION memory_command(uuid,uuid,text,jsonb) TO productivity_app;
+GRANT EXECUTE ON FUNCTION memory_command(uuid,uuid,text,jsonb) TO pacetrellis_app;
 
 -- Called only by the private scanner. Suggestions remain invisible to ADK
 -- until a human explicitly saves the exact value at its current revision.
@@ -132,4 +132,4 @@ BEGIN
   RETURN n;
 END
 $$;
-REVOKE ALL ON FUNCTION consolidate_memories(integer) FROM PUBLIC, productivity_app;
+REVOKE ALL ON FUNCTION consolidate_memories(integer) FROM PUBLIC, pacetrellis_app;

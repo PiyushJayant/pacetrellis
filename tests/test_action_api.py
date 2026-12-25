@@ -12,8 +12,8 @@ from google.adk.models.llm_response import LlmResponse
 from google.adk.runners import InMemoryRunner
 from google.genai import types
 
-from productivity_intelligence import action_api as api
-from productivity_intelligence.identity import RequestIdentity, identity_scope
+from pacetrellis import action_api as api
+from pacetrellis.identity import RequestIdentity, identity_scope
 
 USER = RequestIdentity(uuid4(), uuid4(), "subject", "issuer", "member")
 BASE = "/api/approvals"
@@ -187,7 +187,7 @@ def test_installed_adk_never_runs_raw_mutation(service, fail):
 def test_decline_schemas_are_distinct_with_unchanged_client_requests():
     from fastapi import FastAPI
 
-    from productivity_intelligence import booking_api
+    from pacetrellis import booking_api
 
     app = FastAPI()
     app.include_router(api.router)

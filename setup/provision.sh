@@ -83,12 +83,12 @@ grant_project_role() {
     --condition=None --quiet >/dev/null
 }
 
-ensure_service_account "${ASSISTANT_SA_NAME}" "Productivity Intelligence runtime"
-ensure_service_account "${TOOLBOX_SA_NAME}" "Productivity Intelligence Toolbox"
-ensure_service_account "${MIGRATION_SA_NAME}" "Productivity Intelligence migrations"
-ensure_service_account "${LIFECYCLE_SA_NAME}" "Productivity Intelligence lifecycle"
-ensure_service_account "${PRIVACY_SA_NAME}" "Productivity Intelligence privacy operations"
-ensure_service_account "${SCHEDULER_SA_NAME}" "Productivity Intelligence scheduler"
+ensure_service_account "${ASSISTANT_SA_NAME}" "PaceTrellis runtime"
+ensure_service_account "${TOOLBOX_SA_NAME}" "PaceTrellis Toolbox"
+ensure_service_account "${MIGRATION_SA_NAME}" "PaceTrellis migrations"
+ensure_service_account "${LIFECYCLE_SA_NAME}" "PaceTrellis lifecycle"
+ensure_service_account "${PRIVACY_SA_NAME}" "PaceTrellis privacy operations"
+ensure_service_account "${SCHEDULER_SA_NAME}" "PaceTrellis scheduler"
 DEPLOYER_ACCOUNT="$(gcloud config get-value account 2>/dev/null)"
 if [[ "${DEPLOYER_ACCOUNT}" == *".gserviceaccount.com" ]]; then
   DEPLOYER_MEMBER="serviceAccount:${DEPLOYER_ACCOUNT}"
@@ -107,14 +107,14 @@ PROJECT_IAM="$(gcloud projects get-iam-policy "${PROJECT_ID}" --flatten='binding
 if gcloud iam roles describe "${LIFECYCLE_ROLE_ID}" --project="${PROJECT_ID}" \
     >/dev/null 2>&1; then
   gcloud iam roles update "${LIFECYCLE_ROLE_ID}" --project="${PROJECT_ID}" \
-    --title="Productivity AlloyDB lifecycle" \
-    --description="Start and stop only the configured productivity AlloyDB instance" \
+    --title="PaceTrellis AlloyDB lifecycle" \
+    --description="Start and stop only the configured PaceTrellis AlloyDB instance" \
     --permissions=alloydb.instances.get,alloydb.instances.update \
     --stage=GA >/dev/null
 else
   gcloud iam roles create "${LIFECYCLE_ROLE_ID}" --project="${PROJECT_ID}" \
-    --title="Productivity AlloyDB lifecycle" \
-    --description="Start and stop only the configured productivity AlloyDB instance" \
+    --title="PaceTrellis AlloyDB lifecycle" \
+    --description="Start and stop only the configured PaceTrellis AlloyDB instance" \
     --permissions=alloydb.instances.get,alloydb.instances.update \
     --stage=GA >/dev/null
 fi
@@ -205,7 +205,7 @@ fi
 if ! gcloud artifacts repositories describe "${AR_REPO}" --location="${REGION}" \
     --project="${PROJECT_ID}" >/dev/null 2>&1; then
   gcloud artifacts repositories create "${AR_REPO}" --repository-format=docker \
-    --location="${REGION}" --description="Productivity Intelligence Platform images" \
+    --location="${REGION}" --description="PaceTrellis images" \
     --labels="${RESOURCE_LABELS}" \
     --project="${PROJECT_ID}"
 fi

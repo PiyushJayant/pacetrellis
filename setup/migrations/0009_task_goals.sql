@@ -64,7 +64,7 @@ CREATE TABLE task_goal_notifications (
   PRIMARY KEY (goal_id, version)
 );
 REVOKE ALL ON task_goals, task_goal_receipts, task_goal_notifications
-  FROM PUBLIC, productivity_app;
+  FROM PUBLIC, pacetrellis_app;
 
 -- Re-enrolling a user must never restore an outstanding lease or approval.
 CREATE FUNCTION pause_task_goals_on_revocation()
@@ -319,4 +319,4 @@ END
 $$;
 
 REVOKE ALL ON FUNCTION task_goal_command(UUID, UUID, TEXT, JSONB) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION task_goal_command(UUID, UUID, TEXT, JSONB) TO productivity_app;
+GRANT EXECUTE ON FUNCTION task_goal_command(UUID, UUID, TEXT, JSONB) TO pacetrellis_app;

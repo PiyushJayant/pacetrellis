@@ -8,8 +8,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from productivity_intelligence import memory_api
-from productivity_intelligence.identity import RequestIdentity, identity_scope
+from pacetrellis import memory_api
+from pacetrellis.identity import RequestIdentity, identity_scope
 
 ACTOR = RequestIdentity(uuid4(), uuid4(), "uid", "issuer", "member")
 PATH = "/api/memories"

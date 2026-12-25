@@ -10,8 +10,8 @@ from test_privacy_maintenance_postgres import sweep
 from test_release_postgres import OWNER, TENANT, operational_database
 from test_task_goals_postgres import call, key, plan, scalar, task
 
-from productivity_intelligence import skills, skills_api
-from productivity_intelligence.identity import RequestIdentity, identity_scope
+from pacetrellis import skills, skills_api
+from pacetrellis.identity import RequestIdentity, identity_scope
 
 
 def test_suggestions_are_read_only_and_launch_rejects_overrides(monkeypatch):
@@ -54,7 +54,7 @@ def test_suggestions_are_read_only_and_launch_rejects_overrides(monkeypatch):
 def test_templates_compile_owned_steps_and_only_privacy_expires_chat():
     with operational_database() as db:
         def launch(body):
-            db.cursor().execute("SET LOCAL ROLE productivity_app")
+            db.cursor().execute("SET LOCAL ROLE pacetrellis_app")
             value = scalar(
                 db, "SELECT skill_command(%s,%s,'skill_launch',%s::jsonb)",
                 (TENANT, OWNER, json.dumps(body)),

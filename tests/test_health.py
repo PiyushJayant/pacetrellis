@@ -5,8 +5,8 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 import main
-from productivity_intelligence import booking_api, config, console_api, identity, observability
-from productivity_intelligence.status import capabilities
+from pacetrellis import booking_api, config, console_api, identity, observability
+from pacetrellis.status import capabilities
 
 
 def test_authenticated_boot_protects_console_and_booking_routes(monkeypatch):

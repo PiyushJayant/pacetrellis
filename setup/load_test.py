@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from productivity_intelligence.analytics_contract import (  # noqa: E402
+from pacetrellis.analytics_contract import (  # noqa: E402
     EVENT_COUNTS,
     parse_scan_bytes_per_day,
     require_query_budget,

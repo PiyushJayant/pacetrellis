@@ -19,13 +19,13 @@ from typing import TextIO
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from productivity_intelligence.guardrails import (
+from pacetrellis.guardrails import (
     APPROVAL_TARGETS,
     BROWSER_ID_LIMIT,
     DESTRUCTIVE_TOOL_ID_ARGUMENT,
     TASK_STATES,
 )
-from productivity_intelligence.resource_names import image_names
+from pacetrellis.resource_names import image_names
 from setup.cloud_guard import BILLING_GATES, require_cloud_approval
 from setup.env_values import probe_max_read_latency_ms
 from setup.migration_runner import discover_migrations, migration_manifest_sha256

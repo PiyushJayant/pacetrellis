@@ -14,7 +14,7 @@ from test_memory_postgres import SAVE, command
 from test_release_postgres import OWNER, TENANT, operational_database
 from test_task_goals_postgres import http_client, key, plan, scalar, task
 
-from productivity_intelligence import (
+from pacetrellis import (
     action_api,
     analytics_tools,
     auth_session_api,
@@ -25,8 +25,8 @@ from productivity_intelligence import (
     runtime_store,
     workflows_api,
 )
-from productivity_intelligence.identity_provider import BINDING, Tokens
-from productivity_intelligence.skills import propose_task_plan
+from pacetrellis.identity_provider import BINDING, Tokens
+from pacetrellis.skills import propose_task_plan
 
 pytestmark = pytest.mark.postgres
 
@@ -45,7 +45,7 @@ def bind_tools(monkeypatch, db):
             sql = sql.replace(f"${i}", "%s")
         with lock:
             cursor = db.cursor()
-            cursor.execute("SET LOCAL ROLE productivity_app")
+            cursor.execute("SET LOCAL ROLE pacetrellis_app")
             cursor.execute(sql, tuple(params[n] for n in names))
             fields = [column[0] for column in cursor.description]
             rows = [dict(zip(fields, row, strict=True)) for row in cursor.fetchall()]
@@ -219,7 +219,7 @@ def bind_federation(monkeypatch, db):
 
     def remote(index):
         cursor = db.cursor()
-        cursor.execute("SET LOCAL ROLE productivity_analytics")
+        cursor.execute("SET LOCAL ROLE pacetrellis_analytics")
         cursor.execute(remote_queries[index])
         fields = [column[0] for column in cursor.description]
         rows = [dict(zip(fields, row, strict=True)) for row in cursor.fetchall()]
@@ -262,14 +262,14 @@ def bind_tool_runner(monkeypatch, task_id, today):
                     SimpleNamespace(name=name), {"task_id": task_id, "status": "done"}, None,
                 )
             else:
-                assert name == "get_productivity_trends"
-                data = json.loads(analytics_tools.get_productivity_trends(today, today, "day"))
+                assert name == "get_pacetrellis_trends"
+                data = json.loads(analytics_tools.get_pacetrellis_trends(today, today, "day"))
             yield Event(author="assistant", content=types.Content(
                 role="user", parts=[types.Part.from_function_response(name=name, response=data)],
             ))
 
     async def runner(self, app_name):
-        assert app_name == "productivity_intelligence"
+        assert app_name == "pacetrellis"
         return Runner()
 
     monkeypatch.setattr(AdkWebServer, "get_runner_async", runner)
@@ -277,7 +277,7 @@ def bind_tool_runner(monkeypatch, task_id, today):
 
 def test_complete_authenticated_journey_and_report_separation(monkeypatch):
 
-    from productivity_intelligence import review_api
+    from pacetrellis import review_api
 
     with operational_database() as db:
         learner = str(identity.derive_subject_id("test", "learner"))
@@ -380,7 +380,7 @@ def test_complete_authenticated_journey_and_report_separation(monkeypatch):
 
         def invoke(name, *, user=learner, headers=None, denied=False):
             result = client.post("/run", headers=headers, json={
-                "appName": "productivity_intelligence", "userId": user, "sessionId": "journey",
+                "appName": "pacetrellis", "userId": user, "sessionId": "journey",
                 "newMessage": {"role": "user", "parts": [{"text": name}]},
             })
             if denied:
@@ -412,7 +412,7 @@ def test_complete_authenticated_journey_and_report_separation(monkeypatch):
             (TENANT, learner),
         )
         db.commit()
-        report = invoke("get_productivity_trends")
+        report = invoke("get_pacetrellis_trends")
         assert report_calls == [(TENANT, learner)]
         assert report["scope"] == "own_activity" and report["reporting_timezone"] == "Asia/Kolkata"
         assert report["rows"] == [{
@@ -424,7 +424,7 @@ def test_complete_authenticated_journey_and_report_separation(monkeypatch):
         # 8. Peer and other tenant denied on every scoped endpoint.
         for bearer, tenant_id, subject in (("peer", TENANT, peer), ("other", other, learner)):
             auth = {"Authorization": f"Bearer {bearer}"}
-            private = invoke("get_productivity_trends", user=subject, headers=auth)
+            private = invoke("get_pacetrellis_trends", user=subject, headers=auth)
             assert private["rows"] == []
             assert report_calls[-1] == (tenant_id, subject)
             assert client.post(
@@ -457,7 +457,7 @@ def test_complete_authenticated_journey_and_report_separation(monkeypatch):
         assert client.post(
             book_url, json={"confirmation": "BOOK_EVENT"}, headers={"Idempotency-Key": book_key},
         ).status_code == 403
-        invoke("get_productivity_trends", denied=True)
+        invoke("get_pacetrellis_trends", denied=True)
         assert report_calls == [(TENANT, learner), (TENANT, peer), (other, learner)]
         # The original learner's captured SQL must also enforce the revocation.
         assert replay_remote(0) == []

@@ -17,7 +17,7 @@ from google.adk.runners import InMemoryRunner
 from google.genai import types
 from test_identity import _turn
 
-from productivity_intelligence import action_api, identity, runtime_store
+from pacetrellis import action_api, identity, runtime_store
 
 USER = identity.RequestIdentity(uuid4(), uuid4(), "account", "issuer", "member")
 TASK = {

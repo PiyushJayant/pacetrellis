@@ -3,7 +3,7 @@
 Keep external exporters disabled under the [release hold](RELEASE_READINESS.md). Use only synthetic signals for the [offline monitoring review](MONITORING_AND_LOAD_VALIDATION.md).
 
 The assistant and dispatch worker install a common
-[logging policy](../productivity_intelligence/observability.py) at startup.
+[logging policy](../pacetrellis/observability.py) at startup.
 JSON and plain text use the same allowlist of event names, operation labels
 and bounded numeric fields. Unknown messages become `diagnostic details withheld`.
 Unrecognized logger names become `dependency`. The formatters discard
@@ -17,7 +17,7 @@ that value with logs, compute the first 32 lowercase hexadecimal characters of
 its SHA-256 digest over UTF-8. Treat even the digest as a correlation identifier.
 Never put credentials or personal data in the header.
 
-[Runtime spans](../productivity_intelligence/runtime_tracing.py) use a fixed
+[Runtime spans](../pacetrellis/runtime_tracing.py) use a fixed
 set of operation names and suppress exception events and descriptions.
 The worker forwards only W3C trace context and the JSON content type.
 Startup sets both `ADK_CAPTURE_MESSAGE_CONTENT_IN_SPANS` and
@@ -47,7 +47,7 @@ To validate synthetic inventory offline, run `python -m setup.monitoring_contrac
 
 A live `monitoring-validate` action requires separate [operator authorization](CLOUD_AUTHORIZATION.md#operation-records). With `ENABLE_MONITORING=false`, validation fails without fetching the deployed inventory. A change requires its own `monitoring-apply` approval. Check filter scope, metric descriptors, enabled alert policies, trigger, alignment, threshold, duration, uptime endpoint and active channel references.
 
-If an alert conflicts with `Productivity Intelligence analytics instance CPU`, stop before applying changes or [tearing down resources](TEARDOWN_INVENTORY.md#failure-and-readback). Review policy IDs, ownership and the monitored instance with the operator. Resolve conflicts under separate approval. After validation passes, independently test delivery, acknowledgements and recovery on each required channel with authorization.
+If an alert conflicts with `PaceTrellis analytics instance CPU`, stop before applying changes or [tearing down resources](TEARDOWN_INVENTORY.md#failure-and-readback). Review policy IDs, ownership and the monitored instance with the operator. Resolve conflicts under separate approval. After validation passes, independently test delivery, acknowledgements and recovery on each required channel with authorization.
 
 ## Goal and dispatch measurements
 

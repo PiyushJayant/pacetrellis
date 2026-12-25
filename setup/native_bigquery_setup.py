@@ -13,7 +13,7 @@ from google.cloud import bigquery
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from productivity_intelligence.config_values import boolean  # noqa: E402
+from pacetrellis.config_values import boolean  # noqa: E402
 from setup.cloud_guard import require_cloud_approval  # noqa: E402
 from setup.env_values import required  # noqa: E402
 

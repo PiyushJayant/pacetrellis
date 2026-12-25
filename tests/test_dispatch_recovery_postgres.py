@@ -14,7 +14,7 @@ from test_dispatch_postgres import target
 from test_release_postgres import connect, operational_database
 from test_task_goals_postgres import scalar, task
 
-from productivity_intelligence import dispatch
+from pacetrellis import dispatch
 
 pytestmark = pytest.mark.postgres
 LIMIT = 4

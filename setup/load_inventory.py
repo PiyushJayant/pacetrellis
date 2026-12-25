@@ -9,7 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
 
-from productivity_intelligence.analytics_contract import EVENT_COUNTS
+from pacetrellis.analytics_contract import EVENT_COUNTS
 from setup.runtime_release import _exact_fields, _load, _require
 
 

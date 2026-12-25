@@ -37,9 +37,9 @@ def test_lifecycle_update_rejects_unknown_actions():
 
 def test_lifecycle_manages_primary_and_read_pool_once():
     assert configured_instances(
-        "productivity-instance",
-        "productivity-read-pool,productivity-instance",
-    ) == ("productivity-instance", "productivity-read-pool")
+        "pacetrellis-instance",
+        "pacetrellis-read-pool,pacetrellis-instance",
+    ) == ("pacetrellis-instance", "pacetrellis-read-pool")
 
 
 def test_lifecycle_rejects_unsafe_instance_names():

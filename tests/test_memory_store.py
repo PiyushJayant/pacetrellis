@@ -7,11 +7,11 @@ from unittest.mock import AsyncMock
 import pytest
 from google.adk.sessions import Session
 
-from productivity_intelligence import memory_store as store
-from productivity_intelligence.identity import RequestIdentity, identity_scope
+from pacetrellis import memory_store as store
+from pacetrellis.identity import RequestIdentity, identity_scope
 
 ACTOR = RequestIdentity(uuid.uuid4(), uuid.uuid4(), "test", "issuer", "member")
-USER = {"app_name": "productivity_intelligence", "user_id": str(ACTOR.subject_id)}
+USER = {"app_name": "pacetrellis", "user_id": str(ACTOR.subject_id)}
 ROW = {
     "topic": "language",
     "value": "hi",

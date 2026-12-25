@@ -11,7 +11,7 @@ Require a clean reviewed commit, a protected build, four immutable images and th
 ## Service boundaries
 
 - Use private invoker IAM in staging and production. Never authorize a request based on host, URL reconstruction or a client-supplied identity header. At the [trusted ingress](docs/IDENTITY.md), strip client-supplied invoker headers, bind the upstream to a fixed private service and preserve the separate end-user bearer. Keep invoker tokens out of browser code.
-- Protect Toolbox with Cloud Run IAM. Keep database credentials and administrative interfaces private. The worker has its own identity and a separate dispatch Toolbox image and login. That login must inherit only the required `productivity_dispatch` grants. Keep the worker and both triggers disabled until service-to-service and application-role SQL denials are verified.
+- Protect Toolbox with Cloud Run IAM. Keep database credentials and administrative interfaces private. The worker has its own identity and a separate dispatch Toolbox image and login. That login must inherit only the required `pacetrellis_dispatch` grants. Keep the worker and both triggers disabled until service-to-service and application-role SQL denials are verified.
 - Require owner decisions for authenticated task status changes and deletion of tasks, notes and calendar entries. Proposals expire after five minutes. Recheck the target on approval. A rewrite may invalidate a proposal even if visible text is unchanged. Invalidate pending approvals during recovery.
 
 ## Provider and session boundaries

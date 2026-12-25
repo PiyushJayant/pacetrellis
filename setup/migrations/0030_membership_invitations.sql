@@ -15,7 +15,7 @@ CREATE TABLE public.membership_invitations (
   UNIQUE(tenant_id, target),
   FOREIGN KEY (tenant_id,actor) REFERENCES tenant_memberships ON DELETE CASCADE
 );
-REVOKE ALL ON public.membership_invitations FROM PUBLIC, productivity_app;
+REVOKE ALL ON public.membership_invitations FROM PUBLIC, pacetrellis_app;
 CREATE INDEX membership_invitation_expiry ON public.membership_invitations(expires_at);
 
 CREATE FUNCTION public.rotate_membership_claim() RETURNS trigger
@@ -49,7 +49,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp A
     JOIN tenant_memberships m ON m.tenant_id=t AND m.subject_id=u
 $$;
 REVOKE ALL ON FUNCTION public.authorize_session(uuid,uuid,text,text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.authorize_session(uuid,uuid,text,text) TO productivity_app;
+GRANT EXECUTE ON FUNCTION public.authorize_session(uuid,uuid,text,text) TO pacetrellis_app;
 
 -- Never keep a database transaction open during identity-provider I/O.
 -- Prepare returns a plan, accept repeats all checks after claim verification.
@@ -122,4 +122,4 @@ BEGIN
 END
 $$;
 REVOKE ALL ON FUNCTION public.invitation_command(text,jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.invitation_command(text,jsonb) TO productivity_app;
+GRANT EXECUTE ON FUNCTION public.invitation_command(text,jsonb) TO pacetrellis_app;

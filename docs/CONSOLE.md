@@ -1,7 +1,7 @@
 # Console and user journey
 
-The [console](../productivity_intelligence/console/index.html) at `/console`
-uses [same-origin requests](../productivity_intelligence/console/console.js).
+The [console](../pacetrellis/console/index.html) at `/console`
+uses [same-origin requests](../pacetrellis/console/console.js).
 Keep production ingress closed under the [release hold](RELEASE_READINESS.md). The [identity guide](IDENTITY.md)
 describes sign-in, invitations and the separate service and user credentials.
 

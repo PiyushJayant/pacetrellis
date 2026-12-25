@@ -8,8 +8,8 @@ from uuid import uuid4
 import pytest
 from test_preference_retrieval import root
 
-from productivity_intelligence import review_api as api
-from productivity_intelligence.identity import RequestIdentity, identity_scope
+from pacetrellis import review_api as api
+from pacetrellis.identity import RequestIdentity, identity_scope
 
 OWNER = RequestIdentity(uuid4(), uuid4(), "owner", "issuer", "owner")
 GOAL, REVIEW, LEASE, KEY = (str(uuid4()) for _ in range(4))

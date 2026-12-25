@@ -11,8 +11,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from test_preference_retrieval import root
 
-from productivity_intelligence import context_api as api
-from productivity_intelligence.identity import RequestIdentity, identity_scope
+from pacetrellis import context_api as api
+from pacetrellis.identity import RequestIdentity, identity_scope
 
 USER = RequestIdentity(uuid4(), uuid4(), "subject", "issuer", "member")
 PATH = "/api/context/search"

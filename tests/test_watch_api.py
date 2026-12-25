@@ -5,8 +5,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from productivity_intelligence import watch_api as watch
-from productivity_intelligence.identity import RequestIdentity, identity_scope
+from pacetrellis import watch_api as watch
+from pacetrellis.identity import RequestIdentity, identity_scope
 
 USER = RequestIdentity(uuid4(), uuid4(), "subject", "issuer", "member")
 BASE = "/api/watches"

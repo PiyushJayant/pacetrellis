@@ -40,7 +40,7 @@ CREATE UNIQUE INDEX dispatch_one_pending ON dispatch_jobs(goal_id) WHERE state='
 CREATE INDEX dispatch_due ON dispatch_jobs(available_at) WHERE state='queued';
 CREATE INDEX dispatch_history ON dispatch_jobs(goal_id,created_at);
 CREATE INDEX goal_scanner ON task_goals(next_check_at) WHERE state='active';
-REVOKE ALL ON task_wakeups,dispatch_jobs FROM PUBLIC,productivity_app;
+REVOKE ALL ON task_wakeups,dispatch_jobs FROM PUBLIC,pacetrellis_app;
 
 CREATE FUNCTION dispatch_command(op text,p jsonb) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
@@ -178,4 +178,4 @@ EXCEPTION WHEN invalid_text_representation OR numeric_value_out_of_range THEN RE
 END
 $$;
 REVOKE ALL ON FUNCTION dispatch_command(text,jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION dispatch_command(text,jsonb) TO productivity_app;
+GRANT EXECUTE ON FUNCTION dispatch_command(text,jsonb) TO pacetrellis_app;

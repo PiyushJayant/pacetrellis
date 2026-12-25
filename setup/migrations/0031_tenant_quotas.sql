@@ -29,7 +29,7 @@ CREATE TABLE public.quota_receipts (
 );
 CREATE INDEX quota_receipts_expiry ON public.quota_receipts(tenant_id,day_utc);
 REVOKE ALL ON public.tenant_quotas, public.quota_days, public.quota_receipts
-  FROM PUBLIC, productivity_app;
+  FROM PUBLIC, pacetrellis_app;
 
 CREATE FUNCTION public.quota_command(t uuid,u uuid,op text,p jsonb) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
@@ -116,4 +116,4 @@ EXCEPTION WHEN data_exception THEN RETURN invalid;
 END
 $$;
 REVOKE ALL ON FUNCTION public.quota_command(uuid,uuid,text,jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.quota_command(uuid,uuid,text,jsonb) TO productivity_app;
+GRANT EXECUTE ON FUNCTION public.quota_command(uuid,uuid,text,jsonb) TO pacetrellis_app;

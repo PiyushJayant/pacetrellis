@@ -29,7 +29,7 @@ def cursor(database):
 
 
 def command(cursor, operation, **body):
-    cursor.execute("SET LOCAL ROLE productivity_app")
+    cursor.execute("SET LOCAL ROLE pacetrellis_app")
     cursor.execute(
         "SELECT task_goal_command(%s, %s, %s, %s::jsonb)::text",
         (TENANT, OWNER, operation, json.dumps(body)),

@@ -11,7 +11,7 @@ ALTER TABLE create_receipts
   );
 
 ALTER FUNCTION create_command(uuid,uuid,text,jsonb) RENAME TO create_one;
-REVOKE ALL ON FUNCTION create_one(uuid,uuid,text,jsonb) FROM PUBLIC, productivity_app;
+REVOKE ALL ON FUNCTION create_one(uuid,uuid,text,jsonb) FROM PUBLIC, pacetrellis_app;
 
 CREATE FUNCTION create_command(t uuid,u uuid,op text,p jsonb) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
@@ -69,4 +69,4 @@ EXCEPTION WHEN data_exception THEN RETURN invalid;
 END
 $$;
 REVOKE ALL ON FUNCTION create_command(uuid,uuid,text,jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION create_command(uuid,uuid,text,jsonb) TO productivity_app;
+GRANT EXECUTE ON FUNCTION create_command(uuid,uuid,text,jsonb) TO pacetrellis_app;

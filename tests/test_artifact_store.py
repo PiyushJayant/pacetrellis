@@ -9,11 +9,11 @@ import pytest
 from google.adk.errors.input_validation_error import InputValidationError
 from google.genai import types
 
-from productivity_intelligence import artifact_store as store
-from productivity_intelligence.identity import RequestIdentity, identity_scope
+from pacetrellis import artifact_store as store
+from pacetrellis.identity import RequestIdentity, identity_scope
 
 ACTOR = RequestIdentity(uuid.uuid4(), uuid.uuid4(), "test", "issuer", "member")
-USER = {"app_name": "productivity_intelligence", "user_id": str(ACTOR.subject_id)}
+USER = {"app_name": "pacetrellis", "user_id": str(ACTOR.subject_id)}
 FILE = dict(USER, session_id="learning-1", filename="lesson.txt")
 
 

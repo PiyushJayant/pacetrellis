@@ -2,7 +2,7 @@
 
 Keep `ENABLE_SCHEDULED_PRIVACY=false` under the [release hold](RELEASE_READINESS.md).
 The [privacy job](../setup/privacy_job.py) uses its dedicated
-`productivity_privacy` role. Its [maintenance functions](../setup/migrations/0033_privacy_maintenance.sql)
+`pacetrellis_privacy` role. Its [maintenance functions](../setup/migrations/0033_privacy_maintenance.sql)
 must be present before the worker is eligible to run.
 
 ## Reconfirming an erasure
@@ -78,7 +78,7 @@ before resubmitting it.
 
 ## Subject tokens and secret versions
 
-[Tokenization](../productivity_intelligence/tokenization.py) computes HMAC-SHA256
+[Tokenization](../pacetrellis/tokenization.py) computes HMAC-SHA256
 with `PSEUDONYMIZATION_KEY` over UTF-8 `tenant:v1:{tenant_id}` or
 `subject:v1:{tenant_id}:{subject_id}`. Each result is 64 lowercase hex characters.
 Including the tenant in the subject input scopes the identifier to that tenant.

@@ -24,7 +24,7 @@ CREATE TABLE review_observations (
   specialist text CHECK(specialist IN ('tasks','calendar')),
   facts jsonb NOT NULL, PRIMARY KEY(review_id,attempt,specialist)
 );
-REVOKE ALL ON goal_reviews,review_observations FROM PUBLIC,productivity_app,productivity_dispatch;
+REVOKE ALL ON goal_reviews,review_observations FROM PUBLIC,pacetrellis_app,pacetrellis_dispatch;
 
 -- Use a fixed reference instant for both parallel observations and the join.
 -- Calendar wall times follow the user's confirmed zone or UTC.
@@ -181,4 +181,4 @@ EXCEPTION WHEN data_exception THEN RETURN invalid;
 END
 $$;
 REVOKE ALL ON FUNCTION review_command(uuid,uuid,text,jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION review_command(uuid,uuid,text,jsonb) TO productivity_app;
+GRANT EXECUTE ON FUNCTION review_command(uuid,uuid,text,jsonb) TO pacetrellis_app;

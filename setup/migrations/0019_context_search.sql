@@ -9,7 +9,7 @@ LANGUAGE sql IMMUTABLE STRICT SET search_path=pg_catalog,public,pg_temp AS $$
 $$;
 REVOKE ALL ON FUNCTION context_terms(text,text,text) FROM PUBLIC;
 -- The expression index is maintained by the notes writer as well as the owner.
-GRANT EXECUTE ON FUNCTION context_terms(text,text,text) TO productivity_app;
+GRANT EXECUTE ON FUNCTION context_terms(text,text,text) TO pacetrellis_app;
 CREATE INDEX notes_context_lexical ON notes USING gin(context_terms(title,tags,content));
 
 CREATE FUNCTION context_similarity(a vector,b vector) RETURNS double precision
@@ -73,4 +73,4 @@ BEGIN
 END
 $$;
 REVOKE ALL ON FUNCTION context_command(uuid,uuid,text,jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION context_command(uuid,uuid,text,jsonb) TO productivity_app;
+GRANT EXECUTE ON FUNCTION context_command(uuid,uuid,text,jsonb) TO pacetrellis_app;

@@ -9,14 +9,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from productivity_intelligence.resource_names import QUEUE_ID, SERVICE_ID
+from pacetrellis.resource_names import QUEUE_ID, SERVICE_ID
 from setup.monitoring_contract import ObservabilityContract, from_environment
 
 _SERVICE = re.compile(SERVICE_ID)
 _BACKLOG = {
     "oldest_pending_seconds", "expired_goal_leases", "expired_workflow_leases",
 }
-_BACKLOG_LOGGER = "productivity.dispatch.backlog"
+_BACKLOG_LOGGER = "pacetrellis.dispatch.backlog"
 
 
 def backlog_event(snapshot: dict, service: str, queue: str, region: str) -> dict:
@@ -93,11 +93,11 @@ def manifest(
     # Queue age can continue rising without attempts. Pair measured delay with
     # sustained depth, then use a separate aggregate snapshot for durable jobs.
     alerts = {
-        "Productivity Intelligence sustained dispatch queue": {
+        "PaceTrellis sustained dispatch queue": {
             "selector": f'{tasks} AND metric.type="{prefix}depth"',
             "threshold": 0, "align": "MIN", "reduce": "MAX", "duration": "300s",
         },
-        "Productivity Intelligence dispatch delay": {
+        "PaceTrellis dispatch delay": {
             "selector": f'{tasks} AND metric.type="{prefix}task_attempt_delays"',
             "threshold": 300_000, "align": "PERCENTILE_95", "reduce": "MAX", "duration": "0s",
         },
@@ -115,9 +115,9 @@ def manifest(
 
     def logged(
         title: str, suffix: str, selector: str, field: str = "", *,
-        source: str = service, logger: str = "productivity_intelligence.dispatch",
+        source: str = service, logger: str = "pacetrellis.dispatch",
     ) -> None:
-        name = f"productivity_{source.replace('-', '_')}_{suffix}"
+        name = f"pacetrellis_{source.replace('-', '_')}_{suffix}"
         scope = run_scope(source)
         if field:
             selector += f" AND jsonPayload.{field}:*"
@@ -160,7 +160,7 @@ def manifest(
             ("expired_leases", "expired lease backlog",
              "(jsonPayload.expired_goal_leases>0 OR jsonPayload.expired_workflow_leases>0)"),
         ):
-            name = f"productivity_{service.replace('-', '_')}_{suffix}"
+            name = f"pacetrellis_{service.replace('-', '_')}_{suffix}"
             scope = 'resource.type="global"'
             log_metrics.append({
                 "name": name, "description": title,
@@ -172,7 +172,7 @@ def manifest(
             })
             metric = "logging.googleapis.com/user/" + name
             chart(title.capitalize() + " per second", scope, metric, "RATE", "SUM")
-            alerts["Productivity Intelligence " + title] = {
+            alerts["PaceTrellis " + title] = {
                 "selector": f'{scope} AND metric.type="{metric}"',
                 "threshold": 0, "align": "RATE", "reduce": "SUM", "duration": "0s",
             }
@@ -215,7 +215,7 @@ def manifest(
                 'jsonPayload.message="model response completed"',
                 "tool_calls",
                 source=assistant_service,
-                logger="productivity.model",
+                logger="pacetrellis.model",
             )
             for reason, label in (("tool_calls", "tool cap"), ("repeated_read", "repeated read")):
                 logged(
@@ -224,7 +224,7 @@ def manifest(
                     'severity>=WARNING AND jsonPayload.message="tool budget exhausted" '
                     f'AND jsonPayload.budget_limit="{reason}"',
                     source=assistant_service,
-                    logger="productivity.model",
+                    logger="pacetrellis.model",
                 )
 
     return {

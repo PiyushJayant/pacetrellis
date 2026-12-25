@@ -28,7 +28,7 @@ def test_offline_command_is_inert_and_ignores_environment(monkeypatch, capsys):
     service = result["service"]
     assert not service["allow_unauthenticated"] and service["min_instances"] == 0
     assert service["args"][:3] == [
-        "productivity_intelligence.dispatch:app", "--app-dir", "/app/agents",
+        "pacetrellis.dispatch:app", "--app-dir", "/app/agents",
     ]
     env = service["environment_overrides"]
     assert env["ENABLE_WORKFLOW_DISPATCH"] == "false" and env["DISPATCH_QUEUE"] == "workflow"
@@ -37,7 +37,7 @@ def test_offline_command_is_inert_and_ignores_environment(monkeypatch, capsys):
     assert private["service_account"] != service["service_account"]
     assert not private["allow_unauthenticated"] and private["min_instances"] == 0
     assert private["dockerfile"] == "Dockerfile.dispatch-toolbox"
-    assert private["database"]["group"] == "productivity_dispatch"
+    assert private["database"]["group"] == "pacetrellis_dispatch"
     assert private["database"]["password_runtime_setting"] == "DISPATCH_DB_PASSWORD"
     assert private["database"]["password_secret_id_setting"] == "DISPATCH_DB_SECRET"
     assert private["url"] == env["TOOLBOX_URL"]

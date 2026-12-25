@@ -8,10 +8,10 @@ Follow the [telemetry policy](TELEMETRY.md) before enabling an exporter or chang
 
 | Signal area | Signals to inspect | Independent check during authorized live validation |
 |---|---|---|
-| Readiness & startup | `productivity_startup_failures` (`STARTUP TCP probe failed`) across assistant, Toolbox, and optional worker ([monitoring_spec.py](../setup/monitoring_spec.py)). | Verify alert delivery, acknowledgement and recovery. |
+| Readiness & startup | `pacetrellis_startup_failures` (`STARTUP TCP probe failed`) across assistant, Toolbox, and optional worker ([monitoring_spec.py](../setup/monitoring_spec.py)). | Verify alert delivery, acknowledgement and recovery. |
 | Latency & 5xx | `p95 latency` (`run.googleapis.com/request_latencies`) and `5xx rate` (`run.googleapis.com/request_count`, `5xx`). | Verify scope and distribution alignment. |
-| Authorization | `productivity_toolbox_authorization_failures` (Toolbox `401`/`403`). | Trigger controlled denials in both directions. |
-| Query & MCP failures | `productivity_bigquery_errors` and `productivity_mcp_failures` checked against emitted log formats ([test_monitoring_render.py](../tests/test_monitoring_render.py)). | Verify log ingestion and alert routing. |
+| Authorization | `pacetrellis_toolbox_authorization_failures` (Toolbox `401`/`403`). | Trigger controlled denials in both directions. |
+| Query & MCP failures | `pacetrellis_bigquery_errors` and `pacetrellis_mcp_failures` checked against emitted log formats ([test_monitoring_render.py](../tests/test_monitoring_render.py)). | Verify log ingestion and alert routing. |
 | Database saturation | `AlloyDB connections` (`total_connections`) and `analytics instance CPU` (`maximum_utilization`). | Check both instance identities and measurement units. The analytics target is the read pool when enabled and the primary instance otherwise. |
 | Worker & dispatch | Alert on sustained positive queue depth and excessive delivery delay. A read-only [SQL snapshot](../setup/runtime_metrics.sql) measures queue age and expired goal/workflow leases. | Use `python -m setup.monitoring_render --service NAME --queue QUEUE --region REGION --backlog-snapshot FILE` on the numeric dispatch backlog column. A separately approved global-resource log ingestion path is required for snapshot alerts. The formatter does not upload. |
 | Quota stops & privacy jobs | Policies select structured tenant quota, unavailable quota and model budget denials, plus failed Cloud Run privacy job executions. | Verify delivery and recovery separately. |

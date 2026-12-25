@@ -13,7 +13,7 @@ RULE = {"source": "task", "confirmation": "SUBSCRIBE", "timezone": "UTC", "muted
 
 
 def invoke(db, op, args=None, owner=OWNER, tenant=TENANT):
-    db.cursor().execute("SET LOCAL ROLE productivity_app")
+    db.cursor().execute("SET LOCAL ROLE pacetrellis_app")
     result = scalar(
         db,
         "SELECT watch_command(%s,%s,%s,%s::jsonb)",
@@ -109,7 +109,7 @@ def test_tenant_and_worker_permissions_and_revoke_cleanup(db):
     complete(db, owner=member)
     assert invoke(db, "list", tenant=key()) == {"error": "forbidden"}
     assert invoke(db, "list") == {"subscriptions": []}
-    db.cursor().execute("SET LOCAL ROLE productivity_app")
+    db.cursor().execute("SET LOCAL ROLE pacetrellis_app")
     with pytest.raises(pg8000.dbapi.DatabaseError):
         scalar(db, "SELECT process_watches(10)")
     db.rollback()

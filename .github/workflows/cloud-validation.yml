@@ -179,7 +179,7 @@ jobs:
           readonly CI_LOOKUP_TOKEN ACTION BUILD_RUN_ID
           [[ "$ACTION" != runtime-probe || "$PRIVATE_PROBE_READY" == true ]]
           [[ "$CLOUD_APPROVAL_SHA256" =~ ^[0-9a-f]{64}$ ]]
-          store=/etc/productivity-intelligence/approvals
+          store=/etc/pacetrellis/approvals
           sudo install -d -o root -g root -m 755 "$store"
           check_hosted_release=false
           if [[ -n "$REQUEST" ]]; then
@@ -188,11 +188,11 @@ jobs:
               '.schema == "operation/sole-v1" and .request_sha256 == $digest' >/dev/null
             printf 'CLOUD_REQUEST_SHA256=%s\n' "$request_digest" >> "$GITHUB_ENV"
             printf %s "$REQUEST" | sudo install -o root -g "$(id -gn)" -m 440 /dev/stdin "$store/$request_digest.json"
-            sudo install -d -o root -g root -m 755 /var/lib/productivity-intelligence
-            permits=/var/lib/productivity-intelligence/permits
+            sudo install -d -o root -g root -m 755 /var/lib/pacetrellis
+            permits=/var/lib/pacetrellis/permits
             sudo install -d -o root -g "$(id -gn)" -m 770 "$permits"
             printf %s "$request_digest" | sudo install -o root -g "$(id -gn)" -m 440 /dev/stdin "$permits/$request_digest"
-            sudo install -d -o "$(id -u)" -g "$(id -g)" -m 700 /var/lib/productivity-intelligence/operations
+            sudo install -d -o "$(id -u)" -g "$(id -g)" -m 700 /var/lib/pacetrellis/operations
             case "$ACTION" in
               build|migrate|deploy|verify) check_hosted_release=true ;;
             esac
@@ -320,10 +320,10 @@ jobs:
             rmdir /tmp/reviewed-load
           fi
           if [[ "${CLOUD_APPROVAL_SHA256:-}" =~ ^[0-9a-f]{64}$ ]]; then
-            sudo rm -f -- "/etc/productivity-intelligence/approvals/$CLOUD_APPROVAL_SHA256.json"
+            sudo rm -f -- "/etc/pacetrellis/approvals/$CLOUD_APPROVAL_SHA256.json"
           fi
           if [[ "${CLOUD_REQUEST_SHA256:-}" =~ ^[0-9a-f]{64}$ ]]; then
-            sudo rm -f -- "/etc/productivity-intelligence/approvals/$CLOUD_REQUEST_SHA256.json"
-            sudo rm -f -- "/var/lib/productivity-intelligence/permits/$CLOUD_REQUEST_SHA256"
+            sudo rm -f -- "/etc/pacetrellis/approvals/$CLOUD_REQUEST_SHA256.json"
+            sudo rm -f -- "/var/lib/pacetrellis/permits/$CLOUD_REQUEST_SHA256"
           fi
           rm -f -- "$RUNNER_TEMP/probe.json" "$RUNNER_TEMP/approved-rollout/"{baseline,change,probe,restore,load,cleanup}.json

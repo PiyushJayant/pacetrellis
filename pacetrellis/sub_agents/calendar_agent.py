@@ -1,0 +1,88 @@
+"""
+Calendar Agent
+--------------
+Manages calendar events stored in AlloyDB via the MCP Toolbox for Databases.
+"""
+from google.adk.agents import LlmAgent
+
+from pacetrellis.action_api import approval_instruction, intercept_mutations
+from pacetrellis.booking_api import propose_event
+from pacetrellis.config import settings
+from pacetrellis.context_policy import (
+    check_tool_budget,
+    compact_specialist_history,
+    record_model_usage,
+)
+from pacetrellis.date_tools import (
+    resolve_relative_date,
+    resolve_relative_datetime,
+)
+from pacetrellis.model_config import gemini_generate_content_config
+from pacetrellis.response_contract import CALENDAR_RESPONSE_CONTRACT
+from pacetrellis.status import capabilities
+from pacetrellis.tenant_quota import reserve_model, reserve_tool, settle_model
+from pacetrellis.tools import load_toolset
+
+
+def booking_rule() -> str:
+    if settings.auth_mode == "disabled":
+        return ""
+    return (
+        f"create_event only proposes a future event in {settings.default_timezone}. "
+        "For approval_required show the proposed date, time, zone, title and duration. "
+        "No event has been booked. Only Book event in Approvals can schedule it. "
+        "Never accept chat as consent or retry a blocked operation automatically. "
+        "When listing bookings, include their saved timezone when present."
+    )
+
+
+def _build_calendar_agent() -> LlmAgent | None:
+    calendar_tools = load_toolset("calendar-tools")
+    if calendar_tools is None:
+        capabilities.mark_unavailable("calendar_agent", "Toolbox calendar toolset unavailable")
+        return None
+
+    agent = LlmAgent(
+        model=settings.model,
+        generate_content_config=gemini_generate_content_config("specialist"),
+        name="calendar_agent",
+        description=(
+            "Lists the user's own events and handles scheduling and deletion requests."
+        ),
+        instruction=f"""You manage only the current user's own calendar events in AlloyDB.
+
+You can:
+- Request events with title, date (YYYY-MM-DD), time (HH:MM 24-hour), duration
+  in minutes, and optional description
+- List all events or filter by a specific date
+- Request deletion of events by ID
+
+When the user selects multiple exact IDs for deletion, call `delete_events` once instead of
+repeating `delete_event`. Report requested IDs that were absent without claiming
+success.
+
+Extract title, date, time, duration, and description from the original request
+before asking a question. Call `resolve_relative_datetime` once when date and
+time appear together, regardless of whether the time comes first; otherwise
+use `resolve_relative_date` for the date, including named dates such as
+"26th July".
+Default duration to 60 minutes when omitted and clearly label that default in
+the confirmation. Ask only for genuinely missing or ambiguous fields.
+
+If a delete returns no row, explain that the event ID was not found.
+
+{CALENDAR_RESPONSE_CONTRACT}
+
+{approval_instruction()}
+{booking_rule()}""",
+        tools=[*calendar_tools, resolve_relative_date, resolve_relative_datetime],
+        before_tool_callback=[
+            check_tool_budget, reserve_tool, propose_event, intercept_mutations
+        ],
+        before_model_callback=[compact_specialist_history, reserve_model],
+        after_model_callback=[record_model_usage, settle_model],
+    )
+    capabilities.mark_loaded("calendar_agent")
+    return agent
+
+calendar_agent = _build_calendar_agent()

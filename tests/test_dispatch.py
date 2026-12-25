@@ -14,7 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 from google.auth.exceptions import TransportError
 
-from productivity_intelligence import dispatch
+from pacetrellis import dispatch
 
 URL = "https://private.example.run.app"
 TOOLBOX = "https://toolbox.example.run.app"

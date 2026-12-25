@@ -15,7 +15,7 @@ from test_learning_journey_postgres import bind_tools
 from test_release_postgres import OWNER, TENANT, connect, operational_database
 from test_task_goals_postgres import key, scalar
 
-from productivity_intelligence import action_api, identity
+from pacetrellis import action_api, identity
 
 pytestmark = pytest.mark.postgres
 BATCH = [
@@ -38,7 +38,7 @@ def test_batch_rollback_replay_and_single_key_namespace():
         missing = dict(request, subject_token=None)
         assert command(db, missing, "create_batch") == {"error": "invalid"}
         assert not scalar(
-            db, "SELECT has_function_privilege('productivity_app',"
+            db, "SELECT has_function_privilege('pacetrellis_app',"
             "'create_one(uuid,uuid,text,jsonb)','EXECUTE')",
         )
         assert [r["operation"] for r in first["items"]] == [x["operation"] for x in BATCH]
@@ -180,7 +180,7 @@ def test_batch_receipt_expiry_retains_source_records():
         cursor.execute(
             "UPDATE create_receipts SET created_at=now()-interval '719 hours 59 minutes'"
         )
-        cursor.execute("SET LOCAL ROLE productivity_privacy")
+        cursor.execute("SET LOCAL ROLE pacetrellis_privacy")
         cursor.execute("SELECT purge_expired_state(100)")
         db.commit()
         assert scalar(db, "SELECT count(*) FROM create_receipts") == 1
@@ -189,7 +189,7 @@ def test_batch_receipt_expiry_retains_source_records():
         cursor.execute(
             "UPDATE create_receipts SET created_at=now()-interval '720 hours 1 minute'"
         )
-        cursor.execute("SET LOCAL ROLE productivity_privacy")
+        cursor.execute("SET LOCAL ROLE pacetrellis_privacy")
         cursor.execute("SELECT purge_expired_state(100)")
         db.commit()
         assert scalar(db, "SELECT count(*) FROM create_receipts") == 0

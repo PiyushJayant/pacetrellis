@@ -4,7 +4,7 @@ A signed-in member selects one to 32 existing tasks they created in the current 
 
 For example, a learner can select the tasks for a lesson and quiz, record the lesson as done, and check the goal. The next checkpoint shows one of two done. A second check with no new facts adds no message. Finishing the quiz closes the goal on the next check. Refreshing a closed goal reads the existing result.
 
-The [goal router](../productivity_intelligence/task_goals_api.py) is present only when `AUTH_MODE=identity_platform` and `APP_MODE=full`. It accepts bearer tokens through the [authentication middleware](IDENTITY.md). Authentication, database role, active subject, tenant and task ownership are independent checks. Viewers cannot use the workflow. The API rejects extra input fields including client-supplied tenant and owner IDs. Use synthetic data for local validation.
+The [goal router](../pacetrellis/task_goals_api.py) is present only when `AUTH_MODE=identity_platform` and `APP_MODE=full`. It accepts bearer tokens through the [authentication middleware](IDENTITY.md). Authentication, database role, active subject, tenant and task ownership are independent checks. Viewers cannot use the workflow. The API rejects extra input fields including client-supplied tenant and owner IDs. Use synthetic data for local validation.
 
 ## Interfaces
 
@@ -57,8 +57,8 @@ The response retains both original fields for existing clients. Send
 
 ## Launching a workflow
 
-The [skills catalog](../productivity_intelligence/skills_api.py) and
-[workflow API](../productivity_intelligence/workflows_api.py) require explicit
+The [skills catalog](../pacetrellis/skills_api.py) and
+[workflow API](../pacetrellis/workflows_api.py) require explicit
 user action. Send a fresh UUID `Idempotency-Key` for each launch, workflow
 creation or retry command. Reuse the same key on an identical retransmission.
 
@@ -169,7 +169,7 @@ task mutation capability.
 Keep dispatch off under the [release hold](RELEASE_READINESS.md). In an authorized
 window, require the complete migration manifest and digest-pinned application
 and Toolbox images. Use distinct private origins for the worker and both
-Toolboxes. The worker entry point is `uvicorn productivity_intelligence.dispatch:app --app-dir /app/agents --host 0.0.0.0 --port 8080`.
+Toolboxes. The worker entry point is `uvicorn pacetrellis.dispatch:app --app-dir /app/agents --host 0.0.0.0 --port 8080`.
 Use the reviewed settings and pinned secret references with the worker-only
 overrides from the renderer. Set both `TOOLBOX_URL` and `TOOLBOX_AUDIENCE` to
 the dispatch Toolbox origin. Require zero minimum instances, at most two
@@ -183,11 +183,11 @@ worker instances and a 120-second worker timeout.
 | `workflow-work` | Tasks OIDC identity for `POST /internal/work` only. |
 
 Require the dedicated `DISPATCH_DB_USER` login to inherit only the non-login
-`productivity_dispatch` group with schema usage and execution of
+`pacetrellis_dispatch` group with schema usage and execution of
 `dispatch_command`. Deny superuser, database creation, role creation and
 replication privileges. Verify [SQL isolation](../setup/migrations/0016_dispatch_isolation.sql)
 in both directions. Deny cross-Toolbox invocation and anonymous access.
-[The worker](../productivity_intelligence/dispatch.py) requires the worker
+[The worker](../pacetrellis/dispatch.py) requires the worker
 origin as audience. Swapped callers, missing, expired or wrong-audience
 tokens must fail before any operation.
 

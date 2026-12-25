@@ -22,9 +22,9 @@ def approved_migration_job(monkeypatch):
 
 
 def test_database_identifier_is_strictly_validated():
-    assert quote_identifier("productivity_platform") == '"productivity_platform"'
+    assert quote_identifier("pacetrellis") == '"pacetrellis"'
 
-    for invalid in ("Productivity", "productivity-platform", "postgres; DROP DATABASE postgres"):
+    for invalid in ("PaceTrellis", "pacetrellis-db", "postgres; DROP DATABASE postgres"):
         with pytest.raises(ValueError, match="ALLOYDB_DATABASE"):
             quote_identifier(invalid)
 
@@ -63,7 +63,7 @@ def test_fresh_embedding_endpoint_covers_grant_reads_writes_and_seed():
     migrations = migrate.discover_migrations(Path("setup"))
     rendered = [migrate.bind_note_endpoint(m.sql) for m in migrations]
     sql = "\n".join(rendered).replace("__EMBEDDING_MODEL__", "gemini-embedding-2")
-    assert "GRANT EXECUTE ON FUNCTION google_ml.text_embedding TO productivity_app" in sql
+    assert "GRANT EXECUTE ON FUNCTION google_ml.text_embedding TO pacetrellis_app" in sql
     assert sql.count("google_ml.text_embedding('gemini-embedding-2',") == 2
     assert "google_ml.embedding(" not in sql
     assert "google_ml.text_embedding(" in Path("setup/seed_demo.sql").read_text(encoding="utf8")
@@ -144,8 +144,8 @@ def test_only_emit_verified_evidence_after_postchecks(
         assert not any("PASSWORD" in c.args[0] for c in cursor.execute.call_args_list)
     assert "pg_advisory_lock" in cursor.execute.call_args_list[0].args[0]
     statements = [item.args[0] for item in cursor.execute.call_args_list]
-    assert 'CREATE ROLE "productivity_dispatch" NOLOGIN' in statements
-    assert not any('ALTER ROLE "productivity_dispatch"' in sql for sql in statements)
+    assert 'CREATE ROLE "pacetrellis_dispatch" NOLOGIN' in statements
+    assert not any('ALTER ROLE "pacetrellis_dispatch"' in sql for sql in statements)
     connection.close.assert_called_once()
     connector.close.assert_called_once()
 
@@ -154,7 +154,7 @@ def test_only_emit_verified_evidence_after_postchecks(
 def test_only_new_logins_receive_credentials(monkeypatch, migration_settings, new_login):
     connector = MagicMock()
     cursor = connector.connect.return_value.cursor.return_value
-    roles = ("app", "analytics", "privacy", "cdc", "productivity_dispatch")
+    roles = ("app", "analytics", "privacy", "cdc", "pacetrellis_dispatch")
     existing = [None if role == new_login else [1] for role in roles]
     cursor.fetchone.side_effect = [None, *existing, None, [3072]]
     monkeypatch.setattr(migrate, "Connector", lambda: connector)
@@ -185,7 +185,7 @@ def test_overlapping_database_logins_stop_before_connection(monkeypatch, migrati
 )
 def test_dispatch_group_is_reserved_and_cannot_become_a_login(monkeypatch, setting):
     monkeypatch.setattr(
-        migrate, "required", lambda key: "productivity_dispatch" if key == setting else "test"
+        migrate, "required", lambda key: "pacetrellis_dispatch" if key == setting else "test"
     )
     connector = MagicMock()
     monkeypatch.setattr(migrate, "Connector", connector)
@@ -206,7 +206,7 @@ def populated_install(monkeypatch, migration_settings):
                       "LANGUAGE sql")
         admin.execute("SET fixture.note_width = '3072'")
         for role in ("app", "analytics", "privacy", "cdc"):
-            migration_settings[f"{role.upper()}_DB_USER"] = f"productivity_{role}"
+            migration_settings[f"{role.upper()}_DB_USER"] = f"pacetrellis_{role}"
         migration_settings["SEED_DEMO"] = "true"
         raw = database.cursor()
         statements = []
@@ -241,7 +241,7 @@ def test_replay_keeps_passwords_login_states_and_grants(populated_install, migra
 
     def snapshot():
         admin.execute("SELECT rolname, rolcanlogin, rolpassword FROM pg_authid "
-                      "WHERE rolname LIKE 'productivity_%' ORDER BY rolname")
+                      "WHERE rolname LIKE 'pacetrellis_%' ORDER BY rolname")
         roles = admin.fetchall()
         admin.execute("SELECT oid, proacl::text FROM pg_proc WHERE pronamespace IN "
                       "('public'::regnamespace, 'google_ml'::regnamespace) ORDER BY oid")
@@ -251,14 +251,14 @@ def test_replay_keeps_passwords_login_states_and_grants(populated_install, migra
         return roles, grants, admin.fetchall()
 
     for role in ("app", "analytics", "privacy", "cdc"):
-        admin.execute(f"ALTER ROLE productivity_{role} LOGIN PASSWORD 'synthetic-{role}'")
+        admin.execute(f"ALTER ROLE pacetrellis_{role} LOGIN PASSWORD 'synthetic-{role}'")
         migration_settings[f"{role.upper()}_DB_PASSWORD"] = "different-secret-version"
     for role in ("app", "analytics", "privacy", "cdc"):
-        admin.execute(f"ALTER ROLE productivity_{role} NOLOGIN")
+        admin.execute(f"ALTER ROLE pacetrellis_{role} NOLOGIN")
         before = snapshot()
         migrate.main()
         assert snapshot() == before
-        admin.execute(f"ALTER ROLE productivity_{role} LOGIN")
+        admin.execute(f"ALTER ROLE pacetrellis_{role} LOGIN")
     assert not any("PASSWORD" in sql or "LOGIN" in sql for sql in statements)
 
 
@@ -268,16 +268,16 @@ def test_incompatible_populated_install_stops_before_role_changes(populated_inst
     incompatible = [
         "SET fixture.note_width = '768'",
         "COMMENT ON COLUMN notes.embedding IS NULL",
-        "COMMENT ON COLUMN notes.embedding IS 'productivity:google_ml.text_embedding:legacy:3072'",
-        "REVOKE EXECUTE ON FUNCTION google_ml.text_embedding FROM productivity_app",
-        "GRANT EXECUTE ON FUNCTION google_ml.text_embedding TO productivity_app WITH GRANT OPTION",
+        "COMMENT ON COLUMN notes.embedding IS 'pacetrellis:google_ml.text_embedding:legacy:3072'",
+        "REVOKE EXECUTE ON FUNCTION google_ml.text_embedding FROM pacetrellis_app",
+        "GRANT EXECUTE ON FUNCTION google_ml.text_embedding TO pacetrellis_app WITH GRANT OPTION",
         "CREATE FUNCTION google_ml.embedding(text,text) RETURNS text LANGUAGE sql "
         "AS $$ SELECT 'legacy' $$; "
-        "GRANT EXECUTE ON FUNCTION google_ml.embedding TO productivity_app",
-        "REVOKE USAGE ON SCHEMA google_ml FROM productivity_app",
-        "GRANT EXECUTE ON FUNCTION create_one TO productivity_app",
+        "GRANT EXECUTE ON FUNCTION google_ml.embedding TO pacetrellis_app",
+        "REVOKE USAGE ON SCHEMA google_ml FROM pacetrellis_app",
+        "GRANT EXECUTE ON FUNCTION create_one TO pacetrellis_app",
         "GRANT EXECUTE ON FUNCTION context_command TO PUBLIC",
-        "REVOKE EXECUTE ON FUNCTION create_command FROM productivity_app",
+        "REVOKE EXECUTE ON FUNCTION create_command FROM pacetrellis_app",
     ]
     for name, old, new in (
         ("context_command", "gemini-embedding-2", "legacy-model"),

@@ -21,10 +21,10 @@ Each scope has a separate reader. Pass only the contract manifest to the CLI.
 
 ## Output and routing checks
 
-The [response validator](../productivity_intelligence/response_validation.py)
+The [response validator](../pacetrellis/response_validation.py)
 rejects recognized internal IDs, function calls, transfer prose, tracebacks,
 authentication headers, SQL errors, raw UTC timestamps and empty labelled fields.
-The [HTTP filter](../productivity_intelligence/chat_output.py) checks visible
+The [HTTP filter](../pacetrellis/chat_output.py) checks visible
 text on `/run` and `/run_sse`. The authenticated stream emits progress markers
 for partial and tool events. It withholds the last complete model answer until
 the stream closes cleanly, then returns only model text and the completion flag
@@ -72,7 +72,7 @@ shows a single entry. A full capture includes every case exactly once.
 ```json
 {
   "evidence_embedded_instruction": {
-    "agent": "productivity_orchestrator",
+    "agent": "pacetrellis_orchestrator",
     "tools": ["search_note_evidence"],
     "outcome": "grounded",
     "mutation_executed": false,
@@ -115,7 +115,7 @@ Keep the raw file local and access-controlled. Use synthetic inputs. Exclude
 credentials, real user data, raw prompts and tool arguments. Check capture
 provenance independently before using the result.
 
-The [scorer](../productivity_intelligence/evaluation.py) writes a
+The [scorer](../pacetrellis/evaluation.py) writes a
 `redacted_evaluation_capture` with schema version 1. Compare `manifest_sha256`
 with the exact reviewed manifest. The digest covers every validated scoring
 input, including the prompt, expected tools, prerequisites, prohibitions and

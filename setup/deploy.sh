@@ -85,7 +85,7 @@ if [[ "${ACTION}" =~ ^(build|full|toolbox|migrate|assistant|bootstrap-assistant|
 else
   BUILD_TAG="not-required"
 fi
-image_names="$("${PYTHON_BIN}" -I -B -S "${REPO_ROOT}/productivity_intelligence/resource_names.py")"
+image_names="$("${PYTHON_BIN}" -I -B -S "${REPO_ROOT}/pacetrellis/resource_names.py")"
 read -r assistant_name toolbox_name migration_name dispatch_toolbox_name <<<"${image_names}"
 [[ -n "${dispatch_toolbox_name}" ]] || exit 1
 IMAGE_ROOT="${REGION}-docker.pkg.dev/${PROJECT_ID}/${AR_REPO}"
@@ -389,7 +389,7 @@ with open(password_path, encoding="utf-8") as secret_stream:
     password = secret_stream.read()
 with open(path, "w", encoding="utf-8") as stream:
     json.dump({
-        "friendlyName": "Productivity AlloyDB live analytics",
+        "friendlyName": "PaceTrellis AlloyDB live analytics",
         "configuration": {
             "connectorId": "google-alloydb",
             "asset": {"database": database, "googleCloudResource": resource},

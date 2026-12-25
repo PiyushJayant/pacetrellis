@@ -6,12 +6,12 @@ Live changes require a separately approved window.
 
 ## Reporting contract
 
-[The reporting tool](../productivity_intelligence/analytics_tools.py) binds
+[The reporting tool](../pacetrellis/analytics_tools.py) binds
 the subject and tenant from the authenticated request. The database rechecks
 active membership. A shared client must never reuse an earlier caller's scope.
 
-The federated procedure is `get_productivity_trends_v2`. Native reporting
-uses the separate table-valued function `productivity_trends_v3`. The
+The federated procedure is `get_pacetrellis_trends_v2`. Native reporting
+uses the separate table-valued function `pacetrellis_trends_v3`. The
 `personal_v1:<timezone>` result identifies the reporting contract. Preserve
 each identifier independently when changing the implementation.
 
@@ -28,7 +28,7 @@ each identifier independently when changing the implementation.
   **Completed tasks in cohort** (`completed_tasks`) count tasks created in the
   bucket and completed by the report end. An older task completed today counts as an
   activity without joining today's creation cohort.
-- Validate each row against [the reporting contract](../productivity_intelligence/analytics_contract.py)
+- Validate each row against [the reporting contract](../pacetrellis/analytics_contract.py)
   and the configured timezone. The native counts-only path cannot return
   cohort rates. Before any switch, [reconciliation](../setup/cdc_reconcile.py)
   requires the exact deployment scope, fresh measurements, matching nonempty

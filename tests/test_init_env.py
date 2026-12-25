@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from productivity_intelligence.config_values import MODEL_RATES, model_pricing
+from pacetrellis.config_values import MODEL_RATES, model_pricing
 from setup.init_env import (
     LOCAL_IDS,
     RENAMED_SETTINGS,
@@ -194,7 +194,7 @@ def test_migrate_demo_preserves_operator_values_and_is_idempotent(demo, monkeypa
         **before,
         "BIGQUERY_MCP_URL": "https://unused.invalid",
         "PSEUDONYMIZATION_KEY": defaults["PSEUDONYMIZATION_KEY"],
-        "RESOURCE_LABELS": "application=productivity-intelligence,environment=demo,"
+        "RESOURCE_LABELS": "application=pacetrellis,environment=demo,"
         "managed-by=repository",
         "BIGQUERY_NATIVE_TABLE": "activity_events_native",
         "AUTO_SUSPEND_AFTER_DEPLOY": "true",

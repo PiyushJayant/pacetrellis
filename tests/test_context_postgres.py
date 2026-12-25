@@ -10,7 +10,7 @@ pytestmark = pytest.mark.postgres
 
 
 def search(db, *, owner=OWNER, tenant=TENANT, **fields):
-    db.cursor().execute("SET LOCAL ROLE productivity_app")
+    db.cursor().execute("SET LOCAL ROLE pacetrellis_app")
     request = {"query": "joins", "limit": 10, "semantic": False} | fields
     value = scalar(
         db, "SELECT context_command(%s,%s,'context_search',%s::jsonb)",

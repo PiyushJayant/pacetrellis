@@ -31,7 +31,7 @@ BASELINES = tuple(pair for pair in UPGRADE_BASELINES if pair[0] < len(MIGRATIONS
 
 
 def session(db, operation, **values):
-    db.cursor().execute("SET LOCAL ROLE productivity_app")
+    db.cursor().execute("SET LOCAL ROLE pacetrellis_app")
     result = scalar(
         db, "SELECT runtime_command(%s,%s,%s,%s::jsonb)",
         (TENANT, OWNER, operation, json.dumps({"session_id": "upgrade", **values})),
@@ -88,8 +88,8 @@ def test_fresh_and_both_upgraded_schemas_have_matching_grants():
         cursor = db.cursor()
         cursor.execute("""
             SELECT rolname, proname FROM pg_roles CROSS JOIN pg_proc
-             WHERE rolname IN ('productivity_app','productivity_analytics','productivity_dispatch',
-                                'productivity_privacy','productivity_cdc')
+             WHERE rolname IN ('pacetrellis_app','pacetrellis_analytics','pacetrellis_dispatch',
+                                'pacetrellis_privacy','pacetrellis_cdc')
                AND pronamespace='public'::regnamespace
                AND proname IN ('runtime_command','runtime_history_command',
                                'runtime_storage_command','track_event_review_version',
@@ -97,8 +97,8 @@ def test_fresh_and_both_upgraded_schemas_have_matching_grants():
                AND has_function_privilege(rolname, pg_proc.oid, 'EXECUTE')
         """)
         assert {tuple(row) for row in cursor.fetchall()} == {
-            ("productivity_app", "runtime_command"),
-            ("productivity_analytics", "reporting_actor_active"),
+            ("pacetrellis_app", "runtime_command"),
+            ("pacetrellis_analytics", "reporting_actor_active"),
         }
     for count, manifest in BASELINES:
         with operational_database(through=count) as db:
@@ -159,6 +159,6 @@ def test_upgrade_from_merged_release_preserves_data_and_pending_actions(count, m
         assert overview(db)["goals"][0]["state"] == "completed"
 
         # Both signatures must remain callable during the maintenance job rollout.
-        db.cursor().execute("SET LOCAL ROLE productivity_privacy")
+        db.cursor().execute("SET LOCAL ROLE pacetrellis_privacy")
         assert scalar(db, "SELECT rollup_and_purge_activity(90)") == 0
         assert scalar(db, "SELECT rollup_and_purge_activity(90, 1)") == 0

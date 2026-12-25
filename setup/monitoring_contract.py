@@ -14,7 +14,7 @@ from pathlib import Path
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from productivity_intelligence.resource_names import DispatchInventory
+from pacetrellis.resource_names import DispatchInventory
 from setup.monitoring_spec import (
     LOG_METRICS,
     LOG_POLICY_NAMES,

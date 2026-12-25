@@ -15,7 +15,7 @@ from typing import Any
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from productivity_intelligence.resource_names import image_names
+from pacetrellis.resource_names import image_names
 from setup import cloud_guard as guard
 from setup import maintainer
 

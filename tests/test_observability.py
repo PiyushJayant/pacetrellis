@@ -10,8 +10,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import main
-from productivity_intelligence import identity, observability
-from productivity_intelligence.observability import (
+from pacetrellis import identity, observability
+from pacetrellis.observability import (
     JsonLogFormatter,
     request_observability_middleware,
 )
@@ -47,11 +47,11 @@ def test_denial_is_correlated_without_recording_untrusted_paths(monkeypatch, cap
     monkeypatch.setattr(
         identity, "settings", replace(identity.settings, auth_mode="identity_platform")
     )
-    caplog.set_level(logging.INFO, logger="productivity.request")
+    caplog.set_level(logging.INFO, logger="pacetrellis.request")
     response = TestClient(main.app).get("/apps/private-name", headers={"X-Request-ID": "a b"})
     assert response.status_code == 401
     assert len(response.headers["X-Request-ID"]) == 32
-    records = [r for r in caplog.records if r.name == "productivity.request"]
+    records = [r for r in caplog.records if r.name == "pacetrellis.request"]
     assert records[-1].path == "unmatched"
     assert records[-1].status == 401
 
@@ -64,9 +64,9 @@ def test_log_route_template_excludes_private_ids(caplog):
     def get_goal(goal_id: str):
         return {"ok": True}
 
-    caplog.set_level(logging.INFO, logger="productivity.request")
+    caplog.set_level(logging.INFO, logger="pacetrellis.request")
     assert TestClient(app).get("/goals/private-id").status_code == 200
-    records = [r for r in caplog.records if r.name == "productivity.request"]
+    records = [r for r in caplog.records if r.name == "pacetrellis.request"]
     assert records[-1].path == "/goals/{goal_id}"
 
 
@@ -94,7 +94,7 @@ def test_formatter_removes_third_party_messages_args_and_tracebacks(monkeypatch,
         sdk.exception(
             "Authorization: Bearer %s", "private-token", stack_info=True,
         )
-    logging.getLogger("productivity.model").warning(
+    logging.getLogger("pacetrellis.model").warning(
         "tool budget exhausted", extra={
             "budget_limit": "repeated_read", "tool_calls": 2,
             "agent": "private-user", "dispatch_status": "private-credential",
@@ -119,14 +119,14 @@ def test_logger_never_formats_untrusted_arguments_or_literal_text():
         ("Cannot load Toolbox toolset %s (%s)", (Untrusted(), Untrusted())),
         ("private-uid Bearer private-token", ()),
     ]:
-        record = logging.LogRecord("productivity_intelligence.tools", 30, "", 0, msg, args, None)
+        record = logging.LogRecord("pacetrellis.tools", 30, "", 0, msg, args, None)
         output = JsonLogFormatter().format(record)
         assert "private-" not in output
 
 
 def test_caller_correlation_value_cannot_inject_log_content(monkeypatch):
     output = StringIO()
-    logger = logging.getLogger("productivity.request")
+    logger = logging.getLogger("pacetrellis.request")
     handler = logging.StreamHandler(output)
     handler.setFormatter(JsonLogFormatter())
     monkeypatch.setattr(logger, "handlers", [handler])
@@ -149,18 +149,18 @@ def test_caller_correlation_value_cannot_inject_log_content(monkeypatch):
 def test_runtime_path_redaction():
     formatter = JsonLogFormatter()
     cases = [
-        ("productivity.request", logging.INFO, "request completed",
+        ("pacetrellis.request", logging.INFO, "request completed",
          {"method": "POST", "path": "/run", "status": 200, "latency_ms": 14.2}, None),
-        ("productivity.model", logging.WARNING, "model budget exhausted",
+        ("pacetrellis.model", logging.WARNING, "model budget exhausted",
          {"budget_limit": "tokens", "model_calls": 3, "model_tokens": 5000},
          TimeoutError("secret")),
-        ("productivity_intelligence.tools", logging.WARNING,
+        ("pacetrellis.tools", logging.WARNING,
          "Cannot load Toolbox toolset %s (%s)", {"status": 503},
          ConnectionError("https://secret")),
-        ("productivity_intelligence.analytics_tools", logging.WARNING,
+        ("pacetrellis.analytics_tools", logging.WARNING,
          "Bounded productivity analytics query failed", {"status": 500},
          TimeoutError("sql-secret")),
-        ("productivity_intelligence.dispatch", logging.INFO, "Dispatch result",
+        ("pacetrellis.dispatch", logging.INFO, "Dispatch result",
          {"workflow_operation": "work.failed", "dispatch_status": "failed", "latency_ms": 88.0},
          ValueError("job-payload-secret")),
         ("setup.privacy_job", logging.ERROR, "erasure failed for %s", {},

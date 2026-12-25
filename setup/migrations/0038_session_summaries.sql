@@ -5,7 +5,7 @@ CREATE INDEX chat_owner_recent ON public.chat_sessions
 
 ALTER FUNCTION public.runtime_command(uuid,uuid,text,jsonb) RENAME TO runtime_history_command;
 REVOKE ALL ON FUNCTION public.runtime_history_command(uuid,uuid,text,jsonb)
-  FROM PUBLIC,productivity_app;
+  FROM PUBLIC,pacetrellis_app;
 
 CREATE FUNCTION public.runtime_command(t uuid,u uuid,op text,p jsonb) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
@@ -31,4 +31,4 @@ BEGIN
 END
 $$;
 REVOKE ALL ON FUNCTION public.runtime_command(uuid,uuid,text,jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.runtime_command(uuid,uuid,text,jsonb) TO productivity_app;
+GRANT EXECUTE ON FUNCTION public.runtime_command(uuid,uuid,text,jsonb) TO pacetrellis_app;

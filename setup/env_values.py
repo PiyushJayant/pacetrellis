@@ -8,7 +8,7 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from productivity_intelligence.config_values import boolean, identity_claim_names
+from pacetrellis.config_values import boolean, identity_claim_names
 
 
 def valid_owner_uid(subject: str) -> bool:

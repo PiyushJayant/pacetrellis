@@ -229,7 +229,7 @@ BEGIN
   DELETE FROM tenant_memberships WHERE tenant_id = request_row.tenant_id
     AND subject_id = request_row.subject_id;
   IF NOT EXISTS (SELECT 1 FROM tenant_memberships WHERE subject_id = request_row.subject_id) THEN
-    UPDATE subjects SET issuer = 'urn:productivity-intelligence:erased',
+    UPDATE subjects SET issuer = 'urn:pacetrellis:erased',
       external_subject = 'erased:' || request_uuid::text, disabled_at = now()
       WHERE id = request_row.subject_id;
   END IF;

@@ -10,7 +10,7 @@ from pathlib import Path
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from productivity_intelligence.config_values import (
+from pacetrellis.config_values import (
     boolean,
     identity_claim_names,
     model_pricing,
@@ -19,7 +19,7 @@ from productivity_intelligence.config_values import (
     pseudonymization_key,
     timezone_name,
 )
-from productivity_intelligence.resource_names import validate_inventory
+from pacetrellis.resource_names import validate_inventory
 from setup.cloud_guard import validate_staging_profile
 from setup.env_values import identity_settings, probe_max_read_latency_ms
 from setup.monitoring_contract import from_environment

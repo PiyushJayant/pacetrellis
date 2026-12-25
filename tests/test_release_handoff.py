@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from productivity_intelligence.tokenization import subject_token, tenant_token
+from pacetrellis.tokenization import subject_token, tenant_token
 from setup import smoke_test
 from setup.smoke_test import create_bindings
 
@@ -441,7 +441,7 @@ def test_conversational_smoke_authenticates_every_request_and_cleans_up(monkeypa
         if endpoint.endswith("/run"):
             assert payload["userId"] == "owner"
             assert "smoke-test-value" not in str(payload)
-            name = "search_notes_semantic" if marker else "get_productivity_trends"
+            name = "search_notes_semantic" if marker else "get_pacetrellis_trends"
             result = (
                 [{"id": 42, "title": f"{marker} launch note"}] if marker
                 else {"scope": "own_activity", "rows": []}

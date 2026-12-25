@@ -34,7 +34,7 @@ CREATE TABLE calendar_bookings (
   CHECK ((state='approved')=(event_id IS NOT NULL))
 );
 CREATE INDEX calendar_booking_expiry ON calendar_bookings(tenant_id,owner_id,expires_at);
-REVOKE ALL ON calendar_revisions,calendar_bookings FROM PUBLIC,productivity_app,productivity_dispatch;
+REVOKE ALL ON calendar_revisions,calendar_bookings FROM PUBLIC,pacetrellis_app,pacetrellis_dispatch;
 
 CREATE FUNCTION calendar_changed() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
 SET search_path=pg_catalog,public,pg_temp AS $$
@@ -322,7 +322,7 @@ EXCEPTION WHEN invalid_text_representation OR datetime_field_overflow THEN RETUR
 END
 $$;
 REVOKE ALL ON FUNCTION learning_command(uuid,uuid,text,jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION learning_command(uuid,uuid,text,jsonb) TO productivity_app;
+GRANT EXECUTE ON FUNCTION learning_command(uuid,uuid,text,jsonb) TO pacetrellis_app;
 
 CREATE OR REPLACE FUNCTION review_facts(g task_goals, instant timestamptz, specialist text)
 RETURNS jsonb LANGUAGE plpgsql STABLE SET search_path=pg_catalog,public,pg_temp AS $$

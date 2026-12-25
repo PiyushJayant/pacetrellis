@@ -62,4 +62,4 @@ EXCEPTION WHEN invalid_text_representation OR datetime_field_overflow THEN RETUR
 END
 $$;
 REVOKE ALL ON FUNCTION learning_command(uuid,uuid,text,jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION learning_command(uuid,uuid,text,jsonb) TO productivity_app;
+GRANT EXECUTE ON FUNCTION learning_command(uuid,uuid,text,jsonb) TO pacetrellis_app;

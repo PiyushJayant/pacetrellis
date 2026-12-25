@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from productivity_intelligence.google_auth_headers import RefreshingGoogleAuthHeaders
+from pacetrellis.google_auth_headers import RefreshingGoogleAuthHeaders
 
 
 class FakeCredentials:

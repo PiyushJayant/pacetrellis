@@ -15,8 +15,8 @@ import yaml
 from fastapi.testclient import TestClient
 from test_release_postgres import OWNER, TENANT, connect, operational_database
 
-from productivity_intelligence import config as app_config
-from productivity_intelligence import identity, observability, task_goals
+from pacetrellis import config as app_config
+from pacetrellis import identity, observability, task_goals
 
 pytestmark = pytest.mark.postgres
 MEMBER = str(uuid4())
@@ -57,7 +57,7 @@ def plan(*tasks, budget=8):
 
 
 def call(conn, op, payload, *, tenant=TENANT, owner=OWNER, commit=True):
-    conn.cursor().execute("SET LOCAL ROLE productivity_app")
+    conn.cursor().execute("SET LOCAL ROLE pacetrellis_app")
     value = scalar(
         conn,
         "SELECT task_goal_command(%s,%s,%s,%s::jsonb)",
@@ -89,7 +89,7 @@ def http_client(monkeypatch, database, *, fake_membership=True):
 
     def invoke(**params):
         with closing(connect(database)) as connection:
-            connection.cursor().execute("SET LOCAL ROLE productivity_app")
+            connection.cursor().execute("SET LOCAL ROLE pacetrellis_app")
             result = scalar(connection, statement, tuple(params[name] for name in names))
             connection.commit()
             return json.dumps([{"result": result}])
@@ -131,7 +131,7 @@ import json, sys
 from test_release_postgres import OWNER, TENANT, connect
 db = connect(sys.argv[1])
 cursor = db.cursor()
-cursor.execute("SET LOCAL ROLE productivity_app")
+cursor.execute("SET LOCAL ROLE pacetrellis_app")
 cursor.execute("SELECT task_goal_command(%s,%s,'claim','{}')", (TENANT, OWNER))
 print(json.dumps(cursor.fetchone()[0]))
 db.commit()
@@ -284,7 +284,7 @@ def test_owner_scope_expiry_revocation_and_privacy_cascade():
             conn, "SELECT request_id FROM request_subject_erasure(%s,%s,%s)",
             (TENANT, OWNER, MEMBER),
         )
-        cursor.execute("SET LOCAL ROLE productivity_privacy")
+        cursor.execute("SET LOCAL ROLE pacetrellis_privacy")
         cursor.execute("SELECT erase_subject_data(%s)", (request_id,))
         cursor.execute("RESET ROLE")
         for table in ("task_goals", "task_goal_receipts", "task_goal_notifications"):
