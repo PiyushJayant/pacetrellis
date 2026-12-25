@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
@@ -12,6 +12,25 @@ from typing import Protocol
 # Verify the packaged templates before substitution, including on an empty database.
 REVIEWED_COUNT = 38
 REVIEWED_MANIFEST_SHA256 = "3e162b2851ceb5d5b1d65d81b6a2fc9b6123e7e60d1d9e271e9bc09f0fc37243"
+
+# 6e1d550 has a distinct immutable SQL history. Pin the complete archive,
+# not a list of interchangeable hashes for otherwise unrelated versions.
+LEGACY_MANIFEST_SHA256 = "7a0e8c567f8988c412f0a47489002a49c1bd248b4ae6b0a2b7899674383011d7"
+DISPATCH_ROLE = "pacetrellis_dispatch"
+LEGACY_DISPATCH_ROLE = "productivity_dispatch"
+
+# Earlier comment-only variants accepted by the archived runner. Both checksums
+# must match the exact version and lineage. Never rewrite installed history.
+_LEGACY_COMMENTS = {
+    "0001_baseline": (
+        "2689293b8b92bca0c0d15b095c0b966fb8fbee9fec6b3059dd4cb9745436deef",
+        "597695114fae379bc6b7f77054cd36e3cf9d1bf93fad0da1d7289a3a8f6ff132",
+    ),
+    "0004_federation_guardrails": (
+        "58ea2d8f9f85dd3b530c93669a9e49f0eb669753bfc625b995c3063f68e2c05b",
+        "49f89aafd48188bc7503e9db2d2f9bd769d99d4c344c76ba49c8884ce18c2e47",
+    ),
+}
 
 LEGACY_SCHEMA_MARKERS = frozenset(
     {
@@ -66,6 +85,9 @@ def bind_note_endpoint(sql: str) -> str:
     ).replace(
         "GRANT EXECUTE ON FUNCTION google_ml.embedding TO pacetrellis_app",
         "GRANT EXECUTE ON FUNCTION google_ml.text_embedding TO pacetrellis_app",
+    ).replace(
+        "GRANT EXECUTE ON FUNCTION google_ml.embedding TO productivity_app",
+        "GRANT EXECUTE ON FUNCTION google_ml.text_embedding TO productivity_app",
     )
 
 
@@ -96,6 +118,26 @@ def discover_migrations(base_dir: Path) -> list[Migration]:
     return migrations
 
 
+def legacy_templates(templates: list[Migration]) -> list[Migration]:
+    """Recover the exact 6e1d550 SQL before any tenant, role or model substitution."""
+    # No runtime dependency on Git or a mutable second directory of SQL. Every
+    # reconstructed byte is checked by the independent release manifest below.
+    # A later suffix needs a compatibility review before it can target this schema.
+    if len(templates) != 38 or migration_manifest_sha256(templates) != REVIEWED_MANIFEST_SHA256:
+        raise ValueError("Unreviewed migration set for the legacy database")
+    legacy = []
+    for item in templates:
+        sql = (
+            item.sql.replace("urn:pacetrellis:erased", "urn:productivity-intelligence:erased")
+            .replace("pacetrellis", "productivity")
+            .replace("PaceTrellis", "Productivity Intelligence Platform")
+        )
+        legacy.append(replace(item, sql=sql, checksum=hashlib.sha256(sql.encode()).hexdigest()))
+    if migration_manifest_sha256(legacy) != LEGACY_MANIFEST_SHA256:
+        raise ValueError("Legacy migration archive is incomplete or changed")
+    return legacy
+
+
 def ensure_history(cursor: Cursor) -> None:
     cursor.execute(
         """
@@ -119,12 +161,32 @@ def migration_manifest_sha256(migrations: list[Migration]) -> str:
     ).hexdigest()
 
 
-def plan_migrations(cursor: Cursor, migrations: list[Migration]) -> MigrationPlan:
-    """Validate immutable history and return a deterministic deployment plan."""
+def _history(cursor: Cursor) -> dict[str, str]:
     ensure_history(cursor)
     cursor.execute("SELECT version, checksum FROM schema_migrations ORDER BY version")
-    rows = cursor.fetchall()
-    applied = dict(rows)
+    return dict(cursor.fetchall())
+
+
+def installed_templates(
+    cursor: Cursor, templates: list[Migration],
+) -> tuple[list[Migration], bool]:
+    """Select one complete lineage under lock. Empty databases use PaceTrellis."""
+    history = _history(cursor)
+    if history.get("0001_baseline") not in _LEGACY_COMMENTS["0001_baseline"]:
+        return templates, False
+    legacy = legacy_templates(templates)
+    for index, item in enumerate(legacy):
+        checksum = history.get(item.version)
+        if checksum and _LEGACY_COMMENTS.get(item.version) == (checksum, item.checksum):
+            # This version is already applied. Preserve its original recorded
+            # checksum for all subsequent checks and installed-manifest evidence.
+            legacy[index] = replace(item, checksum=checksum)
+    return legacy, True
+
+
+def plan_migrations(cursor: Cursor, migrations: list[Migration]) -> MigrationPlan:
+    """Validate immutable history and return a deterministic deployment plan."""
+    applied = _history(cursor)
     known = {item.version: item.checksum for item in migrations}
     unknown = sorted(set(applied) - set(known) - LEGACY_SCHEMA_MARKERS)
     if unknown:
@@ -150,6 +212,7 @@ def plan_migrations(cursor: Cursor, migrations: list[Migration]) -> MigrationPla
 
 def apply_migrations(cursor: Cursor, migrations: list[Migration]) -> list[str]:
     """Apply pending migrations and reject modified migration history."""
+    cursor.execute("SELECT pg_advisory_lock(hashtext('productivity_schema_migrations'))")
     cursor.execute("SELECT pg_advisory_lock(hashtext('pacetrellis_schema_migrations'))")
     try:
         plan = plan_migrations(cursor, migrations)
@@ -173,4 +236,7 @@ def apply_migrations(cursor: Cursor, migrations: list[Migration]) -> list[str]:
     finally:
         cursor.execute(
             "SELECT pg_advisory_unlock(hashtext('pacetrellis_schema_migrations'))"
+        )
+        cursor.execute(
+            "SELECT pg_advisory_unlock(hashtext('productivity_schema_migrations'))"
         )

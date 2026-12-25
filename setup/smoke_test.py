@@ -250,7 +250,7 @@ def verify_chat_tool_completion(
     prompt = (
         "Search my notes for nebula launch monitoring. Include matching note titles."
         if marker
-        else "Show my productivity trends for last month."
+        else "Show my activity trends for last month."
     )
     session_id = f"session-{uuid.uuid4().hex}"
     session_url = (

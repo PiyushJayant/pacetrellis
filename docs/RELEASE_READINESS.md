@@ -4,7 +4,7 @@
 
 ## Candidate boundary
 
-The [implementation plan](RELEASE_ACCEPTANCE.md#acceptance-by-capability) covers Phases 0–10, including privacy and reporting. The sole maintainer's offline acceptance applies to the frozen tag `rc-c66c3e8` only. Preserve the tag and its original approval. A successor containing the new controls needs a clean commit, fresh qualification and a separate decision. Keep release evidence in restricted storage outside Git.
+The [implementation plan](RELEASE_ACCEPTANCE.md#acceptance-by-capability) covers Phases 0–10, including privacy and reporting. Preserve the separate offline approvals for `rc-c66c3e8` and the local tag `rc-6e1d550`. Neither covers the PaceTrellis rename. Each successor needs its own clean commit, qualification and decision. Keep release evidence in restricted storage outside Git.
 
 ## Conditions for reconsidering Phase 11
 

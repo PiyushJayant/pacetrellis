@@ -1,4 +1,4 @@
-"""Read-only productivity analytics agent backed by deterministic BigQuery queries."""
+"""Read-only activity reporting agent backed by deterministic BigQuery queries."""
 
 from google.adk.agents import LlmAgent
 
@@ -28,9 +28,9 @@ def _build_analytics_agent() -> LlmAgent:
         generate_content_config=gemini_generate_content_config("analytics"),
         name="analytics_agent",
         description=(
-            "Reports the current user's own productivity within their tenant."
+            "Reports the current user's own activity within their tenant."
         ),
-        instruction=f"""You are a productivity analytics assistant.
+        instruction=f"""You are the PaceTrellis activity reporting assistant.
 
 BigQuery dataset: `{settings.google_cloud_project}.{settings.bigquery_dataset}`
 

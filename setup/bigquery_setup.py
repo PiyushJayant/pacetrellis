@@ -401,7 +401,7 @@ class Release:
 def _ensure_dataset(client: bigquery.Client, project_id: str, dataset_id: str, region: str) -> None:
     dataset_ref = bigquery.Dataset(f"{project_id}.{dataset_id}")
     dataset_ref.location = region
-    dataset_ref.description = "Live federated productivity analytics"
+    dataset_ref.description = "Live federated activity analytics"
     if boolean("ENABLE_CMEK", os.getenv("ENABLE_CMEK", "false")):
         key = (
             f"projects/{project_id}/locations/{region}/keyRings/"

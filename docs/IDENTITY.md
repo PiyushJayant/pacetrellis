@@ -183,7 +183,7 @@ bootstrap operator privileges separately and keep a single claim writer active.
 |---|---|
 | `ASSISTANT_SA` | Invokes the private assistant Toolbox without a database password. Uses the pseudonymization and web-key secrets. Review project-wide model, MCP, BigQuery job, data and connection grants, especially dataset scope. |
 | `TOOLBOX_SA` / `pacetrellis_app` | Uses the app database secret and AlloyDB client permission. Direct task, note and event access and scoped SQL functions for membership, sessions and workflows. Deny raw activity, invitations, workflow internals, dispatch and erasure execution. |
-| `pacetrellis_dispatch` | Dedicated login can execute `dispatch_command`. No direct job tables or assistant functions. See [worker identity and recovery](PERSISTENT_TASKS.md). |
+| Dispatch group from the migration result | Dedicated login can execute `dispatch_command`. No direct job tables or assistant functions. See [worker identity and recovery](PERSISTENT_TASKS.md). |
 | `pacetrellis_analytics` | Read-only access to activity, tenants and membership for federation. Review the connection service identity's AlloyDB scope and [reporting controls](REPORTING.md). |
 | `MIGRATION_SA` | Administrative SQL, database and pseudonymization secrets. Require an approved job scope, exclusive execution and no scheduled trigger. |
 | `PRIVACY_SA` / `pacetrellis_privacy` | Dedicated database and pseudonymization secrets. Tokenization, rollup, erasure, failure and expiry functions only. Keep [privacy scheduling](PRIVACY_MAINTENANCE.md) disabled. |

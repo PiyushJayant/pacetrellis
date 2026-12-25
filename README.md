@@ -2,7 +2,7 @@
 
 PaceTrellis helps you organize tasks, notes and calendar events. Select tasks to build a goal, track your progress and review proposed study times before adding them to your calendar. Reports summarize your activity within the configured retention period.
 
-**[Phase 11 is on hold](docs/RELEASE_READINESS.md).** Offline approval covers only the frozen `rc-c66c3e8` release. Review the [single-maintainer staging controls](docs/MAINTAINER_APPROVAL.md) before qualifying a successor. Keep GCP services suspended and billing disabled. The [implementation plan](docs/RELEASE_ACCEPTANCE.md#acceptance-by-capability) lists the checks for each phase.
+**[Phase 11 is on hold](docs/RELEASE_READINESS.md).** Existing offline approvals cover only the frozen pre-rename candidates. Review the [single-maintainer staging controls](docs/MAINTAINER_APPROVAL.md) before qualifying a successor. Keep GCP services suspended and billing disabled. The [implementation plan](docs/RELEASE_ACCEPTANCE.md#acceptance-by-capability) lists the checks for each phase.
 
 ## Application
 

@@ -1,5 +1,5 @@
 -- Optional idempotent synthetic records for demonstrations.
--- The smoke- prefix keeps seeded events out of productivity metrics.
+-- The smoke- prefix keeps seeded events out of activity metrics.
 INSERT INTO tasks (tenant_id, created_by_subject_id, title, description, priority, status, due_date)
 SELECT '__DEFAULT_TENANT_ID__'::uuid, '__BOOTSTRAP_SUBJECT_ID__'::uuid,
        'smoke-demo-Submit weekly report', 'Summarize completed work and next steps',
@@ -16,7 +16,7 @@ SELECT
   '__DEFAULT_TENANT_ID__'::uuid, '__BOOTSTRAP_SUBJECT_ID__'::uuid,
   'smoke-demo-Focus routine',
   'Silence notifications, choose one important task, and work without interruptions for 45 minutes.',
-  'productivity,focus',
+  'planning,focus',
   google_ml.text_embedding(
     '__EMBEDDING_MODEL__',
     'Focus routine Silence notifications, choose one important task, and work without interruptions for 45 minutes.'

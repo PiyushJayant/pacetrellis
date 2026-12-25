@@ -20,7 +20,7 @@ from pacetrellis.resource_names import (
     SERVICE_ID,
     validate_inventory,
 )
-from setup.monitoring_spec import UPTIME_NAME
+from setup.monitoring_spec import UPTIME_NAMES
 
 RESOURCE = r"[a-z][a-z0-9-]{0,61}[a-z0-9]"
 UPTIME_ID = r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}"
@@ -60,6 +60,46 @@ def valid_name(name: str, pattern: str = RESOURCE) -> str:
     return name
 
 
+def service_inventory(data: Any, env: dict) -> dict[str, dict]:
+    """Reconcile known deployments without claiming unrelated services by prefix."""
+    assistant, toolbox = env["ASSISTANT_SERVICE_NAME"], env["TOOLBOX_SERVICE_NAME"]
+    worker = env.get("WORKER_SERVICE_NAME", "")
+    dispatch = toolbox + "-dispatch" if worker else ""
+    previous = {
+        "productivity-intelligence": assistant,
+        "productivity-toolbox": toolbox,
+        "productivity-toolbox-dispatch": dispatch,
+    }
+    found: dict[str, dict] = {}
+    for row in rows(data):
+        metadata = row["metadata"]
+        name = valid_name(metadata["name"], SERVICE_ID)
+        require(name not in found)
+        found[name] = row
+        if name in previous:
+            require(name == previous[name], "Review unconfigured legacy service")
+        if metadata.get("labels", {}).get("application") == "productivity-intelligence":
+            require(name in (assistant, toolbox, worker, dispatch), "Review legacy service label")
+        if name == toolbox + "-dispatch":
+            require(bool(worker), "Dispatch Toolbox found without a worker configuration")
+        containers = row.get("spec", {}).get("template", {}).get("spec", {}).get("containers", [])
+        for container in rows(containers):
+            entrypoints = {"pacetrellis.dispatch:app", "productivity_intelligence.dispatch:app"}
+            if entrypoints.intersection(container.get("args", [])):
+                require(name == worker, "Unconfigured dispatch worker detected")
+    return found
+
+
+def check_clusters(data: Any, env: dict) -> None:
+    """Block a second installation alongside a previous default or restore cluster."""
+    prefix = f"projects/{env['GOOGLE_CLOUD_PROJECT']}/locations/{env['ALLOYDB_REGION']}/clusters/"
+    for row in rows(data):
+        require(row["name"].startswith(prefix), "AlloyDB cluster scope mismatch")
+        name = valid_name(row["name"][len(prefix):])
+        if name in {"productivity-cluster", "productivity-cluster-dr-restore"}:
+            require(name == env["ALLOYDB_CLUSTER"], "Review unconfigured legacy AlloyDB cluster")
+
+
 def inventory(data: Any, env: dict) -> str:
     region = env["REGION"]
     require(region == env["ALLOYDB_REGION"], "AlloyDB region mismatch")
@@ -78,26 +118,14 @@ def inventory(data: Any, env: dict) -> str:
     services = [assistant, toolbox]
     if worker:
         services.extend([worker, toolbox + "-dispatch"])
-    found: set[str] = set()
-    assistant_host = ""
-    for row in rows(data):
-        name = valid_name(row["metadata"]["name"], SERVICE_ID)
-        require(name not in found)
-        found.add(name)
-        if name == assistant and env.get("SHUTDOWN_UPTIME_NAME"):
-            url = row.get("status", {}).get("url", "")
-            require(isinstance(url, str) and bool(re.fullmatch("https://" + ASSISTANT_HOST, url)),
-                    "Cannot verify hosted uptime target")
-            assistant_host = url.removeprefix("https://")
-        if name == toolbox + "-dispatch":
-            require(bool(worker), "Dispatch Toolbox found without a worker configuration")
-        for container in row.get("spec", {}).get("template", {}).get("spec", {}).get(
-            "containers", []
-        ):
-            if "pacetrellis.dispatch:app" in container.get("args", []):
-                require(name == worker, "Unconfigured dispatch worker detected")
-    require(set(services) <= found, "Configured Cloud Run services missing from inventory")
-    return assistant_host
+    found = service_inventory(data, env)
+    require(set(services) <= found.keys(), "Configured Cloud Run services missing from inventory")
+    if env.get("SHUTDOWN_UPTIME_NAME"):
+        url = found[assistant].get("status", {}).get("url", "")
+        require(isinstance(url, str) and bool(re.fullmatch("https://" + ASSISTANT_HOST, url)),
+                "Cannot verify hosted uptime target")
+        return url.removeprefix("https://")
+    return ""
 
 
 def triggers(data: Any, kind: str, targets: list[str], env: dict) -> list[str]:
@@ -111,6 +139,11 @@ def triggers(data: Any, kind: str, targets: list[str], env: dict) -> list[str]:
         name = valid_name(row["name"][len(prefix):], pattern)
         require(name not in states)
         states[name] = row["state"]
+        if kind == "scheduler" and name in {
+            "productivity-lifecycle-resume", "productivity-lifecycle-suspend",
+            "productivity-privacy-retention",
+        }:
+            require(name in targets or states[name] == "PAUSED", "Review legacy schedule")
     require(not expected or expected in states, "Configured dispatch trigger not found")
     for name in targets:
         if name in states:
@@ -227,13 +260,13 @@ def uptime_checks(
         name, display = check.get("name"), check.get("displayName")
         require(isinstance(name, str) and bool(name) and isinstance(display, str) and bool(display),
                 "Incomplete uptime check inventory")
-        if display == UPTIME_NAME or name == approved_name:
+        if display in UPTIME_NAMES or name == approved_name:
             candidates.append(check)
     if not candidates:
         return []
     require(len(candidates) == 1, "Ambiguous hosted uptime check")
     check = candidates[0]
-    require(check["displayName"] == UPTIME_NAME and check["name"] == approved_name,
+    require(check["displayName"] in UPTIME_NAMES and check["name"] == approved_name,
             "Hosted check requires the approved SHUTDOWN_UPTIME_NAME")
     match = re.fullmatch(
         rf"projects/{re.escape(project)}/uptimeCheckConfigs/({UPTIME_ID})", approved_name,
@@ -259,6 +292,8 @@ def uptime_checks(
 def check_executions(data: Any, env: dict) -> None:
     jobs = {env["PRIVACY_JOB_NAME"], env["MIGRATION_JOB_NAME"],
             env["LIFECYCLE_JOB_PREFIX"] + "-resume", env["LIFECYCLE_JOB_PREFIX"] + "-suspend"}
+    jobs.update({"productivity-privacy", "productivity-migrate",
+                 "productivity-lifecycle-resume", "productivity-lifecycle-suspend"})
     for execution in rows(data):
         if execution["metadata"]["labels"]["run.googleapis.com/job"] in jobs:
             require(bool(execution["status"].get("completionTime")), "An execution is still active")
@@ -317,7 +352,14 @@ def main(command: str, *args: str) -> None:
         return
     data = decode(sys.stdin.buffer.read())
     result: list[str] = []
-    if command == "inventory":
+    if command in ("services", "bootstrap"):
+        found = service_inventory(data, env)
+        if command == "bootstrap":
+            require(env["ASSISTANT_SERVICE_NAME"] not in found,
+                    "Cannot prove absence for private bootstrap")
+    elif command == "clusters":
+        check_clusters(data, env)
+    elif command == "inventory":
         host = inventory(data, env)
         if host:
             result = [host]

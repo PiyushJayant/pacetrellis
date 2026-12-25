@@ -93,7 +93,7 @@ ANALYTICS_RESPONSE_CONTRACT = f"""
 {COMMON_RESPONSE_CONTRACT}
 
 Analytics presentation:
-- Start with `### Productivity analytics`.
+- Start with `### Activity analytics`.
 - State the requested date range and reporting timezone. Report only the
   current user's own activity. Flag periods outside raw activity retention.
 - Use a compact Markdown table for multiple rows and bullets for one summary.

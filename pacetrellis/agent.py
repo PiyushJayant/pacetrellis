@@ -68,7 +68,7 @@ AGENT_CAPABILITIES = {
         '"schedule/create/list event or meeting"',
     ),
     "analytics_agent": (
-        "Productivity trends, insights, reports, and BigQuery statistics.",
+        "Activity trends, reports, and BigQuery statistics.",
         '"how many tasks / trends / completion rate / insights"',
     ),
 }
@@ -78,12 +78,12 @@ def _build_description() -> str:
     names = {agent.name for agent in AVAILABLE_AGENTS}
     if names == {"analytics_agent"}:
         return (
-            "A productivity analytics assistant backed by BigQuery on Google Cloud. "
+            "PaceTrellis uses BigQuery to analyze your activity. "
             "Provides insights, trends, and reports."
         )
 
     return (
-        "A work-intelligence orchestration platform backed by Google Cloud services. "
+        "PaceTrellis coordinates your work on Google Cloud. "
         "Manages the capabilities exposed by the currently available specialist agents."
     )
 
@@ -138,8 +138,7 @@ def _build_instruction() -> str:
             "Report observations only for a completed review. Treat recommendations as "
             "suggestions. Do not claim to have started a review or changed a schedule."
         )
-    return f"""You are PaceTrellis, a secure work-orchestration
-platform powered by Google Cloud.
+    return f"""You are PaceTrellis, a work assistant powered by Google Cloud.
 
 Only offer actions supported by the specialist agents that are currently loaded.
 If a capability is unavailable, say so plainly and avoid implying the action can

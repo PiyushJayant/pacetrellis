@@ -10,7 +10,12 @@ import pg8000.dbapi
 import pytest
 import yaml
 
-from setup.migration_runner import apply_migrations, bind_note_endpoint, discover_migrations
+from setup.migration_runner import (
+    apply_migrations,
+    bind_note_endpoint,
+    discover_migrations,
+    legacy_templates,
+)
 
 pytestmark = pytest.mark.postgres
 
@@ -70,7 +75,7 @@ def postgres_baseline(sql):
 
 
 @contextmanager
-def operational_database(*, through=None):
+def operational_database(*, through=None, legacy=False):
     """Give real connections a common committed fixture in a disposable test cluster."""
     admin = connect(os.getenv("TEST_POSTGRES_DATABASE", "postgres"))
     admin.autocommit = True
@@ -82,14 +87,19 @@ def operational_database(*, through=None):
     try:
         control.execute(f"CREATE DATABASE {database}")
         created = True
+        prefix = "productivity" if legacy else "pacetrellis"
         for role in ("app", "analytics", "privacy", "cdc", "dispatch"):
-            control.execute(f"CREATE ROLE pacetrellis_{role} NOLOGIN")
-            created_roles.append(role)
+            name = f"{prefix}_{role}"
+            control.execute(f"CREATE ROLE {name} NOLOGIN")
+            created_roles.append(name)
         connection = connect(database)
         connection.autocommit = True
         cursor = connection.cursor()
         migrations = []
-        for migration in discover_migrations(Path("setup"))[:through]:
+        templates = discover_migrations(Path("setup"))
+        if legacy:
+            templates = legacy_templates(templates)
+        for migration in templates[:through]:
             sql = render(migration.sql)
             if migration.version == "0001_baseline":
                 sql = postgres_baseline(sql)
@@ -106,7 +116,7 @@ def operational_database(*, through=None):
             if created:
                 control.execute(f"DROP DATABASE {database}")
             for role in created_roles:
-                control.execute(f"DROP ROLE pacetrellis_{role}")
+                control.execute(f"DROP ROLE {role}")
         finally:
             admin.close()
 

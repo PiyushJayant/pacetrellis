@@ -39,7 +39,7 @@ def evidence(tmp_path, monkeypatch):
         "evidence": {"ci": "f" * 64, "protected_build": hashlib.sha256(data).hexdigest()},
     }
     ci = {
-        "id": int(CI), "head_sha": SHA, "head_branch": "master", "event": "workflow_dispatch",
+        "id": int(CI), "head_sha": SHA, "head_branch": "main", "event": "workflow_dispatch",
         "head_repository": {"full_name": REPO}, "repository": {"full_name": REPO},
         "path": ".github/workflows/ci.yml", "status": "completed", "conclusion": "success",
         "run_attempt": 1,
@@ -135,6 +135,7 @@ def test_matching_hosted_runs(evidence, action, event):
     ("ci", "head_repository", {"full_name": "fork/project"}),
     ("ci", "repository", {"full_name": "fork/project"}), ("ci", "conclusion", "skipped"),
     ("build", "id", 100), ("build", "event", "push"), ("build", "conclusion", "failure"),
+    ("build", "head_branch", "other"),
     ("build", "display_title", f"Cloud validation full at {SHA}"),
     ("build", "head_sha", "a" * 39), ("build", "path", ".github/workflows/ci.yml"),
     ("jobs", "total_count", 2), ("jobs", "jobs", []), ("job", "name", "other"),

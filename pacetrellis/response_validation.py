@@ -48,7 +48,7 @@ AGENT_HEADING_PATTERNS = {
     "calendar_agent": re.compile(
         r"(?m)^### (?:Calendar events|Event scheduled|Event deleted)\s*$"
     ),
-    "analytics_agent": re.compile(r"(?m)^### Productivity analytics\s*$"),
+    "analytics_agent": re.compile(r"(?m)^### Activity analytics\s*$"),
 }
 
 

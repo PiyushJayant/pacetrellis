@@ -115,7 +115,9 @@ def _checked_removal(project: str, checks: list[Row], host: str) -> list[str]:
 
 def _require_removable_uptime(project: str, checks: list[Row], host: str) -> None:
     # New IDs are assigned by the provider and cannot be approved in advance.
-    if not _checked_removal(project, checks, host):
+    if not _checked_removal(project, checks, host) or not any(
+        row["displayName"] == UPTIME_NAME for row in checks
+    ):
         raise RuntimeError("Automatic suspension requires an existing approved uptime check")
 
 
@@ -190,7 +192,8 @@ def plan_changes(
         if selected:
             changes.append(Change(["monitoring", "uptime", "delete", selected[0]]))
             projected["uptime"] = [
-                row for row in projected["uptime"] if row["displayName"] != UPTIME_NAME
+                row for row in projected["uptime"]
+                if row["name"] != os.environ["SHUTDOWN_UPTIME_NAME"]
             ]
     if not expected["exclusions"] and os.getenv("EXCLUDE_HEALTH_CHECK_LOGS") == "false":
         exclusion = _find(projected["exclusions"], "exclusions", EXCLUSION_NAME)

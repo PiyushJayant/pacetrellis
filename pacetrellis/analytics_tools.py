@@ -1,4 +1,4 @@
-"""Deterministic, read-only productivity analytics tools."""
+"""Deterministic, read-only activity analytics tools."""
 
 from __future__ import annotations
 
@@ -164,17 +164,17 @@ def get_pacetrellis_trends(
             )
         except (ValueError, TypeError, OverflowError, AttributeError):
             raise AnalyticsUnavailableError(
-                "Productivity analytics returned an invalid result shape."
+                "Activity analytics returned an invalid result shape."
             ) from None
     except AnalyticsUnavailableError:
         raise
     except (GoogleAPIError, GoogleAuthError, TimeoutError):
         LOGGER.warning(
-            "Bounded productivity analytics query failed",
+            "Bounded activity analytics query failed",
             extra={"analytics_backend": settings.analytics_backend},
         )
         raise AnalyticsUnavailableError(
-            "Productivity analytics is temporarily unavailable. Please retry shortly."
+            "Activity analytics is temporarily unavailable. Please retry shortly."
         ) from None
     return json.dumps(
         {

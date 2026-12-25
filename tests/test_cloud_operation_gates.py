@@ -497,7 +497,64 @@ def test_emergency_suspend_fails_closed_when_network_denied(tmp_path):
     assert calls == ["gcloud projects"]
 
 
-@pytest.mark.parametrize("failure", ["", "present", "denied", "interrupted", "public", "drift"])
+@pytest.mark.parametrize("case", [
+    "new", "unrelated", "old-service", "old-cluster", "service-denied", "cluster-denied",
+    "api-denied", "hidden-cluster", "wrong-region", "invalid",
+])
+def test_provision_reconciles_prior_inventory_before_creation(tmp_path, case):
+    import sys
+
+    overrides = r"""
+CLOUD_APPROVED_ACTION=provision
+preflight() { :; }
+export GOOGLE_CLOUD_PROJECT REGION=us-central1 ALLOYDB_REGION=us-central1 ALLOYDB_CLUSTER=db-main
+export ASSISTANT_SERVICE_NAME TOOLBOX_SERVICE_NAME
+gcloud() {
+  echo "$1 $2" >>calls
+  [[ "$*" == *"--project=test-project"* ]] || exit 95
+  case "$1 $2" in
+    "services list")
+      if [[ "$scenario" == api-denied ]]; then return 88; fi
+      if [[ "$scenario" != new && "$scenario" != hidden-cluster ]]; then
+        printf '%s\n' run.googleapis.com alloydb.googleapis.com
+      fi ;;
+    "services enable") return 0 ;;
+    "run services"|"alloydb clusters")
+      [[ "$3" == list && "$*" == *"--region=us-central1"* ]] || exit 96
+      case "$scenario $1" in
+        "old-service run") echo '[{"metadata":{"name":"productivity-toolbox"}}]' ;;
+        "service-denied run"|"cluster-denied alloydb") echo '[]'; return 89 ;;
+        "old-cluster alloydb"|"hidden-cluster alloydb")
+          prefix=projects/test-project/locations/us-central1/clusters
+          echo "[{\"name\":\"$prefix/productivity-cluster\"}]" ;;
+        "wrong-region alloydb")
+          echo '[{"name":"projects/test-project/locations/other/clusters/db"}]' ;;
+        "unrelated run") echo '[{"metadata":{"name":"productivity-other"}}]' ;;
+        "invalid run") echo '{}' ;;
+        *) echo '[]' ;;
+      esac ;;
+    *) exit 97 ;;
+  esac
+}
+bash() { echo security >>calls; exit 92; }
+"""
+    fixture = (ROOT / "setup").as_posix()
+    wrapper = (
+        f"scenario={case}\nSCRIPT_DIR='{fixture}'\n"
+        f"PYTHON_BIN='{Path(sys.executable).as_posix()}'"
+    )
+    result, calls = invoke(tmp_path, "setup/provision.sh", "", wrapper + overrides)
+    if case in {"new", "unrelated"}:
+        assert result.returncode == 92 and calls[-1] == "security", result.stderr
+        assert calls.count("run services") == calls.count("alloydb clusters") == 1
+    else:
+        assert result.returncode and "security" not in calls, result.stderr
+    assert ("services enable" in calls) == (case in {"new", "unrelated", "hidden-cluster"})
+
+
+@pytest.mark.parametrize("failure", [
+    "", "present", "legacy", "legacy-label", "denied", "interrupted", "public", "drift",
+])
 def test_private_bootstrap_requires_absence_and_readback(tmp_path, failure):
     import sys
 
@@ -511,7 +568,7 @@ def test_private_bootstrap_requires_absence_and_readback(tmp_path, failure):
 set -eo pipefail
 ACTION=bootstrap-assistant PROJECT_ID=test-project REGION=us-central1
 AUTH_MODE=identity_platform APP_MODE=full ENVIRONMENT=staging COST_PROFILE=staging
-ASSISTANT_MIN_INSTANCES=0 ASSISTANT_SERVICE_NAME=assistant TOOLBOX_SERVICE_NAME=toolbox
+export ASSISTANT_MIN_INSTANCES=0 ASSISTANT_SERVICE_NAME=assistant TOOLBOX_SERVICE_NAME=toolbox
 IDENTITY_PLATFORM_WEB_API_KEY_SECRET=web-key
 secret_version() { echo 1; }
 candidate_target() {
@@ -523,6 +580,10 @@ gcloud() {
     "run services list")
       if [[ "$failure" == denied ]]; then echo '[]'; return 1; fi
       if [[ "$failure" == present ]]; then echo '[{"metadata":{"name":"assistant"}}]'
+      elif [[ "$failure" == legacy ]]; then
+        echo '[{"metadata":{"name":"productivity-intelligence"}}]'
+      elif [[ "$failure" == legacy-label ]]; then
+        echo '[{"metadata":{"name":"app","labels":{"application":"productivity-intelligence"}}}]'
       else echo '[]'; fi ;;
     "run services describe")
       if [[ "$4" == toolbox ]]; then echo https://toolbox.run.app
@@ -553,7 +614,8 @@ gcloud() {
     )
     assert (result.returncode == 0) == (not failure), result.stderr
     steps = (tmp_path / "calls").read_text().splitlines()
-    assert steps.count("run deploy assistant") == int(failure not in {"present", "denied"})
+    before_write = {"present", "denied", "legacy", "legacy-label"}
+    assert steps.count("run deploy assistant") == int(failure not in before_write)
     assert ("[PRIVATE]" in result.stdout) == (not failure)
     if failure == "interrupted":
         assert "[PENDING]" in result.stderr and "run services get-iam-policy" not in steps

@@ -30,6 +30,7 @@ RELEASE_ACTIONS = {
     "lifecycle", "privacy", "staging-probe", "resume",
 }
 REPOSITORY = "PiyushJayant/pacetrellis"
+RELEASE_BRANCH = "main"
 DECISION = "APPROVE_STAGING_AND_ACCEPT_SINGLE_MAINTAINER_RISK"
 
 
@@ -43,14 +44,15 @@ def timestamp(value: str) -> datetime:
 def execution_host() -> str:
     """Pin a request to one persistent machine or one protected workflow invocation."""
     if os.getenv("GITHUB_ACTIONS") == "true":
-        workflow = f"{REPOSITORY}/.github/workflows/cloud-validation.yml@refs/heads/master"
+        ref = f"refs/heads/{RELEASE_BRANCH}"
+        workflow = f"{REPOSITORY}/.github/workflows/cloud-validation.yml@{ref}"
         number = os.environ["GITHUB_RUN_NUMBER"]
         if (
             os.environ["GITHUB_WORKFLOW_REF"] != workflow
             or os.environ["GITHUB_REPOSITORY"] != REPOSITORY
             or os.environ["GITHUB_RUN_ATTEMPT"] != "1"
             or os.environ["GITHUB_EVENT_NAME"] != "workflow_dispatch"
-            or os.environ["GITHUB_REF"] != "refs/heads/master"
+            or os.environ["GITHUB_REF"] != ref
             or os.environ["GITHUB_WORKFLOW_SHA"] != os.environ["GITHUB_SHA"]
             or not re.fullmatch("[1-9][0-9]*", number)
         ):

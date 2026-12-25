@@ -32,7 +32,7 @@ request_id_context: ContextVar[str] = ContextVar("request_id", default="")
 _EVENTS = {
     "Starting PaceTrellis...", "ADK FastAPI app created successfully",
     "request completed", "Failed to close a Toolbox client cleanly",
-    "Bounded productivity analytics query failed", "Private storage operation",
+    "Bounded activity analytics query failed", "Private storage operation",
     "Rejected invalid Identity Platform token", "Rejected inactive tenant membership",
     "Membership verification dependency unavailable", "specialist context compacted",
     "model response completed", "tool budget exhausted", "model budget exhausted",

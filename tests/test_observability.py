@@ -158,7 +158,7 @@ def test_runtime_path_redaction():
          "Cannot load Toolbox toolset %s (%s)", {"status": 503},
          ConnectionError("https://secret")),
         ("pacetrellis.analytics_tools", logging.WARNING,
-         "Bounded productivity analytics query failed", {"status": 500},
+         "Bounded activity analytics query failed", {"status": 500},
          TimeoutError("sql-secret")),
         ("pacetrellis.dispatch", logging.INFO, "Dispatch result",
          {"workflow_operation": "work.failed", "dispatch_status": "failed", "latency_ms": 88.0},

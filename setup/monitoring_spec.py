@@ -16,6 +16,8 @@ if TYPE_CHECKING:
     from setup.monitoring_contract import ObservabilityContract
 
 UPTIME_NAME = "PaceTrellis hosted liveness"
+# Both display names identify existing checks. Only the current name may be created.
+UPTIME_NAMES = frozenset({UPTIME_NAME, "Productivity Intelligence hosted liveness"})
 EXCLUSION_NAME = "pacetrellis-health-success"
 _PREFIX = "PaceTrellis "
 _LOG_POLICIES = {
@@ -106,8 +108,8 @@ def _dependency_filters(run: str, assistant: str, toolbox: str, worker: str) -> 
         "bigquery_errors": (
             f"{app} AND ("
             '(severity>=WARNING AND jsonPayload.logger="pacetrellis.analytics_tools" '
-            'AND jsonPayload.message="Bounded productivity analytics query failed") OR '
-            'textPayload:"Bounded productivity analytics query failed" OR '
+            'AND jsonPayload.message="Bounded activity analytics query failed") OR '
+            'textPayload:"Bounded activity analytics query failed" OR '
             '(severity>=ERROR AND (textPayload:"BigQuery" OR jsonPayload.message:"BigQuery")))'
         ),
         "tenant_quota_denials": (
