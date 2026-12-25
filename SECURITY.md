@@ -24,6 +24,8 @@ The application Toolbox binds tenant and creator on personal reads and mutations
 
 A UUID creation key on `/run` or `/run_sse` covers one task or note per tenant and subject. The receipt contains a fingerprint and original ID. The same key namespace covers one ordered batch at `POST /api/creations`. An explicit key reused for different input is rejected while retained. Reconcile the original effect after the [720-hour retry window](docs/PRIVACY_MAINTENANCE.md). Require an explicit source zone and offset before interpreting a legacy calendar entry. Do not put user content, identity tokens or pseudonymization secrets in diagnostics.
 
+[Single-maintainer staging](docs/MAINTAINER_APPROVAL.md) requires a separate protected request and later written decision, one-use authorization, cost and time limits, and recovery access outside the runner. An administrator can override local controls. Archive evidence separately. Production still requires independent approval. Keep Phase 11 on hold.
+
 ## Local configuration and secrets
 
 The ignored `.env` contains protected deployment settings. Keep per-operation approval material and temporary credentials separate. The deployment shell executes it as trusted code. Keep the file and its backups confidential, restrict local access and use only approved encrypted backup storage. Never commit, attach, print or include it in logs, images, build contexts or support requests. Retire local copies securely with the deployment authority.

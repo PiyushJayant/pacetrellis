@@ -82,7 +82,9 @@ def build_evidence(root: Path) -> dict[str, object]:
         }.get(script.stem, "main")
         verify_operator_guard(script, entry)
     guarded_scripts.extend(root / "setup" / name for name in (
-        "cloud_guard.py", "job_guard.py", "cloud_operations.sh", "common.sh", "monitoring_spec.py",
+        "cloud_guard.py", "maintainer.py", "hosted_evidence.py",
+        "job_guard.py", "cloud_operations.sh", "common.sh",
+        "monitoring_spec.py",
         "monitoring_contract.py", "monitoring_render.py", "validate_config.py", "env_values.py",
         "job_ownership.py", "teardown_inventory.py", "deploy.sh", "dispatch_plan.py",
     ))

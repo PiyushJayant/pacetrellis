@@ -135,9 +135,10 @@ Usage: setup/cloud_operations.sh ACTION
              demo and lean can promote after verification. Staging cannot promote.
              Production promotion requires APP_MODE=full and an approved runtime-promote.
 
-Authenticated actions require an independently installed CLOUD_APPROVAL_SHA256 and both:
+Authenticated actions require a protected CLOUD_APPROVAL_SHA256 and both:
   ENABLE_BILLABLE_OPERATIONS=true
   BILLING_ACK=I_ACKNOWLEDGE_GCP_CHARGES
+Single-maintainer staging requires the one-use setup/maintainer.py supervisor.
 EOF
     ;;
   plan)

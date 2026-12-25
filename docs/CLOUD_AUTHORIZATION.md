@@ -1,6 +1,6 @@
 # Cloud authorization
 
-**[Live operations are on hold](RELEASE_READINESS.md).** Use the [operator checklist](OPERATOR_CHECKLIST.md) to review scope and independent approvals before any provider access.
+**[Live operations are on hold](RELEASE_READINESS.md).** Use the [operator checklist](OPERATOR_CHECKLIST.md) to review scope and approvals before any provider access.
 
 ## Offline review
 
@@ -57,7 +57,7 @@ leaves an unchanged file alone. Use `--sync` for append-only updates.
 A successful local check can still report outstanding deployment requirements.
 Supply `BOOTSTRAP_IDP_SUBJECT` and `IDENTITY_BEFORE_CREATE_URL` privately only after
 verifying the owner and the HTTPS registration hook. The offline check validates
-their syntax only. Deployment preflight and independent approvals still apply.
+their syntax only. Deployment preflight and per-operation decisions still apply.
 Keep the CDC host and evidence fields inactive until a separate CDC review.
 
 ## Reviewing configuration changes
@@ -94,11 +94,13 @@ reject template keys. Use synthetic keys only in isolated local fixtures.
 
 ## Operation records
 
-For each provider action, an independent reviewer approves one exact scope. Neither a successful guard check nor a stored approval alone opens a live window. The [guard](../setup/cloud_guard.py) binds the action to the clean checkout, operator and configuration. It rejects missing, duplicate, unexpected, stale or modified fields. Retire the approval after use. Keep records and inventories private.
+For each provider action choose one approval model. An independent reviewer approves `operation/v1`. Eligible isolated staging can instead use [single-maintainer preparation, decision and one-use execution](MAINTAINER_APPROVAL.md) under `operation/sole-v1`. The independent format never accepts the operator as reviewer. Neither a successful guard check nor a stored approval alone opens a live window. The [guard](../setup/cloud_guard.py) binds the action to the clean checkout, operator and configuration. It rejects missing, duplicate, unexpected, stale or modified fields. Retire the approval after use. Keep records and inventories private.
 
 1. On a trusted POSIX control host, an administrator places the approved JSON bytes under `/etc/productivity-intelligence/approvals/<sha256>.json`. Use real root-owned directories and a regular root-owned file of at most 64 KiB, all without group or other write access. Restrict reads to the authorized operator group. Supply `CLOUD_APPROVAL_SHA256` separately. The operator must be a nonroot POSIX user. Native Windows can run offline checks only.
 2. Protect the reviewed branch, workflow, runner privileges and secret administration independently. The `billing-enabled-production` environment supplies `CLOUD_DEPLOYMENT_ENV_FILE` for all hosted actions. Each non-plan action also requires the reviewed `CLOUD_APPROVAL_JSON` and the independently controlled `CLOUD_APPROVAL_SHA256`. The workflow verifies the record before using `GCP_WORKLOAD_IDENTITY_PROVIDER` and `GCP_DEPLOY_SERVICE_ACCOUNT` for Workload Identity Federation. The triggering actor must match the original actor.
-3. [Check the deployment settings](../SECURITY.md#local-configuration-and-secrets) before approval. The [deployment shell](../setup/common.sh) rejects configuration overrides of protected wrapper markers, rollout digests, load and teardown inventory bindings, job scope, release identity and probe tokens. Review configuration-bound inputs such as CDC evidence against the exact approved configuration digest. Treat the protected shell configuration and executable paths as trusted code. Keep the approval store beyond the operator's write access. The check relies on IAM and independent control of the host and runner.
+3. [Check the deployment settings](../SECURITY.md#local-configuration-and-secrets) before approval. The [deployment shell](../setup/common.sh) rejects configuration overrides of protected wrapper markers, rollout digests, load and teardown inventory bindings, job scope, release identity and probe tokens. Review configuration-bound inputs such as CDC evidence against the exact approved configuration digest. Treat the protected shell configuration and executable paths as trusted code. Keep the approval store beyond the operator's write access. Use least-privilege IAM and protect the host and runner. Sole staging requires separate administrative and execution contexts.
+
+The table describes the independent format. Use the [sole-maintainer field differences](MAINTAINER_APPROVAL.md#record-format) for staging self-approval.
 
 | Fields | Required value |
 |---|---|
@@ -161,7 +163,7 @@ Every staging action requires `APP_MODE=full`, `AUTH_MODE=identity_platform`,
 
 `suspend` and `cost-status` skip billable preflight. Each still loads the
 required configuration, verifies its own zero-spend record against the
-reviewed release, project, resource inventory, operator and separate reviewer,
+reviewed release, project, resource inventory, operator and approval model,
 and checks active project access. If either profile field selects staging,
 both must be exactly `staging` and the staging prerequisites above apply.
 Correct an inconsistent staging pair and obtain fresh review before retrying.
@@ -189,7 +191,7 @@ Use [cloud_operations.sh](../setup/cloud_operations.sh) for billing-dependent ac
 
 Cloud Run Jobs use distinct migration, lifecycle and privacy identities. The [job guard](../setup/job_guard.py) checks the project ID, job and `APPROVED_JOB_SCOPE=<project>/<job>/<action>` before client initialization. The execution name must match the job followed by a hyphen and a single nonempty execution suffix. Database jobs must use a project-matching AlloyDB instance URI. Scope migration, CDC preparation and cleanup, retention, `erase/<uuid>`, resume and suspension separately. Use per-execution overrides for CDC and erasure. Never copy operator billing flags into jobs.
 
-The hosted workflow checks the requested action and stage first. For `migrate`, `deploy`, `verify`, `promote`, `runtime-probe` and `runtime-promote` it requires a successful protected build for the exact commit. The workflow checks its own file path and the exact title `Cloud validation build at <sha>` or `Cloud validation full at <sha>`. A hosted probe requires a private repository. Rollout digests and records come from the protected environment. No candidate artifact or workflow input may supply the independent approvals. Check environment protections, operator identity and WIF grants before any authorized use.
+The hosted workflow checks the requested action and stage first. For the sole staging path, also require the [exact CI and build checks](MAINTAINER_APPROVAL.md#hosted-checks) before authentication. Combined `full` cannot supply the sole staging build. For `migrate`, `deploy`, `verify`, `promote`, `runtime-probe` and `runtime-promote` it requires a successful protected build for the exact commit. The workflow checks its own file path and the exact title `Cloud validation build at <sha>` or `Cloud validation full at <sha>`. A hosted probe requires a private repository. Rollout digests and records come from the protected environment. No candidate artifact or workflow input may supply the independent approvals. Check environment protections, operator identity and WIF grants before any authorized use.
 
 For hosted `deploy` and `full` only, set `ANALYTICS_PRIOR_JSON` to the exact bytes of the [reviewed reporting snapshot](REPORTING.md#shadow-promotion-and-rollback) in `prior.json`. Supply its independently approved SHA-256 as `ANALYTICS_APPROVAL_SHA256`. If the snapshot records an existing routine, set `ANALYTICS_PRIOR_SQL` to the exact contents of `prior.sql`, including the final newline. Leave it unset for a first installation.
 

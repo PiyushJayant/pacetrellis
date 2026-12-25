@@ -160,6 +160,8 @@ jobs:
           PRIVATE_PROBE_READY: ${{ secrets.SMOKE_ID_TOKEN != '' && secrets.ASSISTANT_INVOKER_TOKEN != '' }}
           SHUTDOWN_UPTIME_NAME: ${{ inputs.action == 'full' && secrets.SHUTDOWN_UPTIME_NAME || '' }}
           APPROVAL: ${{ secrets.CLOUD_APPROVAL_JSON }}
+          REQUEST: ${{ secrets.CLOUD_REQUEST_JSON }}
+          CI_LOOKUP_TOKEN: ${{ github.token }}
           CLOUD_APPROVAL_SHA256: ${{ secrets.CLOUD_APPROVAL_SHA256 }}
           ACTION: ${{ inputs.action }}
           REVISION: ${{ inputs.revision }}
@@ -173,11 +175,32 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          export -n APPROVAL PRIOR PRIOR_SQL LOAD_INVENTORY
+          export -n APPROVAL REQUEST PRIOR PRIOR_SQL LOAD_INVENTORY CI_LOOKUP_TOKEN
+          readonly CI_LOOKUP_TOKEN ACTION BUILD_RUN_ID
           [[ "$ACTION" != runtime-probe || "$PRIVATE_PROBE_READY" == true ]]
           [[ "$CLOUD_APPROVAL_SHA256" =~ ^[0-9a-f]{64}$ ]]
           store=/etc/productivity-intelligence/approvals
           sudo install -d -o root -g root -m 755 "$store"
+          check_hosted_release=false
+          if [[ -n "$REQUEST" ]]; then
+            request_digest="$(printf %s "$REQUEST" | sha256sum | cut -d' ' -f1)"
+            printf %s "$APPROVAL" | jq -e --arg digest "$request_digest" \
+              '.schema == "operation/sole-v1" and .request_sha256 == $digest' >/dev/null
+            printf 'CLOUD_REQUEST_SHA256=%s\n' "$request_digest" >> "$GITHUB_ENV"
+            printf %s "$REQUEST" | sudo install -o root -g "$(id -gn)" -m 440 /dev/stdin "$store/$request_digest.json"
+            sudo install -d -o root -g root -m 755 /var/lib/productivity-intelligence
+            permits=/var/lib/productivity-intelligence/permits
+            sudo install -d -o root -g "$(id -gn)" -m 770 "$permits"
+            printf %s "$request_digest" | sudo install -o root -g "$(id -gn)" -m 440 /dev/stdin "$permits/$request_digest"
+            sudo install -d -o "$(id -u)" -g "$(id -g)" -m 700 /var/lib/productivity-intelligence/operations
+            case "$ACTION" in
+              build|migrate|deploy|verify) check_hosted_release=true ;;
+            esac
+          else
+            printf %s "$APPROVAL" | jq -e '.schema == "operation/v1"' >/dev/null
+          fi
+          readonly check_hosted_release
+          unset REQUEST
           printf %s "$APPROVAL" | sudo install -o root -g "$(id -gn)" -m 440 /dev/stdin "$store/$CLOUD_APPROVAL_SHA256.json"
           unset APPROVAL
           echo "CLOUD_APPROVAL_SHA256=$CLOUD_APPROVAL_SHA256" >> "$GITHUB_ENV"
@@ -185,8 +208,9 @@ jobs:
             rollback) export CLOUD_OPERATION_TARGET="$REVISION" ;;
             runtime-promote)
               export CLOUD_OPERATION_TARGET="$BUILD_RUN_ID/$PERCENT"
-              export ROLLOUT_BASELINE_SHA256="$(sha256sum "$RUNNER_TEMP/approved-rollout/baseline.json" | cut -d' ' -f1)"
-              export ROLLOUT_CHANGE_SHA256="$(sha256sum "$RUNNER_TEMP/approved-rollout/change.json" | cut -d' ' -f1)"
+              ROLLOUT_BASELINE_SHA256="$(sha256sum "$RUNNER_TEMP/approved-rollout/baseline.json" | cut -d' ' -f1)"
+              ROLLOUT_CHANGE_SHA256="$(sha256sum "$RUNNER_TEMP/approved-rollout/change.json" | cut -d' ' -f1)"
+              export ROLLOUT_BASELINE_SHA256 ROLLOUT_CHANGE_SHA256
               ;;
             deploy|full)
               [[ "$ANALYTICS_APPROVAL_SHA256" =~ ^[0-9a-f]{64}$ ]]
@@ -212,9 +236,14 @@ jobs:
           source setup/common.sh
           validate_config
           [[ "$ENABLE_BILLABLE_OPERATIONS" == true && "$BILLING_ACK" == I_ACKNOWLEDGE_GCP_CHARGES ]]
-          verify_operation "$ACTION"
+          verify_operation "$ACTION" --preflight
           if [[ "$ACTION" == deploy || "$ACTION" == full ]]; then
             "$PYTHON_BIN" setup/bigquery_setup.py --preflight-promotion
+          fi
+          if [[ "$check_hosted_release" == true ]]; then
+            GH_TOKEN="${CI_LOOKUP_TOKEN:?}" "$PYTHON_BIN" -I -B setup/hosted_evidence.py "$ACTION" "$BUILD_RUN_ID"
+            # A lookup may have outlived the decision.
+            verify_operation "$ACTION" --preflight
           fi
       - uses: google-github-actions/auth@v2
         if: ${{ !contains(inputs.action, '-plan') }}
@@ -232,11 +261,14 @@ jobs:
           SHUTDOWN_UPTIME_NAME: ${{ inputs.action == 'full' && secrets.SHUTDOWN_UPTIME_NAME || '' }}
           SMOKE_ID_TOKEN: ${{ contains(fromJSON('["verify","promote","full"]'), inputs.action) && secrets.SMOKE_ID_TOKEN || '' }}
         run: |
-          if [[ "$APPROVED_ACTION" == rollback ]]; then
-            bash setup/cloud_operations.sh rollback "$REVISION"
-          else
-            bash setup/cloud_operations.sh "$APPROVED_ACTION"
+          set -euo pipefail
+          command=(bash setup/cloud_operations.sh)
+          if [[ -n "${CLOUD_REQUEST_SHA256:-}" ]]; then
+            command=(python -I -B setup/maintainer.py)
           fi
+          args=("$APPROVED_ACTION")
+          if [[ "$APPROVED_ACTION" == rollback ]]; then args+=("$REVISION"); fi
+          "${command[@]}" "${args[@]}"
       - name: Probe the approved candidate
         if: inputs.action == 'runtime-probe' && github.event.repository.private
         shell: bash
@@ -289,5 +321,9 @@ jobs:
           fi
           if [[ "${CLOUD_APPROVAL_SHA256:-}" =~ ^[0-9a-f]{64}$ ]]; then
             sudo rm -f -- "/etc/productivity-intelligence/approvals/$CLOUD_APPROVAL_SHA256.json"
+          fi
+          if [[ "${CLOUD_REQUEST_SHA256:-}" =~ ^[0-9a-f]{64}$ ]]; then
+            sudo rm -f -- "/etc/productivity-intelligence/approvals/$CLOUD_REQUEST_SHA256.json"
+            sudo rm -f -- "/var/lib/productivity-intelligence/permits/$CLOUD_REQUEST_SHA256"
           fi
           rm -f -- "$RUNNER_TEMP/probe.json" "$RUNNER_TEMP/approved-rollout/"{baseline,change,probe,restore,load,cleanup}.json

@@ -3,10 +3,15 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      expected_commit:
+        description: Full reviewed master commit for this one CI run
+        type: string
+        required: true
 
 permissions:
   contents: read
-  pull-requests: read
 
 jobs:
   test:
@@ -33,10 +38,67 @@ jobs:
       TEST_POSTGRES_USER: postgres
       TEST_POSTGRES_PASSWORD: postgres
     steps:
+      - name: Check manual CI authorization
+        shell: bash
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          REVIEWED_COMMIT: ${{ vars.CI_REVIEWED_COMMIT }}
+          REVIEWED_TREE: ${{ vars.CI_REVIEWED_TREE }}
+          REVIEWED_ACTOR: ${{ vars.CI_REVIEWED_ACTOR }}
+          REVIEWED_NUMBER: ${{ vars.CI_REVIEWED_RUN_NUMBER }}
+          REVIEWED_START: ${{ vars.CI_REVIEWED_START_EPOCH }}
+          REVIEWED_END: ${{ vars.CI_REVIEWED_END_EPOCH }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          set -euo pipefail
+          case "$GITHUB_EVENT_NAME" in
+            push|pull_request) exit 0 ;;
+            workflow_dispatch) ;;
+            *) exit 1 ;;
+          esac
+          [[ "$GITHUB_REPOSITORY" == PiyushJayant/productivity-intelligence-platform ]]
+          [[ "$GITHUB_REF" == refs/heads/master && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          [[ "$REVIEWED_NUMBER" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_NUMBER" == "$REVIEWED_NUMBER" ]]
+          [[ -n "$REVIEWED_ACTOR" && "$GITHUB_ACTOR" == "$REVIEWED_ACTOR" ]]
+          [[ "$TRIGGERING_ACTOR" == "$GITHUB_ACTOR" ]]
+          [[ "$REVIEWED_COMMIT" =~ ^[0-9a-f]{40}$ && "$REVIEWED_TREE" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$EXPECTED_COMMIT" == "$REVIEWED_COMMIT" && "$GITHUB_SHA" == "$REVIEWED_COMMIT" ]]
+          [[ "$WORKFLOW_SHA" == "$GITHUB_SHA" ]]
+          [[ "$REVIEWED_START" =~ ^[1-9][0-9]{9}$ && "$REVIEWED_END" =~ ^[1-9][0-9]{9}$ ]]
+          now="$(date -u +%s)"
+          (( REVIEWED_START <= now && now < REVIEWED_END && REVIEWED_END - REVIEWED_START <= 86400 ))
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify exact checkout
+        shell: bash
+        env:
+          REVIEWED_TREE: ${{ vars.CI_REVIEWED_TREE }}
+        run: |
+          set -euo pipefail
+          checked="$(git rev-parse --verify HEAD)"
+          tree="$(git rev-parse --verify 'HEAD^{tree}')"
+          changes="$(git status --porcelain --untracked-files=all)"
+          [[ "$checked" == "$GITHUB_SHA" && -z "$changes" ]]
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$tree" == "$REVIEWED_TREE" ]]
+          fi
+          printf 'Verified hosted commit %s and tree %s\n' "$checked" "$tree"
+      - name: Secret scan
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Use the same scanner on every event, including manual dispatch.
+          scan() {
+            docker run --rm --network=none --read-only --cap-drop=ALL \
+              --security-opt=no-new-privileges --user="$(id -u):$(id -g)" \
+              --volume="$GITHUB_WORKSPACE:/repo:ro" --workdir=/repo \
+              zricethezav/gitleaks:v8.24.2 "$@" --redact .
+          }
+          scan git --log-opts="--all HEAD"
+          scan dir
       - uses: actions/setup-python@v7
         with:
           python-version: '3.15'
@@ -66,15 +128,6 @@ jobs:
           scratch="$(mktemp -d "${RUNNER_TEMP:?}/pytest.XXXXXXXX")"
           trap 'rm -rf -- "$scratch"' EXIT
           python -m pytest -ra --basetemp "$scratch/tests" -p setup.ci_pytest
-      - name: Build offline release evidence
-        run: python -m setup.offline_release_checks --evidence offline-release-evidence.json
-      - name: Publish offline release evidence
-        uses: actions/upload-artifact@v6
-        with:
-          name: offline-release-evidence
-          path: offline-release-evidence.json
-          if-no-files-found: error
-          retention-days: 30
       - name: Validate deterministic agent evaluation manifest
         run: python setup/evaluate_contracts.py
       - name: Audit development, runtime, setup and migration dependencies
@@ -87,16 +140,23 @@ jobs:
           for script in setup/*.sh cleanup/*.sh; do bash -n "$script"; done
           shellcheck -x setup/*.sh cleanup/*.sh
           node --check productivity_intelligence/console/console.js
-      - name: Secret scan
-        uses: gitleaks/gitleaks-action@v3
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
       - name: Parse deployment YAML
         run: >-
           python -c "from pathlib import Path; import yaml;
           files=list(Path('.').glob('*.yaml'))+list(Path('.github/workflows').glob('*.yml'))+list(Path('mcp_toolbox').glob('*.yaml'));
           [yaml.safe_load(p.read_text()) for p in files];
           print(f'validated {len(files)} YAML files')"
+      - name: Check manual CI deadline before image builds
+        shell: bash
+        env:
+          REVIEWED_END: ${{ vars.CI_REVIEWED_END_EPOCH }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$REVIEWED_END" =~ ^[1-9][0-9]{9}$ ]]
+            now="$(date -u +%s)"
+            (( now < REVIEWED_END ))
+          fi
       - run: docker build -t productivity-intelligence:test .
       - run: docker build -f Dockerfile.toolbox -t productivity-toolbox:test .
       - run: docker build -f Dockerfile.dispatch-toolbox -t productivity-dispatch-toolbox:test .
@@ -112,3 +172,23 @@ jobs:
           for tag in (images.ASSISTANT, images.MIGRATE):
               smoke(tag, tag)
           PY
+      - name: Build offline release evidence
+        run: python -m setup.offline_release_checks --evidence offline-release-evidence.json
+      - name: Check manual CI deadline before publishing evidence
+        shell: bash
+        env:
+          REVIEWED_END: ${{ vars.CI_REVIEWED_END_EPOCH }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$REVIEWED_END" =~ ^[1-9][0-9]{9}$ ]]
+            now="$(date -u +%s)"
+            (( now < REVIEWED_END ))
+          fi
+      - name: Publish offline release evidence
+        uses: actions/upload-artifact@v6
+        with:
+          name: offline-release-evidence
+          path: offline-release-evidence.json
+          if-no-files-found: error
+          retention-days: 30
