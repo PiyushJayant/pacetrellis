@@ -15,9 +15,9 @@ AGENTS_DIR = os.environ.get(
 if AGENTS_DIR not in sys.path:
     sys.path.insert(0, AGENTS_DIR)
 
-from productivity_intelligence.config import settings  # noqa: E402
-from productivity_intelligence.identity import identity_middleware  # noqa: E402
-from productivity_intelligence.observability import (  # noqa: E402
+from pacetrellis.config import settings  # noqa: E402
+from pacetrellis.identity import identity_middleware  # noqa: E402
+from pacetrellis.observability import (  # noqa: E402
     configure_logging,
     request_observability_middleware,
 )
@@ -26,29 +26,29 @@ configure_logging()
 
 # Force capability discovery during process startup. ADK otherwise imports an
 # agent lazily on the first conversational request, making readiness vacuous.
-from productivity_intelligence.action_api import creation_router  # noqa: E402
-from productivity_intelligence.action_api import router as action_router  # noqa: E402
-from productivity_intelligence.agent import root_agent as _root_agent  # noqa: E402,F401
-from productivity_intelligence.auth_session_api import router as auth_session_router  # noqa: E402
-from productivity_intelligence.booking_api import router as booking_router  # noqa: E402
-from productivity_intelligence.chat_output import chat_output_middleware  # noqa: E402
-from productivity_intelligence.console_api import router as console_router  # noqa: E402
-from productivity_intelligence.context_api import router as context_router  # noqa: E402
-from productivity_intelligence.learning_api import router as learning_router  # noqa: E402
-from productivity_intelligence.memory_api import router as memory_router  # noqa: E402
-from productivity_intelligence.privacy_api import router as privacy_router  # noqa: E402
-from productivity_intelligence.review_api import router as review_router  # noqa: E402
-from productivity_intelligence.runtime_store import register_services  # noqa: E402
-from productivity_intelligence.skills_api import router as skills_router  # noqa: E402
-from productivity_intelligence.status import capabilities  # noqa: E402
-from productivity_intelligence.task_goals_api import router as task_goals_router  # noqa: E402
-from productivity_intelligence.tenant_admin_api import router as tenant_admin_router  # noqa: E402
-from productivity_intelligence.watch_api import router as watch_router  # noqa: E402
-from productivity_intelligence.workflows_api import router as workflow_router  # noqa: E402
+from pacetrellis.action_api import creation_router  # noqa: E402
+from pacetrellis.action_api import router as action_router  # noqa: E402
+from pacetrellis.agent import root_agent as _root_agent  # noqa: E402,F401
+from pacetrellis.auth_session_api import router as auth_session_router  # noqa: E402
+from pacetrellis.booking_api import router as booking_router  # noqa: E402
+from pacetrellis.chat_output import chat_output_middleware  # noqa: E402
+from pacetrellis.console_api import router as console_router  # noqa: E402
+from pacetrellis.context_api import router as context_router  # noqa: E402
+from pacetrellis.learning_api import router as learning_router  # noqa: E402
+from pacetrellis.memory_api import router as memory_router  # noqa: E402
+from pacetrellis.privacy_api import router as privacy_router  # noqa: E402
+from pacetrellis.review_api import router as review_router  # noqa: E402
+from pacetrellis.runtime_store import register_services  # noqa: E402
+from pacetrellis.skills_api import router as skills_router  # noqa: E402
+from pacetrellis.status import capabilities  # noqa: E402
+from pacetrellis.task_goals_api import router as task_goals_router  # noqa: E402
+from pacetrellis.tenant_admin_api import router as tenant_admin_router  # noqa: E402
+from pacetrellis.watch_api import router as watch_router  # noqa: E402
+from pacetrellis.workflows_api import router as workflow_router  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
-logger.info("Starting Productivity Intelligence Platform...")
+logger.info("Starting PaceTrellis...")
 
 storage_uri = register_services() if settings.auth_mode == "identity_platform" else None
 app = get_fast_api_app(

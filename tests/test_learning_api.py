@@ -9,8 +9,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from productivity_intelligence import learning_api as api
-from productivity_intelligence.identity import RequestIdentity, identity_scope
+from pacetrellis import learning_api as api
+from pacetrellis.identity import RequestIdentity, identity_scope
 
 OWNER = RequestIdentity(uuid4(), uuid4(), "student", "issuer", "member")
 REQUEST = {"goal_id": str(uuid4())}

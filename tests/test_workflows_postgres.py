@@ -13,7 +13,7 @@ pytestmark = pytest.mark.postgres
 
 
 def workflow(conn, action, payload, *, tenant=TENANT, owner=OWNER):
-    conn.cursor().execute("SET LOCAL ROLE productivity_app")
+    conn.cursor().execute("SET LOCAL ROLE pacetrellis_app")
     result = scalar(
         conn,
         "SELECT workflow_command(%s,%s,%s,%s::jsonb)",

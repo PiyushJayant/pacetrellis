@@ -22,7 +22,7 @@ from setup.teardown_inventory import (
 ROOT = Path(__file__).resolve().parents[1]
 ACCOUNT = "AAAAAA-BBBBBB-CCCCCC"
 BUDGET = f"billingAccounts/{ACCOUNT}/budgets/ours"
-POLICY = "Productivity Intelligence 5xx rate"
+POLICY = "PaceTrellis 5xx rate"
 POLICY_ID = "projects/test-project/alertPolicies/1"
 UPTIME_ID = "projects/test-project/uptimeCheckConfigs/abc"
 
@@ -116,7 +116,7 @@ def _run_cleanup(tmp_path: Path, *, confirmation: str = "test-project", extra_en
         "monitoring_render.py",
     ):
         shutil.copy2(ROOT / "setup" / module, sandbox / "setup" / module)
-    package = sandbox / "productivity_intelligence"
+    package = sandbox / "pacetrellis"
     package.mkdir()
     for module in ("__init__.py", "resource_names.py"):
         shutil.copy2(ROOT / package.name / module, package / module)
@@ -276,8 +276,8 @@ def test_cleanup_verifies_absence_and_handles_optional_dispatch(tmp_path):
         "datastream connection-profiles describe src",
         "datastream connection-profiles describe dst",
         "datastream private-connections describe priv",
-        "logging metrics describe productivity_mcp_failures",
-        "logging metrics describe productivity_worker_expired_leases",
+        "logging metrics describe pacetrellis_mcp_failures",
+        "logging metrics describe pacetrellis_worker_expired_leases",
         "monitoring dashboards list",
         "iam service-accounts describe a@test-project.iam.gserviceaccount.com",
         "iam roles describe lifecycleRole",
@@ -373,7 +373,7 @@ def test_provisioning_preserves_other_projects_and_refuses_ambiguous_budgets():
     {"CURRENT_POLICIES": json.dumps([{"name": POLICY_ID + "2", "displayName": POLICY}])},
     {"CURRENT_POLICIES": json.dumps([{
         "name": POLICY_ID + "2",
-        "displayName": "Productivity Intelligence analytics replica CPU",
+        "displayName": "PaceTrellis analytics replica CPU",
     }])},
     {"ENABLE_CMEK": "true", "KMS": '[{"state":"ENABLED","name":"unexpected"}]'},
 ])
@@ -389,7 +389,7 @@ def test_cleanup_deletes_only_approved_project_budget(tmp_path):
         "BUDGETS": json.dumps([OTHER, _budget()]),
         "BUDGETS_AFTER": json.dumps([OTHER]),
         "CURRENT_POLICIES": json.dumps([{
-            "displayName": "Productivity Intelligence unrelated",
+            "displayName": "PaceTrellis unrelated",
             "name": POLICY_ID + "2",
         }]),
     })
@@ -419,7 +419,7 @@ def test_incomplete_and_inconclusive_readback_blocks_success(tmp_path):
         "BUDGETS_AFTER": json.dumps([_budget()]),
         "FAIL_MATCH": "run services describe assistant",
         "FAIL_MSG": "ERROR: (gcloud.compute.networks.describe) NOT_FOUND: other resource",
-        "SINK": '{"name":"_Default","exclusions":[{"name":"productivity-health-success"}]}',
+        "SINK": '{"name":"_Default","exclusions":[{"name":"pacetrellis-health-success"}]}',
         "PEERING": '[{"service":"servicenetworking.googleapis.com"}]',
         "IAM": json.dumps({"bindings": [{
             "role": "roles/aiplatform.user",

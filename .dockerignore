@@ -50,7 +50,7 @@ setup/*
 !setup/alloydb_schema.sql
 !setup/migrations/
 !setup/migrations/*.sql
-!productivity_intelligence/__init__.py
-!productivity_intelligence/tokenization.py
-!productivity_intelligence/resource_names.py
+!pacetrellis/__init__.py
+!pacetrellis/tokenization.py
+!pacetrellis/resource_names.py
 !setup/seed_demo.sql

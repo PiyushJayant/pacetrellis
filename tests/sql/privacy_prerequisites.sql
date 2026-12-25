@@ -1,6 +1,6 @@
-CREATE ROLE productivity_app NOLOGIN;
-CREATE ROLE productivity_privacy NOLOGIN;
-CREATE ROLE productivity_cdc NOLOGIN;
+CREATE ROLE pacetrellis_app NOLOGIN;
+CREATE ROLE pacetrellis_privacy NOLOGIN;
+CREATE ROLE pacetrellis_cdc NOLOGIN;
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 CREATE TABLE tenants (
@@ -16,11 +16,11 @@ CREATE TABLE tenant_memberships (
   role TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active',
   PRIMARY KEY (tenant_id, subject_id)
 );
-CREATE TABLE productivity_topics (
+CREATE TABLE pacetrellis_topics (
   topic_id TEXT PRIMARY KEY, display_name TEXT NOT NULL,
   taxonomy_version TEXT NOT NULL, is_active BOOLEAN NOT NULL DEFAULT true
 );
-INSERT INTO productivity_topics(topic_id, display_name, taxonomy_version)
+INSERT INTO pacetrellis_topics(topic_id, display_name, taxonomy_version)
 VALUES
   ('operations', 'Operations', 'v1'),
   ('engineering', 'Engineering', 'v1'),
@@ -69,7 +69,7 @@ CREATE TABLE daily_activity_aggregates (
   PRIMARY KEY (tenant_id, activity_date, topic_id, event_type)
 );
 
-CREATE FUNCTION classify_productivity_topic(input_text TEXT) RETURNS TEXT
+CREATE FUNCTION classify_pacetrellis_topic(input_text TEXT) RETURNS TEXT
 LANGUAGE sql IMMUTABLE AS $$
   SELECT CASE WHEN input_text ~* '(deploy|cloud)' THEN 'operations'
     ELSE 'uncategorized' END

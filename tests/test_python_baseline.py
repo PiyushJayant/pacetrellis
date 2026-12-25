@@ -65,7 +65,7 @@ class PythonBaselineTests(unittest.TestCase):
         with TemporaryDirectory() as folder:
             root = Path(folder)
             (root / "main.py").write_text("raise RuntimeError")
-            for name in ("setup", "productivity_intelligence", "tests"):
+            for name in ("setup", "pacetrellis", "tests"):
                 nested = root / name / "nested"
                 nested.mkdir(parents=True)
                 (nested / "module.py").write_text("raise RuntimeError")

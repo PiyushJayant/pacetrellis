@@ -20,7 +20,7 @@ CREATE TABLE watch_inbox (
 CREATE INDEX watch_expiry ON watch_inbox(received_at);
 CREATE INDEX watch_pending ON watch_inbox(event_id) WHERE delivered_at IS NULL;
 CREATE INDEX watch_owner ON watch_inbox(tenant_id,owner_id,delivered_at DESC);
-REVOKE ALL ON watch_subscriptions,watch_inbox FROM PUBLIC,productivity_app;
+REVOKE ALL ON watch_subscriptions,watch_inbox FROM PUBLIC,pacetrellis_app;
 
 CREATE FUNCTION watch_record() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
 SET search_path=pg_catalog,public,pg_temp AS $$
@@ -130,4 +130,4 @@ EXCEPTION WHEN data_exception OR check_violation THEN RETURN invalid;
 END
 $$;
 REVOKE ALL ON FUNCTION watch_command(uuid,uuid,text,jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION watch_command(uuid,uuid,text,jsonb) TO productivity_app;
+GRANT EXECUTE ON FUNCTION watch_command(uuid,uuid,text,jsonb) TO pacetrellis_app;

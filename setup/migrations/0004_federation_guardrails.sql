@@ -11,6 +11,6 @@ CREATE INDEX IF NOT EXISTS activity_events_tenant_entity_latest_idx
   INCLUDE (event_type)
   WHERE NOT is_synthetic;
 
-ALTER ROLE productivity_analytics SET default_transaction_read_only = on;
-ALTER ROLE productivity_analytics SET application_name = 'productivity-federation';
-REVOKE CREATE ON SCHEMA public FROM productivity_analytics;
+ALTER ROLE pacetrellis_analytics SET default_transaction_read_only = on;
+ALTER ROLE pacetrellis_analytics SET application_name = 'pacetrellis-federation';
+REVOKE CREATE ON SCHEMA public FROM pacetrellis_analytics;

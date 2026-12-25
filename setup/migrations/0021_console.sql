@@ -36,4 +36,4 @@ BEGIN
 END
 $$;
 REVOKE ALL ON FUNCTION console_command(uuid,uuid,text,jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION console_command(uuid,uuid,text,jsonb) TO productivity_app;
+GRANT EXECUTE ON FUNCTION console_command(uuid,uuid,text,jsonb) TO pacetrellis_app;

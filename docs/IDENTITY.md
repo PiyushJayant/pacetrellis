@@ -1,7 +1,7 @@
 # Identity, invitations and permissions
 
 The assistant accepts Identity Platform tokens in full authenticated mode. The
-[middleware](../productivity_intelligence/identity.py) verifies the signature,
+[middleware](../pacetrellis/identity.py) verifies the signature,
 project, issuer and provider realm. Every protected request checks account status,
 provider revocation time and current custom claims, then compares the signed
 tenant, role and membership version with the active database grant. A provider
@@ -89,7 +89,7 @@ grant exists.
    expiration. It sends no email. Give the intended recipient the invitation ID
    through an approved private channel. Never put the ID in a URL.
 2. The recipient submits email, password and `invitation_id` through the console.
-   The [session API](../productivity_intelligence/auth_session_api.py) verifies the
+   The [session API](../pacetrellis/auth_session_api.py) verifies the
    account and resolves the pending grant by invitation ID and derived subject.
    It refuses to overwrite another application tenant. The provider adapter
    preserves unrelated custom attributes when writing the role, tenant and
@@ -100,7 +100,7 @@ grant exists.
    short-lived ID token, refresh token, expiry in seconds, subject, tenant and role.
    A final membership check also runs on sign-in and refresh.
 
-The [membership adapter](../productivity_intelligence/membership.py) translates
+The [membership adapter](../pacetrellis/membership.py) translates
 `actor_subject_id` and `target_subject_id` to the existing SQL payload keys
 `actor` and `target`. The invitation commands are `issue`, `prepare`,
 `accept` and `cancel`.
@@ -158,7 +158,7 @@ serialize conflicting changes. No user role confers cloud IAM permissions.
 
 The [operation record](CLOUD_AUTHORIZATION.md#identity-resources) binds the
 assistant's service account, project, provider realm and API operations.
-The [runtime adapter](../productivity_intelligence/identity_provider.py)
+The [runtime adapter](../pacetrellis/identity_provider.py)
 uses the assistant's application default credentials for both account operations.
 The browser web key is only for password and refresh exchanges.
 
@@ -182,11 +182,11 @@ bootstrap operator privileges separately and keep a single claim writer active.
 | Principal | Access to review |
 |---|---|
 | `ASSISTANT_SA` | Invokes the private assistant Toolbox without a database password. Uses the pseudonymization and web-key secrets. Review project-wide model, MCP, BigQuery job, data and connection grants, especially dataset scope. |
-| `TOOLBOX_SA` / `productivity_app` | Uses the app database secret and AlloyDB client permission. Direct task, note and event access and scoped SQL functions for membership, sessions and workflows. Deny raw activity, invitations, workflow internals, dispatch and erasure execution. |
-| `productivity_dispatch` | Dedicated login can execute `dispatch_command`. No direct job tables or assistant functions. See [worker identity and recovery](PERSISTENT_TASKS.md). |
-| `productivity_analytics` | Read-only access to activity, tenants and membership for federation. Review the connection service identity's AlloyDB scope and [reporting controls](REPORTING.md). |
+| `TOOLBOX_SA` / `pacetrellis_app` | Uses the app database secret and AlloyDB client permission. Direct task, note and event access and scoped SQL functions for membership, sessions and workflows. Deny raw activity, invitations, workflow internals, dispatch and erasure execution. |
+| `pacetrellis_dispatch` | Dedicated login can execute `dispatch_command`. No direct job tables or assistant functions. See [worker identity and recovery](PERSISTENT_TASKS.md). |
+| `pacetrellis_analytics` | Read-only access to activity, tenants and membership for federation. Review the connection service identity's AlloyDB scope and [reporting controls](REPORTING.md). |
 | `MIGRATION_SA` | Administrative SQL, database and pseudonymization secrets. Require an approved job scope, exclusive execution and no scheduled trigger. |
-| `PRIVACY_SA` / `productivity_privacy` | Dedicated database and pseudonymization secrets. Tokenization, rollup, erasure, failure and expiry functions only. Keep [privacy scheduling](PRIVACY_MAINTENANCE.md) disabled. |
+| `PRIVACY_SA` / `pacetrellis_privacy` | Dedicated database and pseudonymization secrets. Tokenization, rollup, erasure, failure and expiry functions only. Keep [privacy scheduling](PRIVACY_MAINTENANCE.md) disabled. |
 | `LIFECYCLE_SA` and `SCHEDULER_SA` | Review the project-scoped instance get/update role and job invocation grants against the approved resource inventory. Keep triggers paused. |
 | `DEPLOYER_MEMBER` | Review token creation on the assistant identity and use of the scheduler identity. Treat both as impersonation privileges. |
 

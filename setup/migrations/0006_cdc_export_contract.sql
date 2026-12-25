@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS analytics_export_events (
   entity_type TEXT NOT NULL,
   event_type TEXT NOT NULL,
   priority TEXT,
-  topic_id TEXT NOT NULL REFERENCES productivity_topics(topic_id),
+  topic_id TEXT NOT NULL REFERENCES pacetrellis_topics(topic_id),
   is_synthetic BOOLEAN NOT NULL DEFAULT false,
   occurred_at TIMESTAMPTZ NOT NULL,
   exported_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -262,17 +262,17 @@ REVOKE ALL ON FUNCTION sync_activity_event_to_export() FROM PUBLIC;
 REVOKE ALL ON FUNCTION list_pending_analytics_export(INTEGER) FROM PUBLIC;
 REVOKE ALL ON FUNCTION apply_activity_export_tokens(JSONB) FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION list_unpseudonymized_activity(INTEGER)
-  FROM productivity_privacy;
+  FROM pacetrellis_privacy;
 REVOKE EXECUTE ON FUNCTION apply_activity_subject_tokens(JSONB)
-  FROM productivity_privacy;
+  FROM pacetrellis_privacy;
 GRANT EXECUTE ON FUNCTION list_pending_analytics_export(INTEGER)
-  TO productivity_privacy;
+  TO pacetrellis_privacy;
 GRANT EXECUTE ON FUNCTION apply_activity_export_tokens(JSONB)
-  TO productivity_privacy;
+  TO pacetrellis_privacy;
 
-GRANT USAGE ON SCHEMA public TO productivity_cdc;
-GRANT SELECT ON analytics_export_events TO productivity_cdc;
-ALTER ROLE productivity_cdc WITH REPLICATION;
-ALTER ROLE productivity_cdc SET default_transaction_read_only = on;
-ALTER ROLE productivity_cdc SET statement_timeout = '60s';
-ALTER ROLE productivity_cdc SET idle_in_transaction_session_timeout = '60s';
+GRANT USAGE ON SCHEMA public TO pacetrellis_cdc;
+GRANT SELECT ON analytics_export_events TO pacetrellis_cdc;
+ALTER ROLE pacetrellis_cdc WITH REPLICATION;
+ALTER ROLE pacetrellis_cdc SET default_transaction_read_only = on;
+ALTER ROLE pacetrellis_cdc SET statement_timeout = '60s';
+ALTER ROLE pacetrellis_cdc SET idle_in_transaction_session_timeout = '60s';

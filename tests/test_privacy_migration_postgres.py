@@ -81,7 +81,7 @@ def test_privacy_migration_is_idempotent_and_enforces_core_contracts():
         assert cursor.fetchone()[0] == 0
         cursor.execute("SELECT issuer, disabled_at FROM subjects WHERE id = %s", (member,))
         issuer, disabled_at = cursor.fetchone()
-        assert issuer == "urn:productivity-intelligence:erased"
+        assert issuer == "urn:pacetrellis:erased"
         assert disabled_at is not None
         connection.rollback()
     finally:

@@ -33,7 +33,7 @@ def test_ci_requires_the_release_interpreter_and_full_checks():
     assert commands.index(check) < commands.index("python -m pip install -r requirements-dev.txt")
     assert "python -m pip check" in commands
     assert "python -m setup.verify_environment" in commands
-    assert "mypy main.py productivity_intelligence setup" in commands
+    assert "mypy main.py pacetrellis setup" in commands
     regression, = [s for s in steps if "python -m pytest" in s.get("run", "")]
     run = regression["run"]
     assert run in commands and regression["shell"] == "bash"
@@ -52,7 +52,7 @@ def test_ci_requires_the_release_interpreter_and_full_checks():
     syntax, = [s for s in steps if "shellcheck" in s.get("run", "")]
     assert 'for script in setup/*.sh cleanup/*.sh; do bash -n "$script"' in syntax["run"]
     assert "shellcheck -x setup/*.sh cleanup/*.sh" in syntax["run"]
-    assert "node --check productivity_intelligence/console/console.js" in syntax["run"]
+    assert "node --check pacetrellis/console/console.js" in syntax["run"]
 
 
 @pytest.mark.parametrize("case", [
@@ -124,18 +124,19 @@ def test_offline_contract_records_runtime_and_role():
     assert payload["python_role"] == check_python.check_runtime()
 
 
-def test_comment_edits_do_not_reapply_installed_sql_or_allow_drift():
+def test_replay_requires_exact_pacetrellis_checksums():
     migrations = discover_migrations(Path("setup"))
     installed = {item.version: item.checksum for item in migrations}
-    installed["0001_baseline"] = (
-        "2689293b8b92bca0c0d15b095c0b966fb8fbee9fec6b3059dd4cb9745436deef"
-    )
-    installed["0004_federation_guardrails"] = (
-        "58ea2d8f9f85dd3b530c93669a9e49f0eb669753bfc625b995c3063f68e2c05b"
-    )
     assert apply_migrations(FakeCursor(installed), migrations) == []
-    for index in (0, 3):
+    # The role and issuer names changed in the SQL itself. Reject pre-rename schemas.
+    previous = {
+        0: "597695114fae379bc6b7f77054cd36e3cf9d1bf93fad0da1d7289a3a8f6ff132",
+        3: "49f89aafd48188bc7503e9db2d2f9bd769d99d4c344c76ba49c8884ce18c2e47",
+    }
+    for index, old_checksum in previous.items():
         current = migrations[index]
+        with pytest.raises(RuntimeError, match="changed after application"):
+            plan_migrations(FakeCursor({**installed, current.version: old_checksum}), migrations)
         corrupt = {**installed, current.version: "0" * 64}
         with pytest.raises(RuntimeError, match="changed after application"):
             plan_migrations(FakeCursor(corrupt), migrations)

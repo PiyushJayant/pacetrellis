@@ -12,11 +12,11 @@ import yaml
 from toolbox_core.client import McpHttpTransportV20250618
 from toolbox_core.protocol import ManifestSchema
 
-from productivity_intelligence import config as app_config
-from productivity_intelligence import status, tools
-from productivity_intelligence.config import settings
-from productivity_intelligence.identity import RequestIdentity, identity_scope
-from productivity_intelligence.tokenization import subject_token, tenant_token
+from pacetrellis import config as app_config
+from pacetrellis import status, tools
+from pacetrellis.config import settings
+from pacetrellis.identity import RequestIdentity, identity_scope
+from pacetrellis.tokenization import subject_token, tenant_token
 
 
 @pytest.fixture
@@ -51,7 +51,7 @@ def toolbox(monkeypatch):
 
 
 def test_sensitive_tool_descriptions_distinguish_proposals_from_demo_writes(toolbox):
-    from productivity_intelligence.guardrails import APPROVAL_TARGETS
+    from pacetrellis.guardrails import APPROVAL_TARGETS
 
     config, _ = toolbox
     for name in (*APPROVAL_TARGETS, "create_event"):
@@ -71,11 +71,11 @@ def test_full_startup_registers_all_specialists(toolbox, monkeypatch):
     monkeypatch.setattr(app_config, "settings", replace(settings, app_mode="full"))
     for name in ("agent", "sub_agents.task_agent", "sub_agents.calendar_agent",
                  "sub_agents.notes_agent", "sub_agents.analytics_agent"):
-        path = f"productivity_intelligence.{name}"
+        path = f"pacetrellis.{name}"
         parent, attr = path.rsplit(".", 1)
         monkeypatch.delattr(importlib.import_module(parent), attr, raising=False)
         monkeypatch.delitem(sys.modules, path, raising=False)
-    root = importlib.import_module("productivity_intelligence.agent").root_agent
+    root = importlib.import_module("pacetrellis.agent").root_agent
     assert {a.name for a in root.sub_agents} == {
         "task_agent", "notes_agent", "calendar_agent", "analytics_agent",
     }

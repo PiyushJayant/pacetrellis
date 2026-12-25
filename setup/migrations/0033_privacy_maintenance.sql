@@ -166,4 +166,4 @@ BEGIN
 END
 $$;
 REVOKE ALL ON FUNCTION public.purge_expired_state(integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.purge_expired_state(integer) TO productivity_privacy;
+GRANT EXECUTE ON FUNCTION public.purge_expired_state(integer) TO pacetrellis_privacy;

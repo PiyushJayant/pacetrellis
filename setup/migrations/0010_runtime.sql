@@ -41,8 +41,8 @@ CREATE TABLE chat_artifacts (
          AND octet_length(metadata::text) <= 16384)
 );
 CREATE INDEX chat_artifacts_expiry ON chat_artifacts(created_at);
-REVOKE ALL ON chat_sessions, chat_state, chat_artifacts, chat_events FROM PUBLIC, productivity_app;
-REVOKE ALL ON SEQUENCE runtime_revision FROM PUBLIC, productivity_app;
+REVOKE ALL ON chat_sessions, chat_state, chat_artifacts, chat_events FROM PUBLIC, pacetrellis_app;
+REVOKE ALL ON SEQUENCE runtime_revision FROM PUBLIC, pacetrellis_app;
 
 -- Hold authorization until commit, in the same order as the membership guard.
 CREATE FUNCTION runtime_role(t uuid, u uuid) RETURNS text LANGUAGE plpgsql
@@ -170,4 +170,4 @@ EXCEPTION WHEN unique_violation THEN RETURN '{"conflict":true}';
 END
 $$;
 REVOKE ALL ON FUNCTION runtime_command(uuid,uuid,text,jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION runtime_command(uuid,uuid,text,jsonb) TO productivity_app;
+GRANT EXECUTE ON FUNCTION runtime_command(uuid,uuid,text,jsonb) TO pacetrellis_app;

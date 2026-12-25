@@ -29,7 +29,7 @@ def rejected(cursor, statement, params, code="42501"):
 
 def app_cursor(connection):
     cursor = connection.cursor()
-    cursor.execute("SET LOCAL ROLE productivity_app")
+    cursor.execute("SET LOCAL ROLE pacetrellis_app")
     cursor.execute(PROVISION, (TENANT, OWNER, ADMIN, "admin", "admin"))
     assert cursor.fetchone()[2] == "admin"
     cursor.execute(PROVISION, (TENANT, ADMIN, MEMBER, "member", "member"))
@@ -48,7 +48,7 @@ def test_admin_functions_reject_missing_and_revoked_actors():
             "INSERT INTO tenant_memberships(tenant_id, subject_id, role) VALUES (%s, %s, 'owner')",
             (OTHER, ADMIN),
         )
-        cursor.execute("SET LOCAL ROLE productivity_app")
+        cursor.execute("SET LOCAL ROLE pacetrellis_app")
         cursor.execute("SELECT * FROM list_tenant_members(%s, %s)", (OTHER, ADMIN))
         assert len(cursor.fetchall()) == 1
         for actor in (OTHER, ADMIN):
@@ -73,12 +73,12 @@ def test_privileged_erasure_never_requires_reinstating_a_revoked_member(disable)
             "INSERT INTO notes(title, content, tenant_id, created_by_subject_id) "
             "VALUES ('private', 'lesson', %s, %s)", (TENANT, MEMBER)
         )
-        cursor.execute("SET LOCAL ROLE productivity_app")
+        cursor.execute("SET LOCAL ROLE pacetrellis_app")
         cursor.execute(REVOKE, (TENANT, ADMIN, MEMBER))
         if disable:
             cursor.execute("RESET ROLE")
             cursor.execute("UPDATE subjects SET disabled_at=now() WHERE id=%s", (MEMBER,))
-            cursor.execute("SET LOCAL ROLE productivity_app")
+            cursor.execute("SET LOCAL ROLE pacetrellis_app")
         rejected(cursor, REQUEST, (TENANT, MEMBER, MEMBER))
         rejected(cursor, REQUEST, (TENANT, ADMIN, OTHER))
         rejected(cursor, UPDATE, (TENANT, OWNER, MEMBER, "viewer"))
@@ -86,7 +86,7 @@ def test_privileged_erasure_never_requires_reinstating_a_revoked_member(disable)
         request = cursor.fetchone()[0]
         cursor.execute("SELECT tenant_actor_role(%s, %s)", (TENANT, MEMBER))
         assert cursor.fetchone()[0] is None
-        cursor.execute("SET LOCAL ROLE productivity_privacy")
+        cursor.execute("SET LOCAL ROLE pacetrellis_privacy")
         cursor.execute(ERASE, (request,))
         cursor.execute("RESET ROLE")
         cursor.execute("SELECT count(*) FROM notes WHERE created_by_subject_id=%s", (MEMBER,))
@@ -122,7 +122,7 @@ def test_provisioning_preserves_owner_and_global_disablement():
         cursor.execute(UPDATE, (TENANT, OWNER, MEMBER, "owner"))
         cursor.execute("RESET ROLE")
         cursor.execute("UPDATE subjects SET disabled_at = now() WHERE id = %s", (MEMBER,))
-        cursor.execute("SET LOCAL ROLE productivity_app")
+        cursor.execute("SET LOCAL ROLE pacetrellis_app")
         rejected(cursor, PROVISION, (TENANT, OWNER, MEMBER, "member", "member"))
         rejected(cursor, UPDATE, (TENANT, MEMBER, ADMIN, "member"))
         rejected(cursor, REVOKE, (TENANT, OWNER, OWNER), "23514")
@@ -139,16 +139,16 @@ def test_privacy_worker_rechecks_actor_and_current_target_role():
         assert pending == cursor.fetchone()[0]
         rejected(cursor, ERASE, (pending,))
         cursor.execute(REVOKE, (TENANT, OWNER, ADMIN))
-        cursor.execute("SET LOCAL ROLE productivity_privacy")
+        cursor.execute("SET LOCAL ROLE pacetrellis_privacy")
         rejected(cursor, ERASE, (pending,))
-        cursor.execute("SET LOCAL ROLE productivity_app")
+        cursor.execute("SET LOCAL ROLE pacetrellis_app")
         cursor.execute(PROVISION, (TENANT, OWNER, ADMIN, "admin", "admin"))
         cursor.execute(UPDATE, (TENANT, OWNER, MEMBER, "admin"))
-        cursor.execute("SET LOCAL ROLE productivity_privacy")
+        cursor.execute("SET LOCAL ROLE pacetrellis_privacy")
         rejected(cursor, ERASE, (pending,))
-        cursor.execute("SET LOCAL ROLE productivity_app")
+        cursor.execute("SET LOCAL ROLE pacetrellis_app")
         cursor.execute(UPDATE, (TENANT, OWNER, MEMBER, "member"))
-        cursor.execute("SET LOCAL ROLE productivity_privacy")
+        cursor.execute("SET LOCAL ROLE pacetrellis_privacy")
         cursor.execute(ERASE, (pending,))
         rejected(cursor, ERASE, (pending,), "22023")
         cursor.execute("RESET ROLE")
@@ -165,10 +165,10 @@ def test_queued_self_erasure_cannot_remove_a_newly_sole_owner():
         cursor.execute(REVOKE, (TENANT, OWNER, ADMIN))
         cursor.execute(REQUEST, (TENANT, MEMBER, MEMBER))
         member_request = cursor.fetchone()[0]
-        cursor.execute("SET LOCAL ROLE productivity_privacy")
+        cursor.execute("SET LOCAL ROLE pacetrellis_privacy")
         rejected(cursor, ERASE, (owner_request,), "23514")
         cursor.execute(ERASE, (member_request,))
-        cursor.execute("SET LOCAL ROLE productivity_app")
+        cursor.execute("SET LOCAL ROLE pacetrellis_app")
         cursor.execute("SELECT tenant_actor_role(%s, %s)", (TENANT, OWNER))
         assert cursor.fetchone()[0] == "owner"
         cursor.execute("SELECT tenant_actor_role(%s, %s)", (TENANT, MEMBER))
@@ -182,20 +182,20 @@ def test_revoked_pending_self_erasure_requires_live_privileged_reconfirmation():
         request = cursor.fetchone()[0]
         cursor.execute(REVOKE, (TENANT, OWNER, MEMBER))
         rejected(cursor, REQUEST, (TENANT, MEMBER, MEMBER))
-        cursor.execute("SET LOCAL ROLE productivity_privacy")
+        cursor.execute("SET LOCAL ROLE pacetrellis_privacy")
         rejected(cursor, ERASE, (request,))
-        cursor.execute("SET LOCAL ROLE productivity_app")
+        cursor.execute("SET LOCAL ROLE pacetrellis_app")
         cursor.execute(REQUEST, (TENANT, ADMIN, MEMBER))
         assert cursor.fetchone()[0] == request
         cursor.execute(REVOKE, (TENANT, OWNER, ADMIN))
-        cursor.execute("SET LOCAL ROLE productivity_privacy")
+        cursor.execute("SET LOCAL ROLE pacetrellis_privacy")
         rejected(cursor, ERASE, (request,))
-        cursor.execute("SET LOCAL ROLE productivity_app")
+        cursor.execute("SET LOCAL ROLE pacetrellis_app")
         cursor.execute(REQUEST, (TENANT, OWNER, MEMBER))
         assert cursor.fetchone()[0] == request
         cursor.execute("SELECT tenant_actor_role(%s,%s)", (TENANT, MEMBER))
         assert cursor.fetchone()[0] is None
-        cursor.execute("SET LOCAL ROLE productivity_privacy")
+        cursor.execute("SET LOCAL ROLE pacetrellis_privacy")
         cursor.execute(ERASE, (request,))
         cursor.execute("RESET ROLE")
         cursor.execute(
@@ -216,10 +216,10 @@ def test_concurrent_demotion_and_revocation_cannot_remove_both_owners():
         database = actor.fetchone()[0]
         first.commit()
         with closing(connect(database)) as second:
-            actor.execute("SET LOCAL ROLE productivity_app")
+            actor.execute("SET LOCAL ROLE pacetrellis_app")
             actor.execute(UPDATE, (TENANT, OWNER, OWNER, "member"))
             competing = second.cursor()
-            competing.execute("SET LOCAL ROLE productivity_app")
+            competing.execute("SET LOCAL ROLE pacetrellis_app")
             competing.execute("SET LOCAL lock_timeout = '250ms'")
             # Hold the first write open. The second transaction must wait
             # even though it targets a different owner and uses a different API.

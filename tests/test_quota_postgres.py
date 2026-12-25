@@ -20,7 +20,7 @@ def query(db, sql, args=()):
 
 
 def command(db, payload, op="quota_reserve", tenant=TENANT, owner=OWNER):
-    db.cursor().execute("SET LOCAL ROLE productivity_app")
+    db.cursor().execute("SET LOCAL ROLE pacetrellis_app")
     result = query(db, "SELECT quota_command(%s,%s,%s,%s::jsonb)",
                    (tenant, owner, op, json.dumps(payload)))
     db.commit()
@@ -113,8 +113,8 @@ def test_tools_share_the_call_cap_and_privileged_settings_are_private():
     with operational_database() as db:
         for table in ("tenant_quotas", "quota_receipts", "quota_days"):
             assert not query(db, "SELECT has_table_privilege("
-                             "'productivity_app',%s,'SELECT,UPDATE,DELETE')", (table,))
-        assert not query(db, "SELECT has_function_privilege('productivity_dispatch',"
+                             "'pacetrellis_app',%s,'SELECT,UPDATE,DELETE')", (table,))
+        assert not query(db, "SELECT has_function_privilege('pacetrellis_dispatch',"
                          "'quota_command(uuid,uuid,text,jsonb)','EXECUTE')")
         data = {"key": str(uuid4()), "kind": "tool", "tokens": 0}
         db.cursor().execute(

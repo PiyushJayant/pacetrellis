@@ -9,17 +9,32 @@ ROOT = Path(__file__).parents[1]
 def test_assistant_image_contains_only_the_agent_runtime():
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
     assert "COPY . ." not in dockerfile
-    assert "./agents/productivity_intelligence" in dockerfile
+    assert "COPY pacetrellis ./agents/pacetrellis" in dockerfile.splitlines()
 
 
 def test_product_and_cloud_resource_names_are_consistent():
-    agent = (ROOT / "productivity_intelligence" / "agent.py").read_text(encoding="utf-8")
+    agent = (ROOT / "pacetrellis" / "agent.py").read_text(encoding="utf-8")
     example = (ROOT / ".env.example").read_text(encoding="utf-8")
 
-    assert 'name="productivity_orchestrator"' in agent
-    assert "ASSISTANT_SERVICE_NAME=productivity-intelligence" in example
-    assert "TOOLBOX_SERVICE_NAME=productivity-toolbox" in example
-    assert "ALLOYDB_DATABASE=productivity_platform" in example
+    assert 'name="pacetrellis_orchestrator"' in agent
+    assert {
+        "ASSISTANT_SERVICE_NAME=pacetrellis",
+        "TOOLBOX_SERVICE_NAME=pacetrellis-toolbox",
+        "ALLOYDB_DATABASE=pacetrellis",
+        "APP_DB_USER=pacetrellis_app",
+    } <= set(example.splitlines())
+
+
+def test_pacetrellis_entry_points_and_console_share_the_product_name():
+    import pacetrellis
+
+    package = ROOT / pacetrellis.__name__
+    assert Path(pacetrellis.__file__).resolve() == (package / "__init__.py").resolve()
+    console = (package / "console" / "index.html").read_text(encoding="utf-8")
+    assert "<title>Goals | PaceTrellis</title>" in console
+    assert (ROOT / "README.md").read_text(encoding="utf-8").startswith("# PaceTrellis\n")
+    script = (package / "console" / "console.js").read_text(encoding="utf-8")
+    assert f"const appName = '{pacetrellis.__name__}';" in script
 
 
 def test_toolbox_configuration_is_valid_and_parameterized():
@@ -143,10 +158,10 @@ def test_dispatch_toolbox_has_its_own_manifest_image_and_credentials():
 
 def test_identity_and_tenant_boundary_is_fail_closed():
     identity = (
-        ROOT / "productivity_intelligence" / "identity.py"
+        ROOT / "pacetrellis" / "identity.py"
     ).read_text(encoding="utf-8")
     runtime_tools = (
-        ROOT / "productivity_intelligence" / "tools.py"
+        ROOT / "pacetrellis" / "tools.py"
     ).read_text(encoding="utf-8")
     schema = (ROOT / "setup" / "alloydb_schema.sql").read_text(encoding="utf-8")
     provision = (ROOT / "setup" / "provision.sh").read_text(encoding="utf-8")
@@ -172,7 +187,7 @@ def test_schema_uses_exact_vector_search_without_scann_or_password():
     assert "CREATE TABLE IF NOT EXISTS activity_events" in schema
     assert "003_activity_ledger" in schema
     assert "SECURITY DEFINER" in schema
-    assert "REVOKE ALL ON activity_events FROM productivity_app" in schema
+    assert "REVOKE ALL ON activity_events FROM pacetrellis_app" in schema
     activity_table = schema.split(
         "CREATE TABLE IF NOT EXISTS activity_events", 1
     )[1].split(");", 1)[0]
@@ -360,7 +375,7 @@ def test_bigquery_bounded_procedure_aggregates_inside_alloydb():
 def test_destructive_agent_prompts_require_confirmation(monkeypatch):
     from types import SimpleNamespace
 
-    from productivity_intelligence import action_api
+    from pacetrellis import action_api
 
     monkeypatch.setattr(action_api, "settings", SimpleNamespace(auth_mode="disabled"))
     assert "explicitly confirms the exact target IDs" in action_api.approval_instruction()
@@ -368,21 +383,21 @@ def test_destructive_agent_prompts_require_confirmation(monkeypatch):
     assert "Chat cannot grant approval" in action_api.approval_instruction()
     for filename in ("task_agent.py", "notes_agent.py", "calendar_agent.py"):
         prompt = (
-            ROOT / "productivity_intelligence" / "sub_agents" / filename
+            ROOT / "pacetrellis" / "sub_agents" / filename
         ).read_text(encoding="utf-8")
         assert "{approval_instruction()}" in prompt
         assert "intercept_mutations" in prompt
 
 
 def test_response_contract_date_resolution_and_evaluations_are_shared():
-    task = (ROOT / "productivity_intelligence" / "sub_agents" / "task_agent.py").read_text(
+    task = (ROOT / "pacetrellis" / "sub_agents" / "task_agent.py").read_text(
         encoding="utf-8"
     )
     calendar = (
-        ROOT / "productivity_intelligence" / "sub_agents" / "calendar_agent.py"
+        ROOT / "pacetrellis" / "sub_agents" / "calendar_agent.py"
     ).read_text(encoding="utf-8")
     response_contract = (
-        ROOT / "productivity_intelligence" / "response_contract.py"
+        ROOT / "pacetrellis" / "response_contract.py"
     ).read_text(encoding="utf-8")
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
 
@@ -398,13 +413,13 @@ def test_response_contract_date_resolution_and_evaluations_are_shared():
 
 def test_analytics_agent_exposes_only_parameterized_domain_query():
     agent = (
-        ROOT / "productivity_intelligence" / "sub_agents" / "analytics_agent.py"
+        ROOT / "pacetrellis" / "sub_agents" / "analytics_agent.py"
     ).read_text(encoding="utf-8")
     tools = (
-        ROOT / "productivity_intelligence" / "analytics_tools.py"
+        ROOT / "pacetrellis" / "analytics_tools.py"
     ).read_text(encoding="utf-8")
 
-    assert "get_productivity_trends" in agent
+    assert "get_pacetrellis_trends" in agent
     assert "execute_sql_readonly" not in agent
     assert "CALL `{dataset}.{settings.bigquery_analytics_procedure}`" in tools
     assert "ANALYTICS_MAX_RANGE_DAYS" not in tools

@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from productivity_intelligence.evaluation import (
+from pacetrellis.evaluation import (
     EvaluationCase,
     _check_result,
     _manifest_sha256,
@@ -15,7 +15,7 @@ from productivity_intelligence.evaluation import (
     read_evaluation_json,
     score_evaluation_results,
 )
-from productivity_intelligence.response_validation import validate_visible_response
+from pacetrellis.response_validation import validate_visible_response
 from setup.evaluate_contracts import main
 
 ROOT = Path(__file__).parents[1]
@@ -44,7 +44,7 @@ def test_manifest_fingerprint_is_order_independent_and_binds_all_scoring_inputs(
 def test_evaluation_manifest_covers_every_agent_and_destructive_confirmation():
     cases = load_evaluation_cases(MANIFEST)
     assert {case.expected_agent for case in cases} == {
-        "productivity_orchestrator",
+        "pacetrellis_orchestrator",
         "task_agent",
         "notes_agent",
         "calendar_agent",
@@ -113,8 +113,8 @@ def test_deleted_note_omits_unavailable_placeholder_fields():
 def test_timed_task_requires_and_preserves_the_resolved_deadline():
     from pydantic import ValidationError
 
-    from productivity_intelligence.action_api import _TaskCreate
-    from productivity_intelligence.date_tools import resolve_relative_datetime
+    from pacetrellis.action_api import _TaskCreate
+    from pacetrellis.date_tools import resolve_relative_datetime
 
     resolved = json.loads(resolve_relative_datetime("2027-07-25 16:00"))
     args = {
@@ -131,7 +131,7 @@ def test_timed_task_requires_and_preserves_the_resolved_deadline():
     ("usage", "missing usage"), ("outcome", "unexpected outcome"),
 ])
 def test_score_and_redacted_capture_require_the_same_fields(key, violation):
-    from productivity_intelligence.evaluation import build_redacted_capture
+    from pacetrellis.evaluation import build_redacted_capture
 
     case = _case("task_list_pending")
     sample = _sample(case)
@@ -345,7 +345,7 @@ def test_controlled_empty_dependency_failure_and_unsupported_responses():
 def test_redacted_capture_strips_prompts_responses_canaries_and_unknown_names(
     tmp_path, capsys, monkeypatch,
 ):
-    from productivity_intelligence.evaluation import build_redacted_capture
+    from pacetrellis.evaluation import build_redacted_capture
 
     cases = load_evaluation_cases(MANIFEST)
     captured = {case.case_id: _sample(case) for case in cases}

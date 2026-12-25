@@ -35,7 +35,7 @@ def check_arguments() -> str:
 
 def check_sources(root: Path) -> int:
     sources = [root / "main.py"]
-    for name in ("productivity_intelligence", "setup", "tests"):
+    for name in ("pacetrellis", "setup", "tests"):
         sources.extend(sorted((root / name).rglob("*.py")))
     for path in sources:
         compile(path.read_bytes(), str(path.relative_to(root)), "exec", dont_inherit=True)

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-STORE = Path("/etc/productivity-intelligence/approvals")
+STORE = Path("/etc/pacetrellis/approvals")
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@+-]{0,127}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 RESOURCE_KEYS = """

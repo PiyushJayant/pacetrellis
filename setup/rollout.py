@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Never
 from zoneinfo import ZoneInfo
 
-from productivity_intelligence.resource_names import SERVICE_ID, DispatchInventory, service_names
+from pacetrellis.resource_names import SERVICE_ID, DispatchInventory, service_names
 from setup import runtime_release
 from setup.candidate_probe import release_manifest
 from setup.dr_contract import RESOURCE_ID
@@ -115,7 +115,7 @@ def _version(data: dict, scope: dict) -> dict:
 
 
 def _build(data: dict) -> None:
-    _require(data["repository"] == "PiyushJayant/productivity-intelligence-platform")
+    _require(data["repository"] == "PiyushJayant/pacetrellis")
     _require(data["workflow"] == ".github/workflows/cloud-validation.yml")
     _require(data["event"] == "workflow_dispatch" and data["conclusion"] == "success")
     _require(data["build_action"] in {"build", "full"})

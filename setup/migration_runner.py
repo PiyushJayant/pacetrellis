@@ -11,20 +11,7 @@ from typing import Protocol
 
 # Verify the packaged templates before substitution, including on an empty database.
 REVIEWED_COUNT = 38
-REVIEWED_MANIFEST_SHA256 = "7a0e8c567f8988c412f0a47489002a49c1bd248b4ae6b0a2b7899674383011d7"
-
-# Accept installed checksums only for these exact pairs of templates with
-# identical SQL and edited comments. Discovery still checks every source byte.
-_COMMENT_ONLY_UPDATES = {
-    "0001_baseline": (
-        "2689293b8b92bca0c0d15b095c0b966fb8fbee9fec6b3059dd4cb9745436deef",
-        "597695114fae379bc6b7f77054cd36e3cf9d1bf93fad0da1d7289a3a8f6ff132",
-    ),
-    "0004_federation_guardrails": (
-        "58ea2d8f9f85dd3b530c93669a9e49f0eb669753bfc625b995c3063f68e2c05b",
-        "49f89aafd48188bc7503e9db2d2f9bd769d99d4c344c76ba49c8884ce18c2e47",
-    ),
-}
+REVIEWED_MANIFEST_SHA256 = "3e162b2851ceb5d5b1d65d81b6a2fc9b6123e7e60d1d9e271e9bc09f0fc37243"
 
 LEGACY_SCHEMA_MARKERS = frozenset(
     {
@@ -77,8 +64,8 @@ def bind_note_endpoint(sql: str) -> str:
         "google_ml.embedding('__EMBEDDING_MODEL__',",
         "google_ml.text_embedding('__EMBEDDING_MODEL__',",
     ).replace(
-        "GRANT EXECUTE ON FUNCTION google_ml.embedding TO productivity_app",
-        "GRANT EXECUTE ON FUNCTION google_ml.text_embedding TO productivity_app",
+        "GRANT EXECUTE ON FUNCTION google_ml.embedding TO pacetrellis_app",
+        "GRANT EXECUTE ON FUNCTION google_ml.text_embedding TO pacetrellis_app",
     )
 
 
@@ -148,7 +135,7 @@ def plan_migrations(cursor: Cursor, migrations: list[Migration]) -> MigrationPla
         if version in LEGACY_SCHEMA_MARKERS:
             continue
         expected = known[version]
-        if checksum != expected and _COMMENT_ONLY_UPDATES.get(version) != (checksum, expected):
+        if checksum != expected:
             raise RuntimeError(f"migration {version} changed after application")
     applied_versions = tuple(version for version in known if version in applied)
     if applied_versions != tuple(known)[:len(applied_versions)]:
@@ -163,7 +150,7 @@ def plan_migrations(cursor: Cursor, migrations: list[Migration]) -> MigrationPla
 
 def apply_migrations(cursor: Cursor, migrations: list[Migration]) -> list[str]:
     """Apply pending migrations and reject modified migration history."""
-    cursor.execute("SELECT pg_advisory_lock(hashtext('productivity_schema_migrations'))")
+    cursor.execute("SELECT pg_advisory_lock(hashtext('pacetrellis_schema_migrations'))")
     try:
         plan = plan_migrations(cursor, migrations)
         completed: list[str] = []
@@ -185,5 +172,5 @@ def apply_migrations(cursor: Cursor, migrations: list[Migration]) -> list[str]:
         return completed
     finally:
         cursor.execute(
-            "SELECT pg_advisory_unlock(hashtext('productivity_schema_migrations'))"
+            "SELECT pg_advisory_unlock(hashtext('pacetrellis_schema_migrations'))"
         )

@@ -25,7 +25,7 @@ def test_migrations_are_ordered_unique_and_checksummed():
 def test_privacy_taxonomy_migration_contracts():
     sql = Path("setup/migrations/0002_privacy_taxonomy.sql").read_text()
     for contract in (
-        "productivity_topics",
+        "pacetrellis_topics",
         "subject_token",
         "rollup_and_purge_activity",
         "privacy_erasure_requests",
@@ -53,7 +53,7 @@ def test_federation_migration_is_read_only_bounded_and_indexed():
         "activity_events_tenant_period_type_idx",
         "activity_events_tenant_entity_latest_idx",
         "default_transaction_read_only = on",
-        "application_name = 'productivity-federation'",
+        "application_name = 'pacetrellis-federation'",
         "REVOKE CREATE ON SCHEMA public",
     ):
         assert contract in sql
@@ -70,11 +70,11 @@ def test_privacy_operations_are_least_privilege_and_ingestion_time():
         "list_unpseudonymized_activity",
         "apply_activity_subject_tokens",
         "mark_erasure_request_failed",
-        "TO productivity_privacy",
-        "issuer = 'urn:productivity-intelligence:erased'",
+        "TO pacetrellis_privacy",
+        "issuer = 'urn:pacetrellis:erased'",
     ):
         assert contract in sql
-    assert "GRANT SELECT ON activity_events TO productivity_privacy" not in sql
+    assert "GRANT SELECT ON activity_events TO pacetrellis_privacy" not in sql
 
 
 def test_cdc_evaluator_never_changes_infrastructure():

@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import re
 
-from productivity_intelligence.resource_names import RUN_JOB_ID
+from pacetrellis.resource_names import RUN_JOB_ID
 
 RESOURCE_NAME = r"[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?"
 

@@ -50,7 +50,7 @@ CREATE TRIGGER study_task_revision AFTER UPDATE OR DELETE ON tasks
 
 ALTER FUNCTION learning_command(uuid,uuid,text,jsonb) RENAME TO learning_snapshot_command;
 REVOKE ALL ON FUNCTION learning_snapshot_command(uuid,uuid,text,jsonb)
-  FROM PUBLIC,productivity_app;
+  FROM PUBLIC,pacetrellis_app;
 CREATE FUNCTION learning_command(t uuid,u uuid,op text,p jsonb) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp SET timezone='UTC' AS $$
 DECLARE
@@ -136,4 +136,4 @@ EXCEPTION
 END
 $$;
 REVOKE ALL ON FUNCTION learning_command(uuid,uuid,text,jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION learning_command(uuid,uuid,text,jsonb) TO productivity_app;
+GRANT EXECUTE ON FUNCTION learning_command(uuid,uuid,text,jsonb) TO pacetrellis_app;

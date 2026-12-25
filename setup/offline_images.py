@@ -19,8 +19,8 @@ from setup.migration_runner import discover_migrations, migration_manifest_sha25
 DOCKERFILES = {
     images.ASSISTANT: "Dockerfile",
     images.MIGRATE: "Dockerfile.migrate",
-    "productivity-toolbox:test": "Dockerfile.toolbox",
-    "productivity-dispatch-toolbox:test": "Dockerfile.dispatch-toolbox",
+    "pacetrellis-toolbox:test": "Dockerfile.toolbox",
+    "pacetrellis-dispatch-toolbox:test": "Dockerfile.dispatch-toolbox",
 }
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 

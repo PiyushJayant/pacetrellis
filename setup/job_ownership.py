@@ -11,7 +11,7 @@ from pathlib import Path
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from productivity_intelligence.resource_names import DispatchInventory, validate_inventory
+from pacetrellis.resource_names import DispatchInventory, validate_inventory
 
 
 def _unique(items: list[tuple]) -> dict:

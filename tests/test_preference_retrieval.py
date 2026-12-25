@@ -15,8 +15,8 @@ from google.adk.agents.invocation_context import InvocationContext
 from google.adk.sessions import InMemorySessionService, Session
 from google.adk.tools import ToolContext, load_memory
 
-from productivity_intelligence import config, memory_store, status
-from productivity_intelligence.identity import RequestIdentity, identity_scope
+from pacetrellis import config, memory_store, status
+from pacetrellis.identity import RequestIdentity, identity_scope
 
 
 def root(monkeypatch, app_mode, auth_mode):
@@ -28,10 +28,10 @@ def root(monkeypatch, app_mode, auth_mode):
     for name in ("analytics_agent", "task_agent", "notes_agent", "calendar_agent"):
         monkeypatch.setitem(
             sys.modules,
-            f"productivity_intelligence.sub_agents.{name}",
+            f"pacetrellis.sub_agents.{name}",
             SimpleNamespace(**{name: LlmAgent(name=name)}),
         )
-    return runpy.run_path("productivity_intelligence/agent.py")["root_agent"]
+    return runpy.run_path("pacetrellis/agent.py")["root_agent"]
 
 
 @pytest.mark.parametrize(
@@ -66,7 +66,7 @@ def test_adk_load_memory_uses_session_scope_and_never_grants_authority(monkeypat
         context = InvocationContext(
             agent=agent,
             invocation_id="turn",
-            session=Session(id="s", app_name="productivity_intelligence", user_id=str(subject)),
+            session=Session(id="s", app_name="pacetrellis", user_id=str(subject)),
             session_service=InMemorySessionService(),
             memory_service=memory_store.ScopedMemoryService(),
         )

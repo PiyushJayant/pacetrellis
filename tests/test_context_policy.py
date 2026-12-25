@@ -1,7 +1,7 @@
 import logging
 from types import SimpleNamespace
 
-from productivity_intelligence.context_policy import (
+from pacetrellis.context_policy import (
     compact_specialist_history,
     record_model_usage,
 )
@@ -12,7 +12,7 @@ def content(role: str, text: str):
 
 
 def test_specialist_context_is_bounded_at_a_real_user_message(monkeypatch):
-    from productivity_intelligence import context_policy
+    from pacetrellis import context_policy
 
     monkeypatch.setattr(
         context_policy, "settings", SimpleNamespace(agent_context_max_events=4)
@@ -35,7 +35,7 @@ def test_specialist_context_is_bounded_at_a_real_user_message(monkeypatch):
 
 
 def test_adk_callback_keyword_contract_is_supported(caplog):
-    caplog.set_level(logging.INFO, logger="productivity.model")
+    caplog.set_level(logging.INFO, logger="pacetrellis.model")
     request = SimpleNamespace(contents=[content("user", "current request")])
     compact_specialist_history(
         callback_context=SimpleNamespace(agent_name="notes_agent"),
@@ -55,7 +55,7 @@ def test_adk_callback_keyword_contract_is_supported(caplog):
 
 
 def test_no_safe_boundary_stops_before_orphaned_tool_result(monkeypatch):
-    from productivity_intelligence import context_policy as policy
+    from pacetrellis import context_policy as policy
 
     monkeypatch.setattr(policy, "settings", SimpleNamespace(agent_context_max_events=2))
     orphan = SimpleNamespace(role="user", parts=[SimpleNamespace(function_response={"x": 1})])

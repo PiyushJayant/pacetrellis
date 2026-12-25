@@ -20,7 +20,7 @@ consumers. Never source a deployment file during acceptance.
 |---|---|
 | `ENABLE_BILLABLE_OPERATIONS=false`, `BILLING_ACK=NOT_ACKNOWLEDGED`, `ALLOYDB_ACTIVATION_POLICY=NEVER` | Keep billing disabled and service minima at zero. Disable schedules, dispatch, uptime checks and live exporters. Never resume a service to inspect it. |
 | `ENVIRONMENT`, `COST_PROFILE` | The template uses demo. Check [profile limits](../setup/common.sh) and [probe requirements](MONITORING_AND_LOAD_VALIDATION.md#candidate-probes) for staging and production independently. |
-| `IDENTITY_PLATFORM_WEB_API_KEY_SECRET` | Full staging and production deployments require a pinned Secret Manager version. Check [deployment binding](../setup/deploy.sh), [runtime consumption](../productivity_intelligence/config.py) and registration controls. |
+| `IDENTITY_PLATFORM_WEB_API_KEY_SECRET` | Full staging and production deployments require a pinned Secret Manager version. Check [deployment binding](../setup/deploy.sh), [runtime consumption](../pacetrellis/config.py) and registration controls. |
 | `ANALYTICS_BACKEND=federated`, `ENABLE_DATASTREAM=false` | Leave CDC acknowledgments off. When read isolation is enabled, bind `ANALYTICS_ALLOYDB_INSTANCE` to the read pool. Otherwise use the primary. Review read-pool cost before provisioning. |
 | `LOAD_TEST_SAMPLES` | The default is diagnostic. Apply the [promotion criteria](MONITORING_AND_LOAD_VALIDATION.md#load-profiles-and-cleanup) to qualifying reports. |
 
@@ -38,7 +38,7 @@ Independent offline diagnostics can continue.
    selected interpreter. Before installation run `python -I -B -W error setup/check_python.py`.
    Use `python -m pip install --no-index --find-links <local-wheel-directory> --only-binary=:all: -r requirements-dev.txt`.
    Run `python -m pip check`, `python -m setup.verify_environment`,
-   `python -m ruff check .` and `python -m mypy main.py productivity_intelligence setup`.
+   `python -m ruff check .` and `python -m mypy main.py pacetrellis setup`.
    The interpreter check compiles the Python sources with warnings treated as errors.
 3. **Prepare a disposable database.** Match all five `TEST_POSTGRES_*`
    settings to the run-owned PostgreSQL instance without printing values.
@@ -55,7 +55,7 @@ Independent offline diagnostics can continue.
    can delete the supplied path. The [suite guard](../setup/ci_pytest.py)
    requires all modules, including browser and SQL, with complete setup,
    call and teardown results. Review skips, deselection, warnings, failures
-   and coverage. Pytest measures `main` and `productivity_intelligence`.
+   and coverage. Pytest measures `main` and `pacetrellis`.
    Check scripts, SQL and JavaScript separately.
 5. **Check contracts and dependencies.** Run `python -m setup.evaluate_contracts`,
    `python -m setup.offline_release_checks`, `python -m setup.candidate_probe`

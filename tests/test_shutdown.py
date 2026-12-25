@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 NOW = datetime(2030, 1, 7, 8, tzinfo=UTC)
 CHECK = {
     "name": "projects/test-project/uptimeCheckConfigs/ping",
-    "displayName": "Productivity Intelligence hosted liveness",
+    "displayName": "PaceTrellis hosted liveness",
     "monitoredResource": {
         "type": "uptime_url", "labels": {"project_id": "test-project", "host": "assistant.run.app"},
     },

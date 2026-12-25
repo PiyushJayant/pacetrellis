@@ -6,8 +6,8 @@ from datetime import date
 
 import pytest
 
-from productivity_intelligence import action_api, date_tools
-from productivity_intelligence.date_tools import (
+from pacetrellis import action_api, date_tools
+from pacetrellis.date_tools import (
     _resolve_date,
     _resolve_datetime,
     resolve_relative_date,

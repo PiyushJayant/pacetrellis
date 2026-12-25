@@ -9,7 +9,7 @@ CREATE TABLE create_receipts (
   PRIMARY KEY (tenant_id,owner_id,request_key),
   FOREIGN KEY (tenant_id,owner_id) REFERENCES tenant_memberships ON DELETE CASCADE
 );
-REVOKE ALL ON create_receipts FROM PUBLIC, productivity_app;
+REVOKE ALL ON create_receipts FROM PUBLIC, pacetrellis_app;
 
 CREATE FUNCTION create_command(t uuid, u uuid, op text, p jsonb) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
@@ -86,4 +86,4 @@ EXCEPTION WHEN data_exception THEN RETURN invalid;
 END
 $$;
 REVOKE ALL ON FUNCTION create_command(uuid,uuid,text,jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION create_command(uuid,uuid,text,jsonb) TO productivity_app;
+GRANT EXECUTE ON FUNCTION create_command(uuid,uuid,text,jsonb) TO pacetrellis_app;

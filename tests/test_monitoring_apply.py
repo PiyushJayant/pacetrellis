@@ -172,7 +172,7 @@ def test_unsafe_drift_blocks_all_writes_including_earlier_changes(monkeypatch, o
         rows["dashboards"][0]["gridLayout"]["widgets"].pop()
     elif fault == "conflicting_cpu":
         cpu = next(p for p in rows["policies"] if p["displayName"] == ANALYTICS_CPU)
-        cpu["displayName"] = "Productivity Intelligence analytics replica CPU"
+        cpu["displayName"] = "PaceTrellis analytics replica CPU"
     elif fault == "duplicate":
         rows["policies"].append(rows["policies"][0])
     elif fault == "channel_disabled":
@@ -398,7 +398,7 @@ def test_disabled_validation_reports_failure_without_inventory(monkeypatch, offl
 def test_conflicting_cpu_alert_is_reported_even_with_the_expected_alert(monkeypatch):
     expected = configure(monkeypatch)
     actual = deepcopy(expected)
-    actual["policies"].append({"displayName": "Productivity Intelligence analytics replica CPU"})
+    actual["policies"].append({"displayName": "PaceTrellis analytics replica CPU"})
     assert apply.inventory.check_resources(actual, expected) == ["policies:unexpected"]
     actual["policies"][-1]["displayName"] = "Other service analytics replica CPU"
     assert not apply.inventory.check_resources(actual, expected)

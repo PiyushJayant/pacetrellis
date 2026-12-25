@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-import productivity_intelligence.config as config
+import pacetrellis.config as config
 
 
 def reload_config(monkeypatch, **values):
@@ -31,7 +31,7 @@ def reload_config(monkeypatch, **values):
         "DEFAULT_TIMEZONE": "Asia/Kolkata",
         "LOG_LEVEL": "INFO",
         "REQUEST_ID_HEADER": "X-Request-ID",
-        "BIGQUERY_ANALYTICS_PROCEDURE": "get_productivity_trends_v2",
+        "BIGQUERY_ANALYTICS_PROCEDURE": "get_pacetrellis_trends_v2",
         "ANALYTICS_MAX_RANGE_DAYS": "730",
         "ANALYTICS_QUERY_TIMEOUT_SECONDS": "30",
         "ANALYTICS_MAX_BYTES_BILLED": "1073741824",

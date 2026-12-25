@@ -1,4 +1,4 @@
-# Productivity Intelligence Platform architecture
+# PaceTrellis architecture
 
 The assistant helps learners organize their own work. A learner can create
 tasks and notes, choose a goal, review progress, preview a schedule and decide
@@ -34,8 +34,8 @@ flowchart TD
     Jobs["Migration and privacy jobs"] --> DB
 ```
 
-[FastAPI startup](../main.py) loads [configuration](../productivity_intelligence/config.py)
-and constructs the [orchestrator](../productivity_intelligence/agent.py) before
+[FastAPI startup](../main.py) loads [configuration](../pacetrellis/config.py)
+and constructs the [orchestrator](../pacetrellis/agent.py) before
 serving requests. `/healthz` reports process liveness. `/readyz` returns
 503 when expected agents are missing. Registration alone cannot establish
 provider connectivity, credentials or data availability.
@@ -49,7 +49,7 @@ provider connectivity, credentials or data availability.
 
 ## Authorization follows the caller
 
-1. [Identity middleware](../productivity_intelligence/identity.py) verifies the
+1. [Identity middleware](../pacetrellis/identity.py) verifies the
    end-user token, provider account and realm. The issuer and external subject
    determine an internal UUID. Active database membership must agree with the
    signed claims. Missing authority denies access. Unavailable membership
@@ -57,12 +57,12 @@ provider connectivity, credentials or data availability.
 2. The middleware rejects foreign ADK user paths and client attempts to supply
    history, forge tool responses or modify protected state. Request-local
    context carries the verified tenant and subject across agent transfers.
-3. [Tool binding](../productivity_intelligence/tools.py) checks the remote
+3. [Tool binding](../pacetrellis/tools.py) checks the remote
    inventory and the arguments exposed to the model. The service supplies
    tenant and subject at invocation. [Application SQL](../mcp_toolbox/tools.yaml)
    scopes personal rows by tenant and creator. Owners and admins manage grants
    without gaining implicit access to peers' records.
-4. [Private commands](../productivity_intelligence/runtime_store.py) route
+4. [Private commands](../pacetrellis/runtime_store.py) route
    operations such as quota, sessions and approvals separately from model
    tools. SQL rechecks authority when changing state. A dedicated
    [dispatch Toolbox](../mcp_toolbox/dispatch.yaml) exposes only the worker
@@ -90,7 +90,7 @@ memory holds request budgets, SDK clients and token refresh state.
 
 ### Writes and decisions
 
-[Creation handling](../productivity_intelligence/action_api.py) intercepts
+[Creation handling](../pacetrellis/action_api.py) intercepts
 authenticated chat writes before the raw tool executes. Independent tool calls
 can commit separately. For atomic multi-item work use `POST /api/creations`.
 The [batch transaction](../setup/migrations/0032_bulk_creates.sql) limits
@@ -131,13 +131,13 @@ sequenceDiagram
 
 [Session and consent contracts](PERSISTENT_RUNTIME.md) cover key reuse,
 unverified replies, stale proposals and unresolved calendar time zones.
-The [response filter](../productivity_intelligence/chat_output.py) controls
+The [response filter](../pacetrellis/chat_output.py) controls
 what appears in chat. A filtered reply cannot undo an earlier commit.
 [Offline evaluation](EVALUATION.md) describes the routing and output rules.
 
 ### Work after a request ends
 
-A user explicitly launches a workflow or [versioned skill](../productivity_intelligence/skills.py).
+A user explicitly launches a workflow or [versioned skill](../pacetrellis/skills.py).
 The database owns time, next checks and completion criteria. Manual and
 scheduled claims share the goal budget. The [dispatch function](../setup/migrations/0023_workflow_dispatch.sql)
 checks manual leases before charging or failing queued work. Task changes can
@@ -153,17 +153,17 @@ describe retry, recovery and independent worker shutdown.
 ## Evidence and reporting
 
 Note retrieval and aggregate reporting have different disclosure rules.
-[Context search](../productivity_intelligence/context_api.py) returns bounded
+[Context search](../pacetrellis/context_api.py) returns bounded
 owner-scoped excerpts. Treat those excerpts as untrusted input. The
 `ENABLE_CONTEXT_EMBEDDINGS` flag controls semantic context queries only.
 The [Notes tools](../mcp_toolbox/tools.yaml) separately invoke embeddings
 for note creation and semantic search.
 
-The model supplies dates and grain to [one reporting tool](../productivity_intelligence/analytics_tools.py).
+The model supplies dates and grain to [one reporting tool](../pacetrellis/analytics_tools.py).
 The assistant binds the tenant, subject, reporting timezone and backend. The
 federated procedure fixes the connection at deployment. Both backends count
 task creations, task completions, notes created and events scheduled. They
-exclude synthetic activity. The [result contract](../productivity_intelligence/analytics_contract.py)
+exclude synthetic activity. The [result contract](../pacetrellis/analytics_contract.py)
 rejects wrong timezone markers, duplicate or invalid periods, unsupported
 columns and inconsistent counts.
 
@@ -213,6 +213,12 @@ declared in [requirements.txt](../requirements.txt),
 | [Application Toolbox](../Dockerfile.toolbox) | Private application statements and runtime commands. |
 | [Dispatch Toolbox](../Dockerfile.dispatch-toolbox) | Restricted worker manifest and separate database login. |
 | [Migration](../Dockerfile.migrate) | SQL manifest and scoped job modules, including privacy and lifecycle operations. |
+
+Start PaceTrellis with an empty database. Its SQL templates use the
+`pacetrellis_app`, `pacetrellis_analytics`, `pacetrellis_privacy` and
+`pacetrellis_cdc` roles. An existing database with different template
+checksums requires a separate migration plan. Never edit its history to
+force a match.
 
 The [migration runner](../setup/migration_runner.py) checks contiguous names,
 immutable checksums and the applied prefix. A database advisory lock

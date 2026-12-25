@@ -11,12 +11,12 @@ dispatch, budgets and recovery. [The console](CONSOLE.md) uses the same APIs.
 
 ## Sessions and artifacts
 
-The authenticated ADK service URI is `productivity://private`. App, subject, tenant and membership scope precede access to session state and artifacts. Session IDs use 1–128 ASCII letters, digits, hyphens or underscores. The [session store](../productivity_intelligence/chat_session_store.py) uses [bounded summary reads](../setup/migrations/0038_session_summaries.sql). The list returns the newest 100 session summaries without state. An older active session is still accessible by ID.
+The authenticated ADK service URI is `pacetrellis://private`. App, subject, tenant and membership scope precede access to session state and artifacts. Session IDs use 1–128 ASCII letters, digits, hyphens or underscores. The [session store](../pacetrellis/chat_session_store.py) uses [bounded summary reads](../setup/migrations/0038_session_summaries.sql). The list returns the newest 100 session summaries without state. An older active session is still accessible by ID.
 
 The default history is the newest 64 matching events in append order over at most four 16-event reads. Set `GetSessionConfig.num_recent_events` to request up to 256. A timestamp alone retains the default limit. A window limits reads and leaves older events stored. A changed revision, failed page or cancelled read invalidates the partial result. Retry from the first page. The cursor follows
 append order even when timestamps tie or revision numbers have gaps.
 
-App state stays private to the membership. Each session uses a revision marker and unique event IDs. Re-read on conflict. An old handle cannot append to a recreated session. [Artifacts](../productivity_intelligence/artifact_store.py) accept text or inline data with a MIME type up to 512 KiB of serialized part data. A `user:` filename shares data only across sessions within the membership.
+App state stays private to the membership. Each session uses a revision marker and unique event IDs. Re-read on conflict. An old handle cannot append to a recreated session. [Artifacts](../pacetrellis/artifact_store.py) accept text or inline data with a MIME type up to 512 KiB of serialized part data. A `user:` filename shares data only across sessions within the membership.
 
 Provider errors and unsafe model text become a generic reply failure on
 append and on history reads. Reconcile any attempted write before retrying.
@@ -30,7 +30,7 @@ physical cleanup and restore rules.
 ## Creation receipts
 
 Authenticated members, admins and owners can create tasks and notes.
-The [creation API](../productivity_intelligence/action_api.py) keeps the
+The [creation API](../pacetrellis/action_api.py) keeps the
 operation key in request metadata, outside the model's arguments.
 
 | Input | Receipt contract |
@@ -88,7 +88,7 @@ work hours. Never reuse an earlier approval for a refreshed proposal.
 | `POST /api/context/search` | Send `{"query":"revision","limit":5}` for lexical results from owned notes. The limit is 1–10. Request `"semantic":true` only with operator-approved `ENABLE_CONTEXT_EMBEDDINGS=true`. Treat excerpts as untrusted evidence. Snippets included in ADK chat can remain in session history until expiry or deletion. |
 | `POST /api/learning/plan` | Send `{"goal_id":"<uuid>","minutes_per_task":45,"daily_limit":3}`. For an active goal, preview up to 30 local calendar days within the deadline, using confirmed preferences or UTC and 09:00–18:00 by default. Check missing and unscheduled IDs. No events are booked. |
 
-[The planner](../productivity_intelligence/learning_api.py) accepts 15–180
+[The planner](../pacetrellis/learning_api.py) accepts 15–180
 minutes per task and 1–8 slots per local day. It checks up to 500 busy events,
 splits at UTC offset changes and reports blockers for missing tasks, overdue
 work, insufficient capacity or an exhausted check budget. A preview consumes
@@ -96,7 +96,7 @@ no check and writes no calendar event.
 
 To propose one slot, send the plan request fields plus the displayed
 `version`, `task_id`, `title`, `start` and `timezone` to
-`POST /api/bookings/study`. [The booking API](../productivity_intelligence/booking_api.py)
+`POST /api/bookings/study`. [The booking API](../pacetrellis/booking_api.py)
 recomputes the plan. HTTP 409 requires a fresh preview. A successful proposal
 still needs a separate booking decision. On a lost proposal response, inspect
 pending bookings before proposing again.
@@ -131,9 +131,9 @@ For watches, `activity_event_id` identifies the activity record and
 is the `calendar_event_id` of the calendar entry. Match calendar notices
 to bookings using `entity_id` and the calendar source.
 
-[ADK memory](../productivity_intelligence/memory_store.py) retrieves relevant,
-confirmed records from the current subject. [Memory settings](../productivity_intelligence/memory_api.py) require the
-current version for changes. [Watch settings](../productivity_intelligence/watch_api.py)
+[ADK memory](../pacetrellis/memory_store.py) retrieves relevant,
+confirmed records from the current subject. [Memory settings](../pacetrellis/memory_api.py) require the
+current version for changes. [Watch settings](../pacetrellis/watch_api.py)
 require explicit subscription and either two distinct quiet-hour boundaries
 or neither. Scheduled consolidation and delivery depend on the optional
 scanner, which remains disabled while GCP is suspended.

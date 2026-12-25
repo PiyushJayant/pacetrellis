@@ -11,7 +11,7 @@ REPO_ROOT = Path(__file__).parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from productivity_intelligence.evaluation import (  # noqa: E402
+from pacetrellis.evaluation import (  # noqa: E402
     build_redacted_capture,
     load_evaluation_cases,
     read_evaluation_json,

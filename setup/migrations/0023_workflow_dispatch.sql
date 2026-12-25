@@ -172,4 +172,4 @@ EXCEPTION WHEN invalid_text_representation OR numeric_value_out_of_range THEN RE
 END
 $$;
 REVOKE ALL ON FUNCTION dispatch_task_command(text,jsonb)
-  FROM PUBLIC,productivity_app,productivity_dispatch;
+  FROM PUBLIC,pacetrellis_app,pacetrellis_dispatch;

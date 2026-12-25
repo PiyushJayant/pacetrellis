@@ -12,7 +12,7 @@ pytestmark = pytest.mark.postgres
 
 
 def inputs(db, goal, owner=OWNER, tenant=TENANT, **extra):
-    db.cursor().execute("SET LOCAL ROLE productivity_app")
+    db.cursor().execute("SET LOCAL ROLE pacetrellis_app")
     value = scalar(
         db, "SELECT learning_command(%s,%s,'learning_inputs',%s::jsonb)",
         (tenant, owner, json.dumps({"goal_id": goal["goal_id"], **extra})),

@@ -13,7 +13,7 @@ from test_release_postgres import OWNER, TENANT, connect, operational_database
 from test_task_goals_postgres import call, key, plan, scalar, task
 from test_workflows_postgres import definition, expire, finish, workflow
 
-from productivity_intelligence.skills import propose_task_plan
+from pacetrellis.skills import propose_task_plan
 
 pytestmark = pytest.mark.postgres
 
@@ -60,7 +60,7 @@ def test_learning_plan_from_supervisor_suggestion_to_last_check():
         goal = command("create", **dict(plan(a, b), key=key(), deadline="2000-01-01T00:00:00Z"))
         parent = {"goal_id": goal["goal_id"]}
         launch = dict(parent, key=key(), skill=suggestion["skill"])
-        db.cursor().execute("SET LOCAL ROLE productivity_app")
+        db.cursor().execute("SET LOCAL ROLE pacetrellis_app")
         graph = scalar(
             db, "SELECT skill_command(%s,%s,'skill_launch',%s::jsonb)",
             (TENANT, learner, json.dumps(launch)),

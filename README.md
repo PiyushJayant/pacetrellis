@@ -1,12 +1,14 @@
-# Productivity Intelligence Platform
+# PaceTrellis
 
-Use the assistant to organize personal tasks, notes and calendar events. The authenticated console turns your tasks into a goal, checks progress and proposes study slots for approval. Reports summarize your activity within the configured retention period.
+PaceTrellis helps you organize tasks, notes and calendar events. Select tasks to build a goal, track your progress and review proposed study times before adding them to your calendar. Reports summarize your activity within the configured retention period.
 
 **[Phase 11 is on hold](docs/RELEASE_READINESS.md).** Offline approval covers only the frozen `rc-c66c3e8` release. Review the [single-maintainer staging controls](docs/MAINTAINER_APPROVAL.md) before qualifying a successor. Keep GCP services suspended and billing disabled. The [implementation plan](docs/RELEASE_ACCEPTANCE.md#acceptance-by-capability) lists the checks for each phase.
 
 ## Application
 
-Start with the [console journey](docs/CONSOLE.md) and [architecture](docs/ARCHITECTURE.md). The [FastAPI entry point](main.py) serves the console and assistant. Personal changes pass through identity, ownership and consent checks. A separate [private worker](productivity_intelligence/dispatch.py) handles optional dispatch. Keep dispatch, schedules, uptime checks and replication off.
+The [PaceTrellis repository](https://github.com/PiyushJayant/pacetrellis) uses the Python package [`pacetrellis`](pacetrellis/__init__.py). ADK loads [`pacetrellis.agent.root_agent`](pacetrellis/agent.py). The console is served at `/console`.
+
+Start with the [console journey](docs/CONSOLE.md) and [architecture](docs/ARCHITECTURE.md). The [FastAPI entry point](main.py) serves the console and assistant. Personal changes pass through identity, ownership and consent checks. A separate [private worker](pacetrellis/dispatch.py) handles optional dispatch. Keep dispatch, schedules, uptime checks and replication off.
 
 | Area | Guide |
 |---|---|

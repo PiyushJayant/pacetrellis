@@ -5,7 +5,7 @@ CREATE INDEX tasks_console_open ON tasks(tenant_id,created_by_subject_id,id DESC
 
 ALTER FUNCTION public.console_command(uuid,uuid,text,jsonb) RENAME TO console_goal_overview;
 REVOKE ALL ON FUNCTION public.console_goal_overview(uuid,uuid,text,jsonb)
-  FROM PUBLIC,productivity_app;
+  FROM PUBLIC,pacetrellis_app;
 
 CREATE FUNCTION public.console_command(t uuid,u uuid,op text,p jsonb) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $$
@@ -45,4 +45,4 @@ BEGIN
 END
 $$;
 REVOKE ALL ON FUNCTION public.console_command(uuid,uuid,text,jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.console_command(uuid,uuid,text,jsonb) TO productivity_app;
+GRANT EXECUTE ON FUNCTION public.console_command(uuid,uuid,text,jsonb) TO pacetrellis_app;

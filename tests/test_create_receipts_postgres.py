@@ -24,7 +24,7 @@ def payload(values):
 
 
 def command(db, data, op="create_task", tenant=TENANT, owner=OWNER):
-    db.cursor().execute("SET LOCAL ROLE productivity_app")
+    db.cursor().execute("SET LOCAL ROLE pacetrellis_app")
     result = scalar(
         db, "SELECT create_command(%s,%s,%s,%s::jsonb)", (tenant, owner, op, json.dumps(data))
     )
@@ -36,7 +36,7 @@ def test_replay_conflicts_deletion_and_export_are_atomic(db):
     config = yaml.safe_load(Path("mcp_toolbox/tools.yaml").read_text(encoding="utf-8"))
     assert "create_command" in config["toolsets"]["private-runtime"]
     assert not scalar(
-        db, "SELECT has_table_privilege('productivity_app','create_receipts','SELECT')"
+        db, "SELECT has_table_privilege('pacetrellis_app','create_receipts','SELECT')"
     )
     task = payload(TASK)
     first = command(db, task)
@@ -136,7 +136,7 @@ def test_receipt_expiry_window_requires_reconciliation(db):
     cursor = db.cursor()
     # Inside 720 hours: purge retains the receipt and retry returns the original ID.
     cursor.execute("UPDATE create_receipts SET created_at=now()-interval '719 hours 59 minutes'")
-    cursor.execute("SET LOCAL ROLE productivity_privacy")
+    cursor.execute("SET LOCAL ROLE pacetrellis_privacy")
     cursor.execute("SELECT purge_expired_state(100)")
     db.commit()
     assert scalar(db, "SELECT count(*) FROM create_receipts") == 1
@@ -146,7 +146,7 @@ def test_receipt_expiry_window_requires_reconciliation(db):
     # Past 720 hours: purge drops the receipt while preserving source tasks.
     # Blindly resubmitting the same key now creates a second row, so clients must reconcile.
     cursor.execute("UPDATE create_receipts SET created_at=now()-interval '720 hours 1 minute'")
-    cursor.execute("SET LOCAL ROLE productivity_privacy")
+    cursor.execute("SET LOCAL ROLE pacetrellis_privacy")
     cursor.execute("SELECT purge_expired_state(100)")
     db.commit()
     assert scalar(db, "SELECT count(*) FROM create_receipts") == 0

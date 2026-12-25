@@ -6,8 +6,8 @@ from functools import partial
 
 import pytest
 
-from productivity_intelligence import tenant_admin_api
-from productivity_intelligence.identity import derive_subject_id
+from pacetrellis import tenant_admin_api
+from pacetrellis.identity import derive_subject_id
 
 TENANT_ID = uuid.UUID("11111111-1111-4111-8111-111111111111")
 ACTOR_ID = uuid.UUID("22222222-2222-4222-8222-222222222222")

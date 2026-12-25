@@ -15,9 +15,9 @@ from test_membership_postgres import ADMIN, MEMBER, OTHER, PROVISION, REVOKE, UP
 from test_release_postgres import OWNER, TENANT, operational_database
 from test_task_goals_postgres import scalar
 
-from productivity_intelligence import auth_session_api, identity, tenant_admin_api
-from productivity_intelligence.identity_provider import Tokens, provider
-from productivity_intelligence.membership import membership_store
+from pacetrellis import auth_session_api, identity, tenant_admin_api
+from pacetrellis.identity_provider import Tokens, provider
+from pacetrellis.membership import membership_store
 
 pytestmark = pytest.mark.postgres
 
@@ -39,7 +39,7 @@ def claim(invite, target=MEMBER):
 def test_interrupted_invite_is_inert_and_retried_acceptance_is_single_use():
     with operational_database() as db:
         cursor = db.cursor()
-        cursor.execute("SET LOCAL ROLE productivity_app")
+        cursor.execute("SET LOCAL ROLE pacetrellis_app")
         rejected(cursor, "SELECT * FROM membership_invitations", ())
         invite = scalar(db, COMMAND, issue())
         identity = claim(invite)
@@ -76,10 +76,10 @@ def test_interrupted_invite_is_inert_and_retried_acceptance_is_single_use():
 def test_invites_cannot_survive_expiry_replacement_or_loss_of_authority():
     with operational_database() as db:
         cursor = db.cursor()
-        cursor.execute("SET LOCAL ROLE productivity_dispatch")
+        cursor.execute("SET LOCAL ROLE pacetrellis_dispatch")
         rejected(cursor, COMMAND, issue())
         rejected(cursor, PROFILE, (TENANT, MEMBER))
-        cursor.execute("SET LOCAL ROLE productivity_app")
+        cursor.execute("SET LOCAL ROLE pacetrellis_app")
         cursor.execute(PROVISION, (TENANT, OWNER, ADMIN, "admin", "admin"))
         rejected(cursor, COMMAND, issue(ADMIN, "owner"))
         first = scalar(db, COMMAND, issue(ADMIN))
@@ -87,7 +87,7 @@ def test_invites_cannot_survive_expiry_replacement_or_loss_of_authority():
         rejected(cursor, COMMAND, ("prepare", json.dumps(claim(first))))
         cursor.execute("RESET ROLE")
         cursor.execute("UPDATE membership_invitations SET expires_at=clock_timestamp()")
-        cursor.execute("SET LOCAL ROLE productivity_app")
+        cursor.execute("SET LOCAL ROLE pacetrellis_app")
         rejected(cursor, COMMAND, ("prepare", json.dumps(claim(second))))
         third = scalar(db, COMMAND, issue(ADMIN))
         identity = claim(third)
@@ -134,7 +134,7 @@ def test_http_invitation_through_toolbox_sql_and_revoked_session(monkeypatch):
             def call(**fields):
                 cursor = db.cursor()
                 try:
-                    cursor.execute("SET LOCAL ROLE productivity_app")
+                    cursor.execute("SET LOCAL ROLE pacetrellis_app")
                     args = tuple(fields[p["name"]] for p in spec["parameters"])
                     cursor.execute(statement, args)
                     keys = [column[0] for column in cursor.description]

@@ -30,10 +30,10 @@ def environment() -> dict[str, str]:
         "DATASTREAM_SOURCE_TABLE": "analytics_export_events",
         "DATASTREAM_PEERING_CIDR": "10.30.0.0/29",
         "DATASTREAM_DATA_FRESHNESS_SECONDS": "900",
-        "DATASTREAM_PUBLICATION": "productivity_analytics_export",
-        "DATASTREAM_REPLICATION_SLOT": "productivity_analytics_export_slot",
+        "DATASTREAM_PUBLICATION": "pacetrellis_analytics_export",
+        "DATASTREAM_REPLICATION_SLOT": "pacetrellis_analytics_export_slot",
         "GOOGLE_CLOUD_PROJECT": "example-project",
-        "BIGQUERY_DATASET": "productivity_analytics",
+        "BIGQUERY_DATASET": "pacetrellis_analytics",
     }
 
 
@@ -316,7 +316,7 @@ def test_partial_preparation_reports_without_claiming_ownership(cdc_connection):
 
 def test_cleanup_requires_matching_run_slot_position_and_absent_readback(cdc_connection):
     cursor = cdc_connection.cursor()
-    marker = "cdc:" + "a" * 32 + ":productivity_analytics_export_slot:1/AB"
+    marker = "cdc:" + "a" * 32 + ":pacetrellis_analytics_export_slot:1/AB"
     pub = (marker, False)
     slot = ("pgoutput", False, True, "1/AB")
     cursor.fetchone.side_effect = [("on",), None, None, ("1/AB",), pub, slot]
@@ -415,7 +415,7 @@ def test_resume_requires_verified_publication_owner_and_slot(cdc_connection, mon
     lsn = "1/AC"
     if case != "missing_position":
         monkeypatch.setenv("CDC_RESUME_LSN", lsn)
-    marker = "cdc:" + "a" * 32 + ":productivity_analytics_export_slot:1/AB"
+    marker = "cdc:" + "a" * 32 + ":pacetrellis_analytics_export_slot:1/AB"
     marker = {
         "empty": "", "missing": None, "foreign": marker.replace("a" * 32, "b" * 32),
         "wrong_slot": marker.replace("_slot", "_other"), "rewind": marker.replace("AB", "FF"),

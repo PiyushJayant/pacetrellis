@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from productivity_intelligence.resource_names import (
+from pacetrellis.resource_names import (
     DispatchInventory,
     image_names,
     validate_inventory,

@@ -57,7 +57,7 @@ jobs:
             workflow_dispatch) ;;
             *) exit 1 ;;
           esac
-          [[ "$GITHUB_REPOSITORY" == PiyushJayant/productivity-intelligence-platform ]]
+          [[ "$GITHUB_REPOSITORY" == PiyushJayant/pacetrellis ]]
           [[ "$GITHUB_REF" == refs/heads/master && "$GITHUB_RUN_ATTEMPT" == 1 ]]
           [[ "$REVIEWED_NUMBER" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_NUMBER" == "$REVIEWED_NUMBER" ]]
           [[ -n "$REVIEWED_ACTOR" && "$GITHUB_ACTOR" == "$REVIEWED_ACTOR" ]]
@@ -108,7 +108,7 @@ jobs:
       - run: python -m pip check
       - run: python -m setup.verify_environment
       - run: ruff check .
-      - run: mypy main.py productivity_intelligence setup
+      - run: mypy main.py pacetrellis setup
       - name: Run regression suite with headless Chrome
         shell: bash
         env:
@@ -139,7 +139,7 @@ jobs:
           set -euo pipefail
           for script in setup/*.sh cleanup/*.sh; do bash -n "$script"; done
           shellcheck -x setup/*.sh cleanup/*.sh
-          node --check productivity_intelligence/console/console.js
+          node --check pacetrellis/console/console.js
       - name: Parse deployment YAML
         run: >-
           python -c "from pathlib import Path; import yaml;
@@ -157,10 +157,10 @@ jobs:
             now="$(date -u +%s)"
             (( now < REVIEWED_END ))
           fi
-      - run: docker build -t productivity-intelligence:test .
-      - run: docker build -f Dockerfile.toolbox -t productivity-toolbox:test .
-      - run: docker build -f Dockerfile.dispatch-toolbox -t productivity-dispatch-toolbox:test .
-      - run: docker build -f Dockerfile.migrate -t productivity-migrate:test .
+      - run: docker build -t pacetrellis:test .
+      - run: docker build -f Dockerfile.toolbox -t pacetrellis-toolbox:test .
+      - run: docker build -f Dockerfile.dispatch-toolbox -t pacetrellis-dispatch-toolbox:test .
+      - run: docker build -f Dockerfile.migrate -t pacetrellis-migrate:test .
       - name: Inspect all four local images without running them
         run: python -m setup.image_contract
       - name: Check both Python images and the migration manifest with networking disabled

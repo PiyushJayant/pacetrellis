@@ -170,7 +170,7 @@ def test_builds_only_reviewed_payloads_with_local_sources_and_isolated_smoke(
     expected = {p.relative_to(checkout).as_posix(): p.read_bytes()
                 for p in checkout.rglob("*") if p.is_file()}
     for name in ("main.py", "requirements.txt", "requirements-migrate.txt",
-                 "productivity_intelligence/agent.py", "setup/migrate.py",
+                 "pacetrellis/agent.py", "setup/migrate.py",
                  "setup/alloydb_schema.sql", "mcp_toolbox/tools.yaml",
                  "mcp_toolbox/dispatch.yaml", ".dockerignore"):
         assert expected[name] == (images.ROOT / name).read_bytes()

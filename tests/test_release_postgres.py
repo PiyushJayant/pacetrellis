@@ -83,7 +83,7 @@ def operational_database(*, through=None):
         control.execute(f"CREATE DATABASE {database}")
         created = True
         for role in ("app", "analytics", "privacy", "cdc", "dispatch"):
-            control.execute(f"CREATE ROLE productivity_{role} NOLOGIN")
+            control.execute(f"CREATE ROLE pacetrellis_{role} NOLOGIN")
             created_roles.append(role)
         connection = connect(database)
         connection.autocommit = True
@@ -106,7 +106,7 @@ def operational_database(*, through=None):
             if created:
                 control.execute(f"DROP DATABASE {database}")
             for role in created_roles:
-                control.execute(f"DROP ROLE productivity_{role}")
+                control.execute(f"DROP ROLE pacetrellis_{role}")
         finally:
             admin.close()
 
@@ -126,7 +126,7 @@ def test_bootstrap_and_toolbox_role_without_subject_table_access():
         assert cursor.fetchone()[0] == 0
 
         tools = yaml.safe_load(Path("mcp_toolbox/tools.yaml").read_text(encoding="utf-8"))["tools"]
-        cursor.execute("SET LOCAL ROLE productivity_app")
+        cursor.execute("SET LOCAL ROLE pacetrellis_app")
         cursor.execute("SELECT has_any_column_privilege(current_user, 'subjects', 'SELECT')")
         assert not cursor.fetchone()[0]
         cursor.execute("PREPARE scoped_list AS " + render(tools["list_tasks"]["statement"]))
@@ -142,14 +142,14 @@ def test_bootstrap_and_toolbox_role_without_subject_table_access():
 
         cursor.execute("RESET ROLE")
         cursor.execute("UPDATE tenant_memberships SET role = 'viewer'")
-        cursor.execute("SET LOCAL ROLE productivity_app")
+        cursor.execute("SET LOCAL ROLE pacetrellis_app")
         cursor.execute(listing)
         assert cursor.fetchone()[0] == task_id
         cursor.execute(update)
         assert not cursor.fetchall()
         cursor.execute("RESET ROLE")
         cursor.execute("UPDATE subjects SET disabled_at = now()")
-        cursor.execute("SET LOCAL ROLE productivity_app")
+        cursor.execute("SET LOCAL ROLE pacetrellis_app")
         cursor.execute(listing)
         assert not cursor.fetchall()
         connection.rollback()
@@ -175,7 +175,7 @@ def test_personal_specialist_tools_require_both_creator_and_tenant():
         cursor.execute(
             "CREATE OPERATOR public.<=> (LEFTARG=vector,RIGHTARG=vector,FUNCTION=test_distance)"
         )
-        cursor.execute("SET LOCAL ROLE productivity_app")
+        cursor.execute("SET LOCAL ROLE pacetrellis_app")
 
         def ids(tool, *args, tenant=TENANT, actor=OWNER):
             params = (*args, tenant, actor)

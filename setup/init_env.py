@@ -14,7 +14,7 @@ from uuid import UUID, uuid4
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from productivity_intelligence.config_values import (
+from pacetrellis.config_values import (
     MODEL_RATES,
     boolean,
     model_pricing,

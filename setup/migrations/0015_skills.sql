@@ -32,7 +32,7 @@ BEGIN
 END
 $$;
 REVOKE ALL ON FUNCTION skill_command(uuid,uuid,text,jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION skill_command(uuid,uuid,text,jsonb) TO productivity_app;
+GRANT EXECUTE ON FUNCTION skill_command(uuid,uuid,text,jsonb) TO pacetrellis_app;
 
 -- Run bounded maintenance only from the private scheduler, including on idle scans.
 -- PostgreSQL cascading ownership handles privacy deletion independently of TTL.
@@ -54,7 +54,7 @@ END
 $$;
 REVOKE ALL ON FUNCTION purge_runtime_records(integer) FROM PUBLIC;
 ALTER FUNCTION dispatch_command(text,jsonb) RENAME TO dispatch_task_command;
-REVOKE ALL ON FUNCTION dispatch_task_command(text,jsonb) FROM PUBLIC, productivity_app;
+REVOKE ALL ON FUNCTION dispatch_task_command(text,jsonb) FROM PUBLIC, pacetrellis_app;
 CREATE FUNCTION dispatch_command(op text,p jsonb) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
 SET search_path=pg_catalog,public,pg_temp AS $$
 DECLARE answer jsonb; lim int;
@@ -70,4 +70,4 @@ BEGIN
 END
 $$;
 REVOKE ALL ON FUNCTION dispatch_command(text,jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION dispatch_command(text,jsonb) TO productivity_app;
+GRANT EXECUTE ON FUNCTION dispatch_command(text,jsonb) TO pacetrellis_app;

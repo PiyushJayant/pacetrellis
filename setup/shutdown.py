@@ -14,7 +14,7 @@ from typing import Any
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from productivity_intelligence.resource_names import (
+from pacetrellis.resource_names import (
     QUEUE_ID,
     SCHEDULER_ID,
     SERVICE_ID,
@@ -94,7 +94,7 @@ def inventory(data: Any, env: dict) -> str:
         for container in row.get("spec", {}).get("template", {}).get("spec", {}).get(
             "containers", []
         ):
-            if "productivity_intelligence.dispatch:app" in container.get("args", []):
+            if "pacetrellis.dispatch:app" in container.get("args", []):
                 require(name == worker, "Unconfigured dispatch worker detected")
     require(set(services) <= found, "Configured Cloud Run services missing from inventory")
     return assistant_host

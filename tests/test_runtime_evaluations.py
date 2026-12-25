@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from productivity_intelligence.memory_api import relevant_topics, validate_records
-from productivity_intelligence.runtime_store import StorageUnavailable
-from productivity_intelligence.skills import propose_task_plan
+from pacetrellis.memory_api import relevant_topics, validate_records
+from pacetrellis.runtime_store import StorageUnavailable
+from pacetrellis.skills import propose_task_plan
 
 CASES = json.loads(Path(__file__).with_name("runtime_eval_cases.json").read_text(encoding="utf-8"))
 

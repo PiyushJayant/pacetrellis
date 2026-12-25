@@ -63,12 +63,12 @@ def test_provider_resources_are_deterministic_and_policy_thresholds_follow_contr
         condition, = policy["conditions"]
         threshold = condition["conditionThreshold"]
         assert threshold["comparison"] == "COMPARISON_GT"
-        name = policy["displayName"].removeprefix("Productivity Intelligence ")
+        name = policy["displayName"].removeprefix("PaceTrellis ")
         immediate = {"privacy job failures", "tenant quota denials", "model budget exhaustion"}
         assert threshold["trigger"] == {"count": 1}
         assert threshold["duration"] == ("0s" if name in immediate else "300s")
         value, align, reduce, scope = expected.get(
-            name, (0, "RATE", "SUM", "logging.googleapis.com/user/productivity_")
+            name, (0, "RATE", "SUM", "logging.googleapis.com/user/pacetrellis_")
         )
         assert threshold["thresholdValue"] == value
         assert threshold["aggregations"] == [{
@@ -147,7 +147,7 @@ def test_dispatch_alerts_measure_durable_backlog_and_queue_independently(monkeyp
     monkeypatch.setenv("DISPATCH_QUEUE", "workflow")
     resources = desired_resources(CONTRACT, HOST)
     alerts = {
-        p["displayName"].removeprefix("Productivity Intelligence "):
+        p["displayName"].removeprefix("PaceTrellis "):
         p["conditions"][0]["conditionThreshold"] for p in resources["policies"]
     }
     assert alerts["sustained dispatch queue"]["aggregations"][0]["perSeriesAligner"] == "ALIGN_MIN"
@@ -159,7 +159,7 @@ def test_dispatch_alerts_measure_durable_backlog_and_queue_independently(monkeyp
         ("stalled dispatch job age", "stalled_jobs", "oldest_pending_seconds>=300"),
         ("expired lease backlog", "expired_leases", "expired_workflow_leases>0"),
     ):
-        metric = "productivity_worker_" + suffix
+        metric = "pacetrellis_worker_" + suffix
         assert metric in alerts[name]["filter"]
         row, = (m for m in resources["metrics"] if m["name"] == metric)
         assert predicate in row["filter"]

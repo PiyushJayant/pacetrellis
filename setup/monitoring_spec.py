@@ -6,7 +6,7 @@ import os
 import re
 from typing import TYPE_CHECKING, Any
 
-from productivity_intelligence.resource_names import (
+from pacetrellis.resource_names import (
     RUN_JOB_ID,
     DispatchInventory,
     service_names,
@@ -15,9 +15,9 @@ from productivity_intelligence.resource_names import (
 if TYPE_CHECKING:
     from setup.monitoring_contract import ObservabilityContract
 
-UPTIME_NAME = "Productivity Intelligence hosted liveness"
-EXCLUSION_NAME = "productivity-health-success"
-_PREFIX = "Productivity Intelligence "
+UPTIME_NAME = "PaceTrellis hosted liveness"
+EXCLUSION_NAME = "pacetrellis-health-success"
+_PREFIX = "PaceTrellis "
 _LOG_POLICIES = {
     "startup_failures": _PREFIX + "startup failures",
     "toolbox_authorization_failures": _PREFIX + "Toolbox authorization failures",
@@ -27,7 +27,7 @@ _LOG_POLICIES = {
     "model_budget_exhaustion": _PREFIX + "model budget exhaustion",
 }
 LOG_POLICY_NAMES = frozenset(_LOG_POLICIES.values())
-LOG_METRICS = frozenset("productivity_" + suffix for suffix in _LOG_POLICIES)
+LOG_METRICS = frozenset("pacetrellis_" + suffix for suffix in _LOG_POLICIES)
 HTTP_FAILURES = _PREFIX + "5xx rate"
 P95_LATENCY = _PREFIX + "p95 latency"
 DATABASE_CONNECTIONS = _PREFIX + "AlloyDB connections"
@@ -95,29 +95,29 @@ def _dependency_filters(run: str, assistant: str, toolbox: str, worker: str) -> 
         # Conflicts and access denials must not trigger those outage alerts.
         "mcp_failures": (
             f"{app} AND ("
-            '(severity>=WARNING AND jsonPayload.logger="productivity_intelligence.tools" '
+            '(severity>=WARNING AND jsonPayload.logger="pacetrellis.tools" '
             'AND jsonPayload.message:"Cannot load Toolbox toolset") OR '
-            '((jsonPayload.logger="productivity_intelligence.runtime_store" OR '
-            'jsonPayload.logger="productivity_intelligence.task_goals") '
+            '((jsonPayload.logger="pacetrellis.runtime_store" OR '
+            'jsonPayload.logger="pacetrellis.task_goals") '
             'AND jsonPayload.status=503) '
             'OR textPayload:"Cannot load Toolbox toolset" OR '
             '(severity>=ERROR AND (textPayload:"MCP" OR jsonPayload.message:"MCP")))'
         ),
         "bigquery_errors": (
             f"{app} AND ("
-            '(severity>=WARNING AND jsonPayload.logger="productivity_intelligence.analytics_tools" '
+            '(severity>=WARNING AND jsonPayload.logger="pacetrellis.analytics_tools" '
             'AND jsonPayload.message="Bounded productivity analytics query failed") OR '
             'textPayload:"Bounded productivity analytics query failed" OR '
             '(severity>=ERROR AND (textPayload:"BigQuery" OR jsonPayload.message:"BigQuery")))'
         ),
         "tenant_quota_denials": (
-            f'{app} AND severity>=WARNING AND jsonPayload.logger="productivity.model" '
+            f'{app} AND severity>=WARNING AND jsonPayload.logger="pacetrellis.model" '
             'AND jsonPayload.message="Tenant quota stopped request" AND '
             '(jsonPayload.budget_limit="tenant_quota" '
             'OR jsonPayload.budget_limit="quota_unavailable")'
         ),
         "model_budget_exhaustion": (
-            f'{app} AND severity>=WARNING AND jsonPayload.logger="productivity.model" '
+            f'{app} AND severity>=WARNING AND jsonPayload.logger="pacetrellis.model" '
             'AND jsonPayload.message="model budget exhausted"'
         ),
     }
@@ -174,7 +174,7 @@ def desired_resources(
             }],
             "documentation": {
                 "content": (
-                    f"Productivity Intelligence Platform alert for {project}. "
+                    f"PaceTrellis alert for {project}. "
                     "Inspect service and dependency logs before rollback."
                 ),
                 "mimeType": "text/markdown",
@@ -220,11 +220,11 @@ def desired_resources(
     )
     if contract.log_metrics_enabled:
         for suffix, selector in _dependency_filters(run, assistant, toolbox, worker).items():
-            name = "productivity_" + suffix
+            name = "pacetrellis_" + suffix
             display = _LOG_POLICIES[suffix]
             resources["metrics"].append({
                 "name": name, "filter": selector,
-                "description": "Productivity deployment " + suffix.replace("_", " "),
+                "description": "PaceTrellis deployment " + suffix.replace("_", " "),
             })
             policy(
                 display, display,
@@ -260,7 +260,7 @@ def desired_resources(
     if monitoring_flag("EXCLUDE_HEALTH_CHECK_LOGS", "true"):
         resources["exclusions"].append({
             "name": EXCLUSION_NAME, "disabled": False,
-            "description": "Exclude successful productivity health requests",
+            "description": "Exclude successful PaceTrellis health requests",
             "filter": (
                 f'{app} AND httpRequest.status<400 AND (httpRequest.requestUrl:"/health" OR '
                 'httpRequest.requestUrl:"/healthz" OR httpRequest.requestUrl:"/readyz")'

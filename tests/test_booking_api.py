@@ -19,9 +19,9 @@ from google.genai import types
 from test_release_postgres import OWNER, TENANT, operational_database
 from test_task_goals_postgres import call, key, plan, scalar, task
 
-from productivity_intelligence import booking_api as api
-from productivity_intelligence import learning_api, runtime_store
-from productivity_intelligence.identity import RequestIdentity, identity_scope
+from pacetrellis import booking_api as api
+from pacetrellis import learning_api, runtime_store
+from pacetrellis.identity import RequestIdentity, identity_scope
 
 ACTOR = RequestIdentity(UUID(TENANT), UUID(OWNER), "user", "issuer", "member")
 BASE = "/api/bookings"
@@ -211,7 +211,7 @@ def test_console_preview_consent_and_retry_through_owner_sql(client, monkeypatch
 
         def invoke(*, tenant_id, subject_id, operation, payload):
             assert tenant_id == TENANT and subject_id == OWNER
-            db.cursor().execute("SET LOCAL ROLE productivity_app")
+            db.cursor().execute("SET LOCAL ROLE pacetrellis_app")
             row = scalar(
                 db,
                 "SELECT learning_command(%s,%s,%s,%s::jsonb)",

@@ -14,11 +14,11 @@ from typing import IO
 from setup.migration_runner import discover_migrations
 
 ROOT = Path(__file__).resolve().parents[1]
-ASSISTANT = "productivity-intelligence:test"
-MIGRATE = "productivity-migrate:test"
+ASSISTANT = "pacetrellis:test"
+MIGRATE = "pacetrellis-migrate:test"
 TOOLS = {
-    "productivity-toolbox:test": "tools.yaml",
-    "productivity-dispatch-toolbox:test": "dispatch.yaml",
+    "pacetrellis-toolbox:test": "tools.yaml",
+    "pacetrellis-dispatch-toolbox:test": "dispatch.yaml",
 }
 IMAGES = (ASSISTANT, MIGRATE, *TOOLS)
 # Override any remote Docker endpoint configured in the runner's environment.
@@ -43,18 +43,18 @@ def payload(image: str, root: Path) -> dict[str, bytes]:
     elif image == ASSISTANT:
         files = {
             f"agents/{path.relative_to(root).as_posix()}": path
-            for path in (root / "productivity_intelligence").rglob("*")
+            for path in (root / "pacetrellis").rglob("*")
             if path.suffix in {".py", ".css", ".html", ".js"} and path.is_file()
         }
-        if "agents/productivity_intelligence/agent.py" not in files:
+        if "agents/pacetrellis/agent.py" not in files:
             raise ValueError("missing assistant source")
         files.update({name: root / name for name in ("main.py", "requirements.txt")})
     elif image == MIGRATE:
         sources = [
             "requirements-migrate.txt",
-            "productivity_intelligence/__init__.py", "productivity_intelligence/tokenization.py",
-            "productivity_intelligence/config_values.py",
-            "productivity_intelligence/resource_names.py",
+            "pacetrellis/__init__.py", "pacetrellis/tokenization.py",
+            "pacetrellis/config_values.py",
+            "pacetrellis/resource_names.py",
             "setup/__init__.py", "setup/migrate.py", "setup/job_guard.py", "setup/env_values.py",
             "setup/migration_runner.py", "setup/privacy_job.py", "setup/cdc_database.py",
             "setup/cdc_contract.py", "setup/lifecycle.py", "setup/seed_demo.sql",
@@ -84,7 +84,7 @@ def verify_files(image: str, stream: IO[bytes], expected: dict[str, bytes]) -> N
                 continue
             if member.isdir():
                 if path.parent == PurePosixPath("app/agents") and (
-                    image != ASSISTANT or path.name != "productivity_intelligence"
+                    image != ASSISTANT or path.name != "pacetrellis"
                 ):
                     raise ValueError(f"{image} contains an unexpected agent directory")
                 continue

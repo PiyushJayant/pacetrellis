@@ -19,7 +19,7 @@ PURGE = "SELECT purge_expired_state(%s)"
 
 
 def sweep(db, size):
-    db.cursor().execute("SET LOCAL ROLE productivity_privacy")
+    db.cursor().execute("SET LOCAL ROLE pacetrellis_privacy")
     result = scalar(db, PURGE, (size,))
     assert all(0 <= n <= size for n in result.values())
     db.cursor().execute("RESET ROLE")
@@ -99,7 +99,7 @@ def test_bounded_session_deletion_and_unrelated_state_survives(monkeypatch):
             "VALUES(%s,%s,'timezone','UTC','fact','user_confirmed',now()-interval '1 hour')",
             (TENANT, OWNER),
         )
-        cursor.execute("SET ROLE productivity_privacy")
+        cursor.execute("SET ROLE pacetrellis_privacy")
         db.commit()
         first = run_retention(db)
         assert first["expired_state"] == 5 and first["state_limit_reached"] == 1
@@ -148,9 +148,9 @@ def test_idle_quota_and_expired_invitations_resume_after_lock_and_rollback():
         assert scalar(db, "SELECT count(*) FROM quota_receipts") == 1
         assert scalar(db, "SELECT day_utc=current_date-7 FROM quota_days")
         for role in ("app", "dispatch", "analytics"):
-            cursor.execute(f"SET LOCAL ROLE productivity_{role}")
+            cursor.execute(f"SET LOCAL ROLE pacetrellis_{role}")
             rejected(cursor, PURGE, (1,))
-        cursor.execute("SET LOCAL ROLE productivity_privacy")
+        cursor.execute("SET LOCAL ROLE pacetrellis_privacy")
         for invalid in (None, 0, 10001):
             rejected(cursor, PURGE, (invalid,), "22023")
 
@@ -171,7 +171,7 @@ def test_failed_self_request_stays_auditable_and_requires_a_fresh_request():
         cursor.execute(REQUEST, (TENANT, MEMBER, MEMBER))
         previous = str(cursor.fetchone()[0])
         cursor.execute(REVOKE, (TENANT, OWNER, MEMBER))
-        cursor.execute("SET ROLE productivity_privacy")
+        cursor.execute("SET ROLE pacetrellis_privacy")
         db.commit()
         with pytest.raises(RuntimeError, match="subject erasure failed safely"):
             run_erasure(db, previous)
@@ -179,13 +179,13 @@ def test_failed_self_request_stays_auditable_and_requires_a_fresh_request():
         cursor.execute("SELECT status,failure_code FROM privacy_erasure_requests WHERE id=%s",
                        (previous,))
         assert tuple(cursor.fetchone()) == ("failed", "execution_failed")
-        cursor.execute("SET LOCAL ROLE productivity_app")
+        cursor.execute("SET LOCAL ROLE pacetrellis_app")
         cursor.execute(REQUEST, (TENANT, OWNER, MEMBER))
         replacement = str(cursor.fetchone()[0])
         assert replacement != previous
         cursor.execute("SELECT tenant_actor_role(%s,%s)", (TENANT, MEMBER))
         assert cursor.fetchone()[0] is None
-        cursor.execute("SET ROLE productivity_privacy")
+        cursor.execute("SET ROLE pacetrellis_privacy")
         db.commit()
         assert run_erasure(db, replacement)["status"] == "completed"
         cursor.execute("RESET ROLE")
@@ -357,10 +357,10 @@ def test_erasure_cascades_all_dependent_records_and_keeps_peer_and_other_tenant(
             "(%s, %s, %s, 'member'), (%s, %s, gen_random_uuid(), 'member')",
             (TENANT, OWNER, MEMBER, TENANT, MEMBER),
         )
-        cursor.execute("SET LOCAL ROLE productivity_app")
+        cursor.execute("SET LOCAL ROLE pacetrellis_app")
         cursor.execute(REQUEST, (TENANT, OWNER, MEMBER))
         req_a = str(cursor.fetchone()[0])
-        cursor.execute("SET ROLE productivity_privacy")
+        cursor.execute("SET ROLE pacetrellis_privacy")
         db.commit()
         assert run_erasure(db, req_a)["status"] == "completed"
         cursor.execute("RESET ROLE")
@@ -419,17 +419,17 @@ def test_erasure_cascades_all_dependent_records_and_keeps_peer_and_other_tenant(
         assert scalar(db, "SELECT disabled_at IS NULL FROM subjects WHERE id=%s", (MEMBER,))
 
         # Erasing the last remaining membership anonymizes and disables the subject.
-        cursor.execute("SET LOCAL ROLE productivity_app")
+        cursor.execute("SET LOCAL ROLE pacetrellis_app")
         cursor.execute(REQUEST, (second_tenant, OWNER, MEMBER))
         req_b = str(cursor.fetchone()[0])
-        cursor.execute("SET ROLE productivity_privacy")
+        cursor.execute("SET ROLE pacetrellis_privacy")
         db.commit()
         assert run_erasure(db, req_b)["status"] == "completed"
         cursor.execute("RESET ROLE")
         cursor.execute(
             "SELECT issuer, disabled_at IS NOT NULL FROM subjects WHERE id=%s", (MEMBER,)
         )
-        assert tuple(cursor.fetchone()) == ("urn:productivity-intelligence:erased", True)
+        assert tuple(cursor.fetchone()) == ("urn:pacetrellis:erased", True)
         assert scalar(db, "SELECT count(*) FROM notes WHERE tenant_id=%s", (second_tenant,)) == 0
 
 
@@ -469,7 +469,7 @@ def test_replayed_maintenance_preserves_live_preferences_and_younger_artifacts(m
             "FROM generate_series(1, 2)",
             (TENANT, OWNER),
         )
-        cursor.execute("SET ROLE productivity_privacy")
+        cursor.execute("SET ROLE pacetrellis_privacy")
         db.commit()
 
         first = run_retention(db)

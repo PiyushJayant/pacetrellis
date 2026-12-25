@@ -65,7 +65,7 @@ def test_every_packaged_application_file_matches_the_checkout(image):
     files = images.payload(image, images.ROOT)
     if image == images.ASSISTANT:
         assert {"app/main.py", "app/requirements.txt",
-                "app/agents/productivity_intelligence/agent.py"} <= files.keys()
+                "app/agents/pacetrellis/agent.py"} <= files.keys()
     elif image == images.MIGRATE:
         assert {"app/setup/migrate.py", "app/requirements-migrate.txt", "app/setup/seed_demo.sql",
                 "app/setup/alloydb_schema.sql", "app/setup/job_guard.py"} <= files.keys()
@@ -92,12 +92,12 @@ def test_credentials_duplicate_manifests_and_unreviewed_files_are_rejected(name)
     expected = {"app/tools.yaml": b"synthetic"}
     raw = _archive([*expected.items(), (name, b"synthetic")])
     with pytest.raises(ValueError):
-        images.verify_files("productivity-toolbox:test", raw, expected)
+        images.verify_files("pacetrellis-toolbox:test", raw, expected)
 
 
 def test_links_are_never_followed_or_extracted():
     with pytest.raises(ValueError, match="link"):
-        images.verify_files("productivity-toolbox:test", _archive([], link="app/tools.yaml"), {})
+        images.verify_files("pacetrellis-toolbox:test", _archive([], link="app/tools.yaml"), {})
 
 
 def test_discovery_cannot_see_an_extra_empty_agent_directory():
@@ -116,8 +116,8 @@ def test_startup_matches_the_dockerfile_and_has_no_secret_environment(image):
     dockerfile = {
         images.ASSISTANT: "Dockerfile",
         images.MIGRATE: "Dockerfile.migrate",
-        "productivity-toolbox:test": "Dockerfile.toolbox",
-        "productivity-dispatch-toolbox:test": "Dockerfile.dispatch-toolbox",
+        "pacetrellis-toolbox:test": "Dockerfile.toolbox",
+        "pacetrellis-dispatch-toolbox:test": "Dockerfile.dispatch-toolbox",
     }[image]
     lines = (images.ROOT / dockerfile).read_text().splitlines()
     config = {"WorkingDir": "/app"}
@@ -142,7 +142,7 @@ def test_startup_matches_the_dockerfile_and_has_no_secret_environment(image):
 
 @pytest.mark.parametrize("failure", ["none", "create", "inspect", "export", "file", "rm"])
 def test_never_run_or_pull_and_always_remove_only_our_created_container(monkeypatch, failure):
-    image = "productivity-toolbox:test"
+    image = "pacetrellis-toolbox:test"
     cid = "d" * 64
     calls = []
 

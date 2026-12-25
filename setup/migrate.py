@@ -10,7 +10,7 @@ from pathlib import Path
 
 from google.cloud.alloydb.connector import Connector, IPTypes
 
-from productivity_intelligence.config_values import boolean, note_embedding_spec
+from pacetrellis.config_values import boolean, note_embedding_spec
 from setup.job_guard import approved_instance_uri
 from setup.migration_runner import (
     Cursor,
@@ -22,7 +22,7 @@ from setup.migration_runner import (
 )
 
 SUBJECT_NAMESPACE = uuid.UUID("2ea7b872-6bc4-4a37-9a58-75fd18d94086")
-DISPATCH_ROLE = "productivity_dispatch"
+DISPATCH_ROLE = "pacetrellis_dispatch"
 
 
 def required(name: str) -> str:
@@ -182,7 +182,7 @@ def main() -> None:
             )
         )
     elif auth_mode == "disabled":
-        bootstrap_issuer = "urn:productivity-intelligence:local-demo"
+        bootstrap_issuer = "urn:pacetrellis:local-demo"
         bootstrap_external_subject = "local-demo"
         bootstrap_subject_id = str(uuid.UUID(required("DEMO_SUBJECT_ID")))
     else:
@@ -202,7 +202,7 @@ def main() -> None:
             bootstrap.autocommit = True
             cursor = bootstrap.cursor()
             # The session lock is released when this bootstrap connection closes.
-            cursor.execute("SELECT pg_advisory_lock(hashtext('productivity_database_bootstrap'))")
+            cursor.execute("SELECT pg_advisory_lock(hashtext('pacetrellis_database_bootstrap'))")
             cursor.execute("SELECT 1 FROM pg_database WHERE datname = %s", (database,))
             if cursor.fetchone() is None:
                 cursor.execute(f"CREATE DATABASE {quote_identifier(database)}")
@@ -222,7 +222,7 @@ def main() -> None:
         cursor = connection.cursor()
         # Hold the runner's reentrant session lock through role bootstrap, the
         # before/after plans and all postchecks. Closing the connection releases it.
-        cursor.execute("SELECT pg_advisory_lock(hashtext('productivity_schema_migrations'))")
+        cursor.execute("SELECT pg_advisory_lock(hashtext('pacetrellis_schema_migrations'))")
         # History uses template checksums, independent of role and tenant substitution.
         initial_plan = plan_migrations(cursor, templates)
         role_identifiers = {
@@ -242,12 +242,12 @@ def main() -> None:
                 "'", "''"
             ),
             "__TAXONOMY_VERSION__": taxonomy_version,
-            "productivity_app": role_identifiers[app_user],
-            "productivity_analytics": role_identifiers[analytics_user],
-            "productivity_privacy": role_identifiers[privacy_user],
-            "productivity_cdc": role_identifiers[cdc_user],
+            "pacetrellis_app": role_identifiers[app_user],
+            "pacetrellis_analytics": role_identifiers[analytics_user],
+            "pacetrellis_privacy": role_identifiers[privacy_user],
+            "pacetrellis_cdc": role_identifiers[cdc_user],
         }
-        binding = f"productivity:google_ml.text_embedding:{embedding_model}:{embedding_dimensions}"
+        binding = f"pacetrellis:google_ml.text_embedding:{embedding_model}:{embedding_dimensions}"
         migrations = []
         for migration in templates:
             sql = bind_note_endpoint(migration.sql)
@@ -337,7 +337,7 @@ def main() -> None:
             Path(evidence_path).write_text(rendered_evidence + "\n", encoding="utf-8")
         print(rendered_evidence)
         print(f"[OK] Applied migrations: {completed or ['none']}")
-        print("[OK] Productivity Intelligence database migration passed")
+        print("[OK] PaceTrellis database migration passed")
     finally:
         connection.close()
         connector.close()

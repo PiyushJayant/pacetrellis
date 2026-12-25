@@ -27,7 +27,7 @@ def start(db):
 
 
 def booking(db, op, params, *, owner=OWNER, tenant=TENANT):
-    db.cursor().execute("SET LOCAL ROLE productivity_app")
+    db.cursor().execute("SET LOCAL ROLE pacetrellis_app")
     result = scalar(
         db, "SELECT learning_command(%s,%s,%s,%s::jsonb)",
         (tenant, owner, "learning_booking_" + op, json.dumps(params)),
@@ -138,9 +138,9 @@ def test_owner_and_tenant_isolation_revocation_and_erasure(db, start):
     cursor.execute("INSERT INTO tenants(id,name) VALUES (%s,'other')", (other,))
     cursor.execute("INSERT INTO tenant_memberships(tenant_id,subject_id,role) "
                    "VALUES (%s,%s,'member')", (other, member))
-    assert not scalar(db, "SELECT has_table_privilege('productivity_app',"
+    assert not scalar(db, "SELECT has_table_privilege('pacetrellis_app',"
                           "'calendar_bookings','SELECT')")
-    assert not scalar(db, "SELECT has_function_privilege('productivity_app',"
+    assert not scalar(db, "SELECT has_function_privilege('pacetrellis_app',"
                           "'booking_command(uuid,uuid,text,jsonb)','EXECUTE')")
     proposal = booking(db, "propose", slot(start), owner=member)
     consent = approval(proposal)
@@ -281,7 +281,7 @@ def test_legacy_zone_resolution_is_explicit_scoped_and_replayable(db, start):
     events(db, start + timedelta(hours=4), 45)
     old = scalar(db, "SELECT id FROM events")
     assert not scalar(
-        db, "SELECT has_function_privilege('productivity_app',"
+        db, "SELECT has_function_privilege('pacetrellis_app',"
         "'learning_snapshot_command(uuid,uuid,text,jsonb)','EXECUTE')",
     )
     assert booking(db, "propose", slot(start)) == CONFLICT

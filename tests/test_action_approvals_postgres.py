@@ -13,7 +13,7 @@ pytestmark = pytest.mark.postgres
 
 
 def invoke(db, action, params, *, tenant=TENANT, owner=OWNER):
-    db.cursor().execute("SET LOCAL ROLE productivity_app")
+    db.cursor().execute("SET LOCAL ROLE pacetrellis_app")
     result = scalar(
         db, "SELECT action_command(%s,%s,%s,%s::jsonb)",
         (tenant, owner, "action_" + action, json.dumps(params)),
@@ -30,7 +30,7 @@ def test_exact_approved_targets_no_duplicate_effect_or_model_overrides(db):
     a, b = task(db), task(db)
     payload = {"operation": "update_tasks_status", "ids": [b, a], "status": "done"}
     assert not scalar(
-        db, "SELECT has_table_privilege('productivity_app','action_approvals','SELECT')"
+        db, "SELECT has_table_privilege('pacetrellis_app','action_approvals','SELECT')"
     )
     for invalid in (
         {"operation": "create_task"}, {"operation": "delete_tasks"}, {"operation": "delete_task"},

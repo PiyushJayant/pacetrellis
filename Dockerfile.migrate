@@ -4,11 +4,11 @@ WORKDIR /app
 COPY requirements-migrate.txt .
 RUN python -m pip install --no-cache-dir -r requirements-migrate.txt
 COPY setup ./setup
-COPY productivity_intelligence/__init__.py ./productivity_intelligence/__init__.py
-COPY productivity_intelligence/config_values.py ./productivity_intelligence/config_values.py
-COPY productivity_intelligence/tokenization.py ./productivity_intelligence/tokenization.py
+COPY pacetrellis/__init__.py ./pacetrellis/__init__.py
+COPY pacetrellis/config_values.py ./pacetrellis/config_values.py
+COPY pacetrellis/tokenization.py ./pacetrellis/tokenization.py
 
-COPY productivity_intelligence/resource_names.py ./productivity_intelligence/resource_names.py
+COPY pacetrellis/resource_names.py ./pacetrellis/resource_names.py
 
 ENTRYPOINT ["python"]
 CMD ["-m", "setup.migrate"]

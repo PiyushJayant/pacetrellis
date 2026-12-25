@@ -20,10 +20,10 @@ TEST_ENV = {
     "REGION": "us-central1",
     "TOOLBOX_URL": "http://127.0.0.1:5000",
     "TOOLBOX_AUDIENCE": "http://127.0.0.1:5000",
-    "BIGQUERY_DATASET": "productivity_analytics",
-    "BIGQUERY_ANALYTICS_PROCEDURE": "get_productivity_trends_v2",
+    "BIGQUERY_DATASET": "pacetrellis_analytics",
+    "BIGQUERY_ANALYTICS_PROCEDURE": "get_pacetrellis_trends_v2",
     "ANALYTICS_BACKEND": "federated",
-    "BIGQUERY_NATIVE_TVF": "productivity_trends_v3",
+    "BIGQUERY_NATIVE_TVF": "pacetrellis_trends_v3",
     "ANALYTICS_RETRY_ATTEMPTS": "3",
     "ANALYTICS_RETRY_BASE_SECONDS": "0",
     "ANALYTICS_RETRY_MAX_SECONDS": "0",
@@ -94,7 +94,7 @@ def identity_client():
     from fastapi import FastAPI, Request
     from fastapi.testclient import TestClient
 
-    from productivity_intelligence.identity import RequestIdentity
+    from pacetrellis.identity import RequestIdentity
 
     def build(router, *, tenant_id, subject_id, role):
         app = FastAPI()
@@ -120,7 +120,7 @@ def command_service(monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from productivity_intelligence.identity import identity_scope
+    from pacetrellis.identity import identity_scope
 
     def build(api, actor, *, response):
         app = FastAPI()

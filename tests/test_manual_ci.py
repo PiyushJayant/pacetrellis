@@ -14,7 +14,7 @@ DEADLINES = [s for s in STEPS if s.get("name", "").startswith("Check manual CI d
 COMMIT = "c" * 40
 TREE = "d" * 40
 MANUAL = {
-    "GITHUB_REPOSITORY": "PiyushJayant/productivity-intelligence-platform",
+    "GITHUB_REPOSITORY": "PiyushJayant/pacetrellis",
     "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/master",
     "GITHUB_RUN_NUMBER": "12", "REVIEWED_NUMBER": "12", "GITHUB_RUN_ATTEMPT": "1",
     "GITHUB_ACTOR": "operator", "TRIGGERING_ACTOR": "operator", "REVIEWED_ACTOR": "operator",

@@ -18,9 +18,9 @@ from google.adk.sessions.base_session_service import GetSessionConfig
 from google.genai import types
 from test_release_postgres import OWNER, TENANT, connect, operational_database
 
-from productivity_intelligence import artifact_store, chat_session_store, identity
-from productivity_intelligence.artifact_store import TenantArtifactService
-from productivity_intelligence.chat_session_store import TenantSessionService
+from pacetrellis import artifact_store, chat_session_store, identity
+from pacetrellis.artifact_store import TenantArtifactService
+from pacetrellis.chat_session_store import TenantSessionService
 
 pytestmark = pytest.mark.postgres
 ALICE = identity.RequestIdentity(UUID(TENANT), UUID(OWNER), "owner", "test", "owner")
@@ -29,7 +29,7 @@ BOB = replace(
     ALICE, subject_id=UUID("44444444-4444-4444-8444-444444444444"),
     external_subject="bob", role="member",
 )
-APP = "productivity_intelligence"
+APP = "pacetrellis"
 
 
 def scope(actor):
@@ -49,7 +49,7 @@ async def execute(database, op, payload):
     principal = identity.require_identity()
     with closing(connect(database)) as conn:
         cursor = conn.cursor()
-        cursor.execute("SET LOCAL ROLE productivity_app")
+        cursor.execute("SET LOCAL ROLE pacetrellis_app")
         cursor.execute(
             "SELECT public.runtime_command(%s,%s,%s,%s::jsonb)",
             (str(principal.tenant_id), str(principal.subject_id), op, json.dumps(payload)),
@@ -297,7 +297,7 @@ def test_page_boundary_rejects_invalid_cursors_and_scope_and_hides_expired_data(
         cursor.execute("UPDATE chat_sessions SET updated_at=now()-interval '31 days'")
         admin.commit()
         assert asyncio.run(service.get_session(**scope(ALICE))) is None
-    cursor.execute("SET LOCAL ROLE productivity_app")
+    cursor.execute("SET LOCAL ROLE pacetrellis_app")
     cursor.execute(
         "SELECT has_function_privilege(current_user,"
         "'public.runtime_storage_command(uuid,uuid,text,jsonb)', 'EXECUTE')"

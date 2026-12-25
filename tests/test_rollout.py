@@ -38,7 +38,7 @@ def build(commit, run):
     return dict(
         release_sha=commit, run_id=run, event="workflow_dispatch", build_action="build",
         workflow=".github/workflows/cloud-validation.yml",
-        repository="PiyushJayant/productivity-intelligence-platform", conclusion="success",
+        repository="PiyushJayant/pacetrellis", conclusion="success",
     )
 
 

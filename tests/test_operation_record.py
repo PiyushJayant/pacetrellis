@@ -299,10 +299,10 @@ def test_real_wrapper_rejects_before_any_provider(tmp_path, optimized, override,
         "env_values.py", "monitoring_contract.py", "monitoring_spec.py",
     ):
         shutil.copyfile(Path("setup") / source, directory / source)
-    package = tmp_path / "productivity_intelligence"
+    package = tmp_path / "pacetrellis"
     package.mkdir()
     for source in ("__init__.py", "config_values.py", "resource_names.py"):
-        shutil.copyfile(Path("productivity_intelligence") / source, package / source)
+        shutil.copyfile(Path("pacetrellis") / source, package / source)
     config = Path(".env.example").read_text(encoding="utf8")
     config = config.replace("your-project-id", "test-project").replace("change-me", "fake")
     config = config.replace("replace-with-identity-platform-uid", "test-user")

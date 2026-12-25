@@ -273,11 +273,11 @@ REVOKE ALL ON FUNCTION update_tenant_member_role(UUID, UUID, UUID, TEXT)
 REVOKE ALL ON FUNCTION revoke_tenant_member(UUID, UUID, UUID) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION authorize_identity(UUID, UUID, TEXT, TEXT)
-  TO productivity_app;
-GRANT EXECUTE ON FUNCTION list_tenant_members(UUID, UUID) TO productivity_app;
+  TO pacetrellis_app;
+GRANT EXECUTE ON FUNCTION list_tenant_members(UUID, UUID) TO pacetrellis_app;
 GRANT EXECUTE ON FUNCTION provision_tenant_member(UUID, UUID, UUID, TEXT, TEXT, TEXT)
-  TO productivity_app;
+  TO pacetrellis_app;
 GRANT EXECUTE ON FUNCTION update_tenant_member_role(UUID, UUID, UUID, TEXT)
-  TO productivity_app;
+  TO pacetrellis_app;
 GRANT EXECUTE ON FUNCTION revoke_tenant_member(UUID, UUID, UUID)
-  TO productivity_app;
+  TO pacetrellis_app;

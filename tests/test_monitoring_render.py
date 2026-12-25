@@ -9,8 +9,8 @@ from unittest.mock import Mock
 import pytest
 from test_monitoring_apply import config_file, configure
 
-from productivity_intelligence import analytics_tools, context_policy, runtime_store, tools
-from productivity_intelligence.observability import JsonLogFormatter
+from pacetrellis import analytics_tools, context_policy, runtime_store, tools
+from pacetrellis.observability import JsonLogFormatter
 from setup import monitoring_apply
 from setup.monitoring_contract import from_environment
 from setup.monitoring_render import backlog_event, main, manifest
@@ -71,13 +71,13 @@ def test_assistant_metrics_follow_real_callback_counts_and_first_block(caplog, r
         *TARGET, replace(from_environment(), log_metrics_enabled=True),
         assistant_service="my-assistant",
     )
-    prefix = "productivity_my_assistant_"
+    prefix = "pacetrellis_my_assistant_"
     metrics = {
         m["name"].removeprefix(prefix): m for m in plan["log_metrics"]
         if m["name"].startswith(prefix)
     }
     assert set(metrics) == {"tool_calls", "blocked_tool_calls", "blocked_repeated_read"}
-    caplog.set_level("INFO", logger="productivity.model")
+    caplog.set_level("INFO", logger="pacetrellis.model")
     token = context_policy.request_budget.set(context_policy.ModelBudget(time.monotonic()))
     try:
         ctx = SimpleNamespace(agent_name="root", invocation_id="turn")
@@ -93,7 +93,7 @@ def test_assistant_metrics_follow_real_callback_counts_and_first_block(caplog, r
         assert context_policy.check_model_budget(ctx, None).turn_complete
     finally:
         context_policy.request_budget.reset(token)
-    sample, stopped, model = emitted(caplog, "productivity.model")
+    sample, stopped, model = emitted(caplog, "pacetrellis.model")
     assert sample["tool_calls"] == stopped["tool_calls"] == limit
     assert stopped["budget_limit"] == model["budget_limit"] == reason
     assert stopped["severity"] == "WARNING"
@@ -108,7 +108,7 @@ def test_assistant_metrics_follow_real_callback_counts_and_first_block(caplog, r
     assert f'jsonPayload.message="{stopped["message"]}"' in selector
     assert model["message"] not in selector
     for metric in metrics.values():
-        assert 'jsonPayload.logger="productivity.model"' in metric["filter"]
+        assert 'jsonPayload.logger="pacetrellis.model"' in metric["filter"]
         assert 'resource.labels.service_name="my-assistant"' in metric["filter"]
         assert TARGET[0] not in metric["filter"]
         assert not metric.get("labelExtractors")
@@ -123,7 +123,7 @@ def deployment_filters(monkeypatch):
     """Exercise the approved apply path twice using a stateful command double."""
     with monkeypatch.context() as patch:
         actual = configure(patch, ENABLE_WORKFLOW_DISPATCH="false", ENABLE_UPTIME_CHECK="false")
-        actual["metrics"] = [{"name": "productivity_mcp_failures", "filter": "old filter"}]
+        actual["metrics"] = [{"name": "pacetrellis_mcp_failures", "filter": "old filter"}]
         writes = []
 
         def command(args, **kwargs):
@@ -131,7 +131,7 @@ def deployment_filters(monkeypatch):
             action, name = args[3:5]
             resource = config_file(args)
             assert 'resource.labels.location="us-central1"' in resource["filter"]
-            if name == "productivity_mcp_failures":
+            if name == "pacetrellis_mcp_failures":
                 assert action == "update"
                 actual["metrics"][0].update(resource)
             else:
@@ -150,17 +150,17 @@ def deployment_filters(monkeypatch):
 
 def test_deployed_selectors_match_real_dependency_failures(caplog, monkeypatch, approved_operation):
     filters = deployment_filters(monkeypatch)
-    quota = filters["productivity_tenant_quota_denials"]
+    quota = filters["pacetrellis_tenant_quota_denials"]
     assert 'jsonPayload.message="Tenant quota stopped request"' in quota
     assert 'jsonPayload.budget_limit="tenant_quota"' in quota
     assert 'jsonPayload.budget_limit="quota_unavailable"' in quota
-    model = filters["productivity_model_budget_exhaustion"]
+    model = filters["pacetrellis_model_budget_exhaustion"]
     assert 'jsonPayload.message="model budget exhausted"' in model
     for selector in (model, quota):
-        assert 'jsonPayload.logger="productivity.model"' in selector
+        assert 'jsonPayload.logger="pacetrellis.model"' in selector
         assert 'resource.labels.service_name="assistant"' in selector
-    mcp = filters["productivity_mcp_failures"]
-    query = filters["productivity_bigquery_errors"]
+    mcp = filters["pacetrellis_mcp_failures"]
+    query = filters["pacetrellis_bigquery_errors"]
     assert all('resource.labels.service_name="assistant"' in f for f in (mcp, query))
     caplog.set_level("INFO", logger=runtime_store.__name__)
     monkeypatch.setattr(tools, "ToolboxSyncClient", Mock(side_effect=TimeoutError()))
@@ -175,7 +175,7 @@ def test_deployed_selectors_match_real_dependency_failures(caplog, monkeypatch, 
     client.query.side_effect = TimeoutError()
     monkeypatch.setattr(analytics_tools.bigquery, "Client", lambda **kwargs: client)
     with pytest.raises(analytics_tools.AnalyticsUnavailableError):
-        analytics_tools.get_productivity_trends("2026-01-01", "2026-01-02", "day")
+        analytics_tools.get_pacetrellis_trends("2026-01-01", "2026-01-02", "day")
     startup, = emitted(caplog, tools.__name__)
     timeout, = emitted(caplog, analytics_tools.__name__)
     storage, = emitted(caplog, runtime_store.__name__)
@@ -188,7 +188,7 @@ def test_deployed_selectors_match_real_dependency_failures(caplog, monkeypatch, 
     assert storage["severity"] == "INFO" and storage["status"] == 503
     assert f'jsonPayload.logger="{storage["logger"]}"' in mcp
     assert 'jsonPayload.status=503' in mcp
-    auth = filters["productivity_toolbox_authorization_failures"]
+    auth = filters["pacetrellis_toolbox_authorization_failures"]
     assert "httpRequest.status=401 OR httpRequest.status=403" in auth
 
 
@@ -206,7 +206,7 @@ def test_backlog_snapshot_accepts_only_three_aggregate_integers(tmp_path, monkey
     ])
     main()
     assert json.loads(capsys.readouterr().out) == {
-        **data, "logger": "productivity.dispatch.backlog", "service": TARGET[0],
+        **data, "logger": "pacetrellis.dispatch.backlog", "service": TARGET[0],
         "queue": TARGET[1], "region": TARGET[2],
     }
 

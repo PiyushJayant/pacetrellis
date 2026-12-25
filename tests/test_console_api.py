@@ -11,14 +11,14 @@ from google.adk.cli.adk_web_server import AdkWebServer
 from google.adk.events.event import Event
 from google.genai import types
 
-from productivity_intelligence import (
+from pacetrellis import (
     chat_session_store,
     config,
     console_api,
     identity,
     observability,
 )
-from productivity_intelligence.response_validation import REPLY_FAILURE
+from pacetrellis.response_validation import REPLY_FAILURE
 
 
 @pytest.fixture
@@ -91,18 +91,18 @@ def test_console_conversation_uses_authenticated_adk_session_and_stream(monkeypa
                 )
 
     async def runner(self, app_name):
-        assert app_name == "productivity_intelligence"
+        assert app_name == "pacetrellis"
         return Runner()
 
     monkeypatch.setattr(chat_session_store, "execute", store)
     monkeypatch.setattr(AdkWebServer, "get_runner_async", runner)
     app = runpy.run_path("main.py")["app"]
     with TestClient(app, headers={"Authorization": "Bearer synthetic"}) as client:
-        path = f"/apps/productivity_intelligence/users/{user}/sessions"
+        path = f"/apps/pacetrellis/users/{user}/sessions"
         result = client.post(path, json={})
         assert result.status_code == 200 and result.json()["id"] == row["session_id"]
         turn = {
-            "appName": "productivity_intelligence", "userId": user,
+            "appName": "pacetrellis", "userId": user,
             "sessionId": result.json()["id"], "streaming": True,
             "newMessage": {"role": "user", "parts": [{"text": "Plan a slot"}]},
         }
@@ -144,7 +144,7 @@ def unsafe_chat_responses(monkeypatch):
     with TestClient(app, headers={"Authorization": "Bearer synthetic"}) as client:
         for path in ("/run", "/run_sse"):
             turn = {
-                "appName": "productivity_intelligence", "userId": str(actor.subject_id),
+                "appName": "pacetrellis", "userId": str(actor.subject_id),
                 "sessionId": "chat", "streaming": path.endswith("_sse"),
                 "newMessage": {"role": "user", "parts": [{"text": "List tasks"}]},
             }
@@ -172,7 +172,7 @@ def test_chat_rejects_unsafe_final_model_text(monkeypatch):
 def test_authenticated_stream_publishes_only_the_last_complete_model_answer():
     import asyncio
 
-    from productivity_intelligence.chat_output import _checked_body
+    from pacetrellis.chat_output import _checked_body
 
     async def read(*events, console=True):
         async def body():
@@ -213,7 +213,7 @@ def test_authenticated_stream_publishes_only_the_last_complete_model_answer():
 def test_chat_filter_handles_arbitrary_sse_chunks_and_invalid_or_oversized_input():
     import asyncio
 
-    from productivity_intelligence.chat_output import _checked_body
+    from pacetrellis.chat_output import _checked_body
 
     async def read(chunks, stream=True):
         async def body():

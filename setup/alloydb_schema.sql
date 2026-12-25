@@ -1,4 +1,4 @@
--- Idempotent AlloyDB schema and migration for Productivity Intelligence Platform.
+-- Idempotent AlloyDB schema and migration for PaceTrellis.
 -- Run as the database administrator. Application passwords are provisioned
 -- separately and are never embedded in this file.
 
@@ -473,16 +473,16 @@ CREATE INDEX IF NOT EXISTS tasks_due_at_idx
 ON tasks (due_at)
 WHERE due_at IS NOT NULL;
 
-GRANT USAGE ON SCHEMA public, google_ml TO productivity_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON tasks, notes, events TO productivity_app;
-GRANT SELECT ON tenants, tenant_memberships TO productivity_app;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO productivity_app;
-GRANT EXECUTE ON FUNCTION google_ml.embedding TO productivity_app;
-REVOKE ALL ON activity_events FROM productivity_app;
+GRANT USAGE ON SCHEMA public, google_ml TO pacetrellis_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON tasks, notes, events TO pacetrellis_app;
+GRANT SELECT ON tenants, tenant_memberships TO pacetrellis_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO pacetrellis_app;
+GRANT EXECUTE ON FUNCTION google_ml.embedding TO pacetrellis_app;
+REVOKE ALL ON activity_events FROM pacetrellis_app;
 
-GRANT USAGE ON SCHEMA public TO productivity_analytics;
+GRANT USAGE ON SCHEMA public TO pacetrellis_analytics;
 GRANT SELECT ON activity_events, tenants, tenant_memberships
-TO productivity_analytics;
+TO pacetrellis_analytics;
 
 INSERT INTO schema_migrations(version) VALUES ('001_deployment_readiness')
 ON CONFLICT (version) DO NOTHING;
