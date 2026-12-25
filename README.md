@@ -2,7 +2,7 @@
 
 Use the assistant to organize personal tasks, notes and calendar events. The authenticated console turns your tasks into a goal, checks progress and proposes study slots for approval. Reports summarize your activity within the configured retention period.
 
-**Phases 0–10 have single-maintainer offline approval. [Phase 11 is on hold](docs/RELEASE_READINESS.md).** Keep GCP services suspended and billing disabled. The [implementation plan](docs/RELEASE_ACCEPTANCE.md#acceptance-by-capability) lists the checks for each phase.
+**[Phase 11 is on hold](docs/RELEASE_READINESS.md).** Offline approval covers only the frozen `rc-c66c3e8` release. Review the [single-maintainer staging controls](docs/MAINTAINER_APPROVAL.md) before qualifying a successor. Keep GCP services suspended and billing disabled. The [implementation plan](docs/RELEASE_ACCEPTANCE.md#acceptance-by-capability) lists the checks for each phase.
 
 ## Application
 

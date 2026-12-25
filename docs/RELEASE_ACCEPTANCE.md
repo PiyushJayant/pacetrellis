@@ -119,19 +119,23 @@ warning assessment, limitations, failures and cleanup in the restricted
 review record. Resolve each warning. Missing evidence, required skips,
 unresolved failures or unverified cleanup block acceptance.
 
-For the current Phases 0–10 candidate, the sole maintainer has authorized
-single-maintainer review of all four areas (domain, database, reliability
-and change control). Record the offline decision as
-`OFFLINE-QUALIFIED / LIVE-UNVERIFIED` with the review method and exact
-candidate. This approval applies only to that candidate. A different commit
-or changed input requires fresh checks of the affected claims and a new
-decision. Independent review remains the default for other candidates.
+The single-maintainer decision for domain, database, reliability and change
+control applies only to `rc-c66c3e8`. Preserve its tag. For every successor,
+record a fresh decision on its own commit and reviewed inputs. A successful
+offline qualification can only establish `OFFLINE-QUALIFIED / LIVE-UNVERIFIED`.
 
 ## Phase 11 entry
 
-**Stop after Phase 10.** Single-maintainer approval completes the offline
-work only. Before any live or billable action, follow the
-[operator checklist](OPERATOR_CHECKLIST.md#before-opening-a-window). Obtain independent
-sign-off on the candidate, scope, actions and cleanup plan. Written approval
-for the window and each operation is still required. Billing activation
-needs its own approval. Never activate services to confirm readiness.
+**Stop after Phase 10.** The [staging approval model](MAINTAINER_APPROVAL.md)
+allows the sole maintainer to prepare and review an operation in separate
+sessions when they hold the required authority. Keep independent approval
+for production and any activity outside that model.
+
+| Checkpoint | Acceptance evidence |
+|---|---|
+| Offline release controls | Test scope drift, separate decisions, risk acceptance, cost arithmetic, expiry, exclusive launch, permit consumption, repeat child verification, interruption and emergency shutdown. Verify rejection of unsupported profiles and mismatched hosted evidence. |
+| Hosted CI | After separate authorization, require successful checks on the exact master commit. Verify checkout, job results, secret and dependency scans and all image checks. A successor cannot qualify the frozen tag retroactively. |
+| Live window | Follow the [operator checklist](OPERATOR_CHECKLIST.md#before-opening-a-window). Document the window, per-action owner and cost decisions, maximum spend, stop conditions, recovery access and closure evidence. Billing activation requires its own approval. |
+| Deployment | Require a separate protected build on that commit, verified manifest and four immutable images. Validate the isolated staging boundary and approved rollback before provider changes. |
+
+No checkpoint authorizes the next one. Never activate services to confirm readiness.

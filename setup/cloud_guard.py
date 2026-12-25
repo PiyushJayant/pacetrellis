@@ -1,4 +1,4 @@
-"""Validate a reviewer-installed, release-specific operation before provider access."""
+"""Validate a protected, release-specific operation before provider access."""
 
 from __future__ import annotations
 
@@ -208,7 +208,7 @@ def _resources(action: str) -> dict[str, str]:
     return values
 
 
-def verify_operation(action: str) -> None:
+def verify_operation(action: str, *, preflight: bool = False) -> None:
     """Require exact scope, including the configuration bytes and externally pinned evidence."""
     try:
         data = _reviewed_bytes(os.environ["CLOUD_APPROVAL_SHA256"])
@@ -225,8 +225,26 @@ def verify_operation(action: str) -> None:
         ):
             raise ValueError()
         record = json.loads(data, object_pairs_hook=_unique)
+        sole = record.get("schema") == "operation/sole-v1"
+        if sole:
+            from setup import maintainer
+
+            approval = record
+            record = maintainer.load_request(approval)
+            maintainer.validate_decision(approval, record, datetime.now(UTC))
+            if preflight:
+                maintainer.preflight(approval, record)
+            else:
+                maintainer.require_active(approval)
+            for key in ("observed_at", "ci_run_id", "build_run_id"):
+                record.pop(key, None)
+            for key in ("prepared_at", "cutoff_at", "host", "exposure"):
+                record.pop(key)
+            issued = datetime.fromisoformat(approval["issued_at"])
+        else:
+            issued = datetime.fromisoformat(record.pop("issued_at"))
         expected = {
-            "schema": "operation/v1", "action": action,
+            "schema": maintainer.REQUEST if sole else "operation/v1", "action": action,
             "target": os.getenv("CLOUD_OPERATION_TARGET", ""), "operator": _operator(),
             "resources": _resources(action), "release": _release(),
             "config_sha256": hashlib.sha256((ROOT / ".env").read_bytes()).hexdigest(),
@@ -234,7 +252,7 @@ def verify_operation(action: str) -> None:
         for key, value in expected.items():
             if record.pop(key) != value:
                 raise ValueError()
-        reviewer = record.pop("reviewer")
+        reviewer = "" if sole else record.pop("reviewer")
         owner = record.pop("cleanup_owner")
         authority = record.pop("cleanup_authority")
         billing_owner = record.pop("billing_disablement_owner")
@@ -242,14 +260,23 @@ def verify_operation(action: str) -> None:
         cap = record.pop("spend_cap_minor")
         stop = record.pop("stop_at_minor")
         currency = record.pop("currency")
-        issued = datetime.fromisoformat(record.pop("issued_at"))
         expires = datetime.fromisoformat(record.pop("expires_at"))
         now = datetime.now(UTC)
         emergency = action in {"suspend", "cost-status"}
-        identities = (reviewer, owner, authority, billing_owner, rollback)
+        identities = (owner, authority, billing_owner, rollback)
+        operator = str(expected["operator"]).casefold()
+        if not sole and (
+            not IDENTIFIER.fullmatch(reviewer)
+            or reviewer.casefold() in {operator, *operator.split("+")}
+        ):
+            raise ValueError()
+        if sole and emergency and (
+            os.environ["ENABLE_BILLABLE_OPERATIONS"] != "false"
+            or os.environ["BILLING_ACK"] != "NOT_ACKNOWLEDGED"
+            or os.environ["ALLOYDB_ACTIVATION_POLICY"] != "NEVER"
+        ):
+            raise ValueError()
         if (record or not all(IDENTIFIER.fullmatch(x) for x in identities)
-                or reviewer.casefold() == str(expected["operator"]).casefold()
-                or reviewer.casefold() in str(expected["operator"]).casefold().split("+")
                 or not issued <= now < expires <= issued + timedelta(hours=24)
                 or type(cap) is not int or type(stop) is not int
                 or not re.fullmatch("[A-Z]{3}", currency)
@@ -258,8 +285,10 @@ def verify_operation(action: str) -> None:
                 or (not emergency and not 0 < stop <= cap)):
             raise ValueError()
     except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError,
-            subprocess.SubprocessError):
-        raise RuntimeError("Cloud operation requires current independent approval") from None
+            IndexError, OverflowError, subprocess.SubprocessError):
+        raise RuntimeError(
+            "Cloud operation requires independent approval or a supervised staging decision"
+        ) from None
 
 
 def require_cloud_approval(project: str, *actions: str) -> None:
@@ -277,6 +306,9 @@ def require_cloud_approval(project: str, *actions: str) -> None:
 
 if __name__ == "__main__":
     try:
-        verify_operation(sys.argv[1])
+        if len(sys.argv) != 2 and sys.argv[2:] != ["--preflight"]:
+            sys.exit("Invalid operation arguments.")
+        sys.path.insert(0, str(ROOT))
+        verify_operation(sys.argv[1], preflight=len(sys.argv) == 3)
     except (RuntimeError, IndexError):
         sys.exit("Cloud operation approval missing, invalid or out of scope.")

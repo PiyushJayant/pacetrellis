@@ -1,13 +1,13 @@
 # Live operations checklist
 
-**[Phase 11 is on hold](RELEASE_READINESS.md).** Single-maintainer approval closes Phases 0–10 only. This checklist grants no permission to authenticate, spend, perform a provider read or change infrastructure.
+**[Phase 11 is on hold](RELEASE_READINESS.md).** Offline release approval covers Phases 0–10 only. This checklist grants no permission to authenticate, spend, perform a provider read or change infrastructure.
 
 ## Before opening a window
 
-1. Require [offline acceptance](RELEASE_ACCEPTANCE.md) and a recorded decision. Independently review and sign the exact candidate, scope, action list and cleanup plan. Obtain separate written approval to open the live window.
+1. Require [offline acceptance](RELEASE_ACCEPTANCE.md) and a recorded decision. Review and sign the exact candidate, scope, action list and cleanup plan. Use [separate preparation and approval sessions](MAINTAINER_APPROVAL.md) for eligible sole-maintainer staging or require an independent reviewer. Obtain separate written approval to open the live window.
 2. Obtain separate written approval from the project owner and FinOps reviewer for each exact operation. Name the project, region, environment, resources, operator, clean commit, UTC start and end, currency, incremental spend cap, observation interval, stop threshold, rollback and immediate cleanup authority. No project substitution. Billing enablement needs its own decision.
-3. Set a hard UTC deadline before the window ends. Reserve time and budget for shutdown. Name a cleanup owner, a billing-disablement operator with access independent of the runner, an escalation owner and an independent verifier. Ensure a zero-spend emergency operation record is available for the actual shutdown configuration. Billing alerts cannot enforce a cap.
-4. Use the [action matrix and independent operation records](CLOUD_AUTHORIZATION.md). Billing-dependent actions use `setup/cloud_operations.sh`. Emergency suspension and cost inspection use [separate zero-spend checks](SHUTDOWN.md). Keep all approval material and credentials outside deployment configuration. A guard cannot replace least-privilege IAM.
+3. Set a hard UTC deadline before the window ends. Reserve time and budget for shutdown. Name a cleanup owner, a billing-disablement operator with access independent of the runner, an escalation owner and a verifier. A sole maintainer may fill these staging roles with a separate recovery channel and documented readback. Otherwise require independent verification. Prepare separate zero-spend records for suspension and cost inspection bound to the shutdown configuration. Billing alerts cannot enforce a cap.
+4. Use the [action matrix and operation records](CLOUD_AUTHORIZATION.md). The [single-maintainer supervisor](../setup/maintainer.py) invokes the same billing wrapper or emergency path as independent operations. Never run a solo record directly through the underlying scripts. Emergency suspension and cost inspection use [separate zero-spend checks](SHUTDOWN.md). Keep all approval material and credentials outside deployment configuration. A guard cannot replace least-privilege IAM.
 
 ## Separate staging from production
 
