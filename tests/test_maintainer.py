@@ -33,6 +33,8 @@ def staging(tmp_path, monkeypatch):
         "COST_PROFILE": "staging",
         "APP_MODE": "full",
         "AUTH_MODE": "identity_platform",
+        "ANALYTICS_BACKEND": "federated",
+        "ENABLE_DATASTREAM": "false",
         "BUDGET_AMOUNT": "10USD",
         "CLOUD_APPROVED_ACTION": "preflight",
         "CLOUD_APPROVED_PROJECT": "test-stage",
@@ -163,6 +165,29 @@ def test_boundaries_and_malformed_documents(staging):
         guard.verify_operation("preflight")
 
 
+@pytest.mark.parametrize("preflight", [True, False])
+@pytest.mark.parametrize("backend,stream", [
+    ("native", "true"), ("native", "false"), ("federated", "true"),
+    (None, "false"), ("federated", None),
+])
+def test_sole_operations_cannot_enable_native_reporting_indirectly(
+    staging, monkeypatch, preflight, backend, stream,
+):
+    monkeypatch.setattr(sole, "preflight", lambda *_: None)
+    staging.request["action"] = "verify"
+    for key in ("ci", "protected_build"):
+        staging.approval["evidence"][key] = digest(key.encode())
+    staging.install()
+    guard.verify_operation("verify", preflight=preflight)
+    for name, value in (("ANALYTICS_BACKEND", backend), ("ENABLE_DATASTREAM", stream)):
+        if value is None:
+            monkeypatch.delenv(name)
+        else:
+            monkeypatch.setenv(name, value)
+    with pytest.raises(RuntimeError):
+        guard.verify_operation("verify", preflight=preflight)
+
+
 def test_release_needs_both_ci_and_protected_build(staging):
     staging.request["action"] = "verify"
     for key in ["ci", "protected_build"]:
@@ -176,6 +201,9 @@ def test_release_needs_both_ci_and_protected_build(staging):
 
 @pytest.mark.parametrize("action", ["suspend", "cost-status"])
 def test_each_emergency_is_separate_and_zero_cost(staging, monkeypatch, action):
+    # Unexpected reporting settings must not block emergency shutdown or inspection.
+    monkeypatch.setenv("ANALYTICS_BACKEND", "native")
+    monkeypatch.setenv("ENABLE_DATASTREAM", "true")
     staging.request.update(action=action, spend_cap_minor=0, stop_at_minor=0)
     staging.request["exposure"] = dict.fromkeys(staging.request["exposure"], 0)
     del staging.request["observed_at"]

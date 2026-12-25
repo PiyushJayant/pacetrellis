@@ -229,6 +229,12 @@ def verify_operation(action: str, *, preflight: bool = False) -> None:
         if sole:
             from setup import maintainer
 
+            # General deployment commands also select the reporting backend.
+            if action not in maintainer.EMERGENCY and (
+                os.getenv("ANALYTICS_BACKEND") != "federated"
+                or os.getenv("ENABLE_DATASTREAM") != "false"
+            ):
+                raise ValueError()
             approval = record
             record = maintainer.load_request(approval)
             maintainer.validate_decision(approval, record, datetime.now(UTC))
