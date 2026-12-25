@@ -13,7 +13,8 @@ ACTION="${1:-}"
 case "${ACTION}" in
   rollback|privacy-erase) [[ $# == 2 && -n "$2" ]] || exit 2 ;;
   runtime-promote) [[ $# == 4 && -d "$2" && "$3" =~ ^[1-9][0-9]*$ && "$4" =~ ^(5|25|100)$ ]] || exit 2 ;;
-  preflight|provision|build|resume|suspend|cost-status|toolbox|migrate|analytics|analytics-connection|assistant|bootstrap-assistant|lifecycle|privacy|deploy|verify|promote|full)
+  suspend) [[ $# == 1 || ( $# == 2 && "$2" == first-install ) ]] || exit 2 ;;
+  preflight|provision|build|resume|cost-status|toolbox|migrate|analytics|analytics-connection|assistant|bootstrap-assistant|lifecycle|privacy|deploy|verify|promote|full)
     [[ $# == 1 ]] || { echo "Unexpected deployment arguments." >&2; exit 2; }
     ;;
   *) echo "Specify a supported deployment action." >&2; exit 2 ;;
@@ -22,6 +23,7 @@ esac
 # propagate it to build helpers, registry clients, or deployment commands.
 export -n SMOKE_ID_TOKEN ASSISTANT_INVOKER_TOKEN STAGING_SMOKE_ID_TOKEN STAGING_ASSISTANT_INVOKER_TOKEN
 case "${ACTION}" in
+  suspend) export CLOUD_OPERATION_TARGET="${2:-}" ;;
   rollback|privacy-erase) export CLOUD_OPERATION_TARGET="$2" ;;
   runtime-promote) export CLOUD_OPERATION_TARGET="$3/$4" ;;
   *) unset CLOUD_OPERATION_TARGET ;;
@@ -147,6 +149,13 @@ verify_release() {
 }
 
 build_images() {
+  local repository_format
+  if ! repository_format="$(gcloud artifacts repositories describe "${AR_REPO}" \
+      --project="${PROJECT_ID}" --location="${REGION}" --format='value(format)')" ||
+      [[ "${repository_format}" != DOCKER ]]; then
+    echo "Cannot verify the Docker repository. Complete approved provisioning before the build." >&2
+    return 1
+  fi
   # Submit one immutable source snapshot for all images. Ignored local files
   # and edits made during a build must never be included under a commit tag.
   (
@@ -741,6 +750,28 @@ remove_hosted_uptime_check() {
   fi
 }
 
+# An interrupted first installation may have only a database and a private
+# Toolbox. Offer no general exception to the normal service and drain checks.
+first_install_inventory() {
+  # Command substitution normally clears errexit in Bash.
+  set -eo pipefail
+  local toolbox
+  toolbox="$(gcloud run services list --region="${REGION}" --project="${PROJECT_ID}" \
+    --format=json | shutdown_filter inventory)" || return 1
+  if [[ -n "${toolbox}" ]]; then
+    verify_shutdown_services "${toolbox}" >&2
+  fi
+  gcloud scheduler jobs list --location="${REGION}" --project="${PROJECT_ID}" \
+    --format=json | shutdown_filter scheduler
+  gcloud run jobs executions list --region="${REGION}" --project="${PROJECT_ID}" \
+    --format=json | shutdown_filter executions
+  gcloud monitoring uptime list-configs --project="${PROJECT_ID}" \
+    --format=json | shutdown_filter no-uptime
+  gcloud alloydb clusters list --project="${PROJECT_ID}" --region="${ALLOYDB_REGION}" \
+    --format=json | shutdown_filter clusters
+  printf '%s' "${toolbox}"
+}
+
 suspend_application() {
   local confirmation active assistant_host dispatch_paused_now=false
   local -a schedulers=("${LIFECYCLE_JOB_PREFIX}-resume" "${LIFECYCLE_JOB_PREFIX}-suspend"
@@ -751,6 +782,16 @@ suspend_application() {
   elif is_private_release_profile; then
     read -r -p "Type ${PROJECT_ID} to suspend the ${ENVIRONMENT} application: " confirmation
     [[ "${confirmation}" == "${PROJECT_ID}" ]] || { echo "Suspension cancelled." >&2; exit 1; }
+  fi
+  if [[ "${ACTION:-}" == suspend && "${CLOUD_OPERATION_TARGET:-}" == first-install ]]; then
+    local before after
+    before="$(first_install_inventory)"
+    suspend_alloydb
+    after="$(first_install_inventory)"
+    [[ "${before}" == "${after}" ]] || { echo "First installation inventory changed." >&2; exit 1; }
+    echo "[OK] First installation database STOPPED/NEVER. Full suspension remains unverified."
+    echo "[INFO] Review retained resources, billing and residual charges separately."
+    return
   fi
   assistant_host="$(gcloud run services list --region="${REGION}" --project="${PROJECT_ID}" \
     --format=json | shutdown_filter inventory)"

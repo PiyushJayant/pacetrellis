@@ -22,7 +22,7 @@ This command checks the probe and restore records only. Check its exit code. A p
 
 ## First installation and upgrades
 
-These are rehearsal requirements for a separately approved window. Apply the [operation controls](CLOUD_AUTHORIZATION.md) to every provider action.
+These are rehearsal requirements for a separately approved window. Apply the [operation controls](CLOUD_AUTHORIZATION.md) to every provider action. Follow the [first installation order](OPERATOR_CHECKLIST.md#first-installation-order) when the build repository does not yet exist.
 
 | Situation | Required decision |
 |---|---|

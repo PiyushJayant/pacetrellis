@@ -93,7 +93,11 @@ def service_inventory(data: Any, env: dict) -> dict[str, dict]:
 def check_clusters(data: Any, env: dict) -> None:
     """Block a second installation alongside a previous default or restore cluster."""
     prefix = f"projects/{env['GOOGLE_CLOUD_PROJECT']}/locations/{env['ALLOYDB_REGION']}/clusters/"
-    for row in rows(data):
+    clusters = rows(data)
+    if env.get("CLOUD_OPERATION_TARGET") == "first-install":
+        require(len(clusters) == 1 and clusters[0]["name"] == prefix + env["ALLOYDB_CLUSTER"],
+                "Cannot verify the isolated first installation cluster")
+    for row in clusters:
         require(row["name"].startswith(prefix), "AlloyDB cluster scope mismatch")
         name = valid_name(row["name"][len(prefix):])
         if name in {"productivity-cluster", "productivity-cluster-dr-restore"}:
@@ -119,6 +123,9 @@ def inventory(data: Any, env: dict) -> str:
     if worker:
         services.extend([worker, toolbox + "-dispatch"])
     found = service_inventory(data, env)
+    if env.get("CLOUD_OPERATION_TARGET") == "first-install":
+        require(not worker and set(found) <= {toolbox}, "Unexpected first installation service")
+        return toolbox if found else ""
     require(set(services) <= found.keys(), "Configured Cloud Run services missing from inventory")
     if env.get("SHUTDOWN_UPTIME_NAME"):
         url = found[assistant].get("status", {}).get("url", "")
@@ -144,6 +151,8 @@ def triggers(data: Any, kind: str, targets: list[str], env: dict) -> list[str]:
             "productivity-privacy-retention",
         }:
             require(name in targets or states[name] == "PAUSED", "Review legacy schedule")
+    if env.get("CLOUD_OPERATION_TARGET") == "first-install":
+        require(all(state == "PAUSED" for state in states.values()), "Unpaused trigger")
     require(not expected or expected in states, "Configured dispatch trigger not found")
     for name in targets:
         if name in states:
@@ -295,7 +304,8 @@ def check_executions(data: Any, env: dict) -> None:
     jobs.update({"productivity-privacy", "productivity-migrate",
                  "productivity-lifecycle-resume", "productivity-lifecycle-suspend"})
     for execution in rows(data):
-        if execution["metadata"]["labels"]["run.googleapis.com/job"] in jobs:
+        if (env.get("CLOUD_OPERATION_TARGET") == "first-install"
+                or execution["metadata"]["labels"]["run.googleapis.com/job"] in jobs):
             require(bool(execution["status"].get("completionTime")), "An execution is still active")
 
 
@@ -312,6 +322,11 @@ def instances(data: Any, env: dict, verify: bool) -> list[str]:
         require(policy in ("ALWAYS", "NEVER") and isinstance(state, str) and bool(state))
         actions[name] = "update" if policy != "NEVER" else "wait" if state != "STOPPED" else "ok"
     require(primary in actions, "Missing primary instance")
+    if env.get("CLOUD_OPERATION_TARGET") == "first-install":
+        require(
+            primary != pool and (pool in actions) == (env["ENABLE_ALLOYDB_READ_POOL"] == "true"),
+            "First installation pool differs from the approved inventory",
+        )
     require(env["ENABLE_ALLOYDB_READ_POOL"] == "false" or (pool != primary and pool in actions),
             "Configured read pool missing")
     if verify:
@@ -375,6 +390,8 @@ def main(command: str, *args: str) -> None:
         result = revisions(data, args[0])
     elif command == "revision":
         revision(data, args[0], args[1], env.get("WORKER_SERVICE_NAME", ""))
+    elif command == "no-uptime":
+        require(not rows(data), "Unexpected first installation uptime check")
     elif command == "uptime":
         result = uptime_checks(data, env["GOOGLE_CLOUD_PROJECT"],
                                approved_name=env.get("SHUTDOWN_UPTIME_NAME", ""), host=args[0])

@@ -49,6 +49,40 @@ For a deployed worker, configure all three values even when dispatch is already 
 
 The dispatch Toolbox service is `TOOLBOX_SERVICE_NAME` with the suffix `-dispatch`. Leave all three settings empty only where dispatch has never been deployed or has been fully removed.
 
+## Interrupted first installation
+
+Use this path only during an approved, isolated staging installation that
+stopped before the assistant existed. It stops the database without creating
+missing services. It cannot certify full suspension or turn off billing.
+
+Before provisioning, prepare a distinct zero-spend `suspend` decision with
+target `first-install`. Record the approved cluster and instance names, plus
+`ALLOYDB_READ_POOL` and `ENABLE_ALLOYDB_READ_POOL`. Bind the reviewed shutdown
+configuration with billing disabled and activation set to `NEVER`. Keep
+Datastream and workflow dispatch off. Leave worker, dispatch queue and
+scheduler, uptime approval and drain inputs unset.
+
+1. Confirm ownership against the installation record, stop external writers
+   and verify the actual inventory. This path requires an existing primary.
+   If creation is still pending or the primary is absent, use alternate
+   recovery access to reconcile outstanding operations and retained resources.
+   If the planned pool was never created, use a separately reviewed
+   configuration and decision for the primary alone. A failed lookup
+   cannot prove absence.
+2. For a single maintainer, run `python -I -B setup/maintainer.py suspend first-install`
+   with the dedicated permit. An independently approved operator uses
+   `bash setup/deploy.sh suspend first-install`. Confirm the exact project.
+3. The recovery check requires one matching cluster, no regional service
+   except an optional private Toolbox with zero minima, no uptime checks,
+   no unpaused schedules and no unfinished jobs. It verifies this inventory
+   before and after stopping the approved instances, pool first, with
+   `STOPPED` and `NEVER` read back for each.
+4. If the assistant exists, use ordinary suspension. On missing, ambiguous
+   or changing evidence, use the approved alternate recovery access and
+   escalate immediately. Do not create services to pass a check. Review
+   retained resources, billing and delayed charges even after a successful
+   database stop.
+
 ## During the authorized window
 
 1. Run `bash setup/deploy.sh suspend`. If either `ENVIRONMENT` or `COST_PROFILE` identifies staging or production, type the exact project ID before any changes. Within a separately approved `full` deployment only, explicit `AUTO_SUSPEND_AFTER_DEPLOY=true` allows that deployment to suspend its own project without another prompt.

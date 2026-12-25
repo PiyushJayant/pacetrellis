@@ -189,6 +189,20 @@ def test_shutdown_and_cost_inspection_still_require_project_access(tmp_path, act
     assert result.returncode == 92 and calls == ["project-access"]
 
 
+@pytest.mark.parametrize(("args", "expected"), [
+    ("suspend", "suspend/"), ("suspend first-install", "suspend/first-install"),
+    ("suspend other", None), ("suspend first-install extra", None),
+    ("cost-status first-install", None),
+])
+def test_first_install_scope_is_explicit_before_project_access(tmp_path, args, expected):
+    result, calls = invoke(
+        tmp_path, "setup/deploy.sh", args,
+        'verify_operation() { echo "$1/$CLOUD_OPERATION_TARGET" >>calls; return 1; }',
+    )
+    assert result.returncode
+    assert calls == ([expected] if expected else [])
+
+
 def test_shutdown_fails_closed_on_failed_project_lookup_with_stdout(tmp_path):
     start = COMMON.index("preflight_project_access() {")
     preflight = COMMON[start:COMMON.index("secret_version() {")]
@@ -550,6 +564,134 @@ bash() { echo security >>calls; exit 92; }
     else:
         assert result.returncode and "security" not in calls, result.stderr
     assert ("services enable" in calls) == (case in {"new", "unrelated", "hidden-cluster"})
+
+
+# Keep the deployed version selector in the test. The fake rejects any access
+# to secret bytes and records even attempted writes in an isolated directory.
+PROVISION_KEY = COMMON[
+    COMMON.index("secret_version() {"):COMMON.index("ensure_secret_from_env() {")
+]
+PROVISION_KEY += r"""
+CLOUD_APPROVED_ACTION=provision
+preflight() { :; }
+APP_MODE=full ENVIRONMENT=staging COST_PROFILE=staging
+ADMIN_DB_SECRET=admin APP_DB_SECRET=app ANALYTICS_DB_SECRET=reports
+PRIVACY_DB_SECRET=privacy CDC_DB_SECRET=cdc PSEUDONYMIZATION_SECRET=privacy-key
+DISPATCH_DB_SECRET=dispatch IDENTITY_PLATFORM_WEB_API_KEY_SECRET=web-key
+case "$scenario" in
+  unset) unset IDENTITY_PLATFORM_WEB_API_KEY_SECRET ;;
+  malformed) IDENTITY_PLATFORM_WEB_API_KEY_SECRET=invalid/name ;;
+  flag) IDENTITY_PLATFORM_WEB_API_KEY_SECRET=--help ;;
+  alias) IDENTITY_PLATFORM_WEB_API_KEY_SECRET=admin ;;
+  qualified) APP_DB_SECRET=projects/test-project/secrets/web-key ;;
+  dispatch) IDENTITY_PLATFORM_WEB_API_KEY_SECRET=dispatch ;;
+  lookup|demo|disabled)
+    ENVIRONMENT=demo COST_PROFILE=demo
+    unset IDENTITY_PLATFORM_WEB_API_KEY_SECRET
+    if [[ "$scenario" == lookup ]]; then APP_MODE=analytics_only; fi
+    if [[ "$scenario" == disabled ]]; then AUTH_MODE=disabled; fi ;;
+  full) CLOUD_APPROVED_ACTION=full ;;
+esac
+gcloud() {
+  echo "$1 $2 $3" >>calls
+  [[ "$*" == *"--project=test-project"* ]] || exit 97
+  case "$1 $2" in
+    "services list")
+      if [[ "$scenario" == api-denied ]]; then echo "private diagnostic" >&2; return 88; fi
+      if [[ "$scenario" != api-off ]]; then echo secretmanager.googleapis.com; fi ;;
+    "secrets versions")
+      [[ "$3" == list && "$4" == web-key && "$*" == *"--filter=state=ENABLED"* &&
+         "$*" == *"--sort-by=~createTime"* && "$*" == *"--limit=1"* &&
+         "$*" == *"--format=value(name.basename())"* ]] || exit 97
+      case "$scenario" in
+        missing) return 1 ;;
+        denied) echo 9; echo "private diagnostic" >&2; return 88 ;;
+        no-enabled) return 0 ;;
+        invalid) echo latest ;;
+        zero) echo 0 ;;
+        ambiguous) printf '4\n7\n' ;;
+        *) echo 7 ;;
+      esac ;;
+    "services enable") exit 92 ;;
+    *) exit 97 ;;
+  esac
+}
+bash() { echo security >>calls; exit 98; }
+"""
+
+
+@pytest.mark.parametrize("case,reason", [
+    ("unset", "prepared web key"), ("malformed", "dedicated secret name"),
+    ("flag", "dedicated secret name"), ("alias", "separate from all other secrets"),
+    ("qualified", "separate from all other secrets"),
+    ("dispatch", "separate from all other secrets"), ("api-off", "API enablement"),
+    ("api-denied", "permission to list"), ("missing", "secret exists"),
+    ("denied", "list its versions"), ("no-enabled", "enabled numeric"),
+    ("invalid", "enabled numeric"), ("zero", "enabled numeric"), ("ambiguous", "enabled numeric"),
+])
+def test_web_key_problem_stops_provision_before_writes(tmp_path, case, reason):
+    result, calls = invoke(tmp_path, "setup/provision.sh", "", f"scenario={case}\n" + PROVISION_KEY)
+    assert result.returncode == 1 and reason in result.stderr, result.stderr
+    assert "private diagnostic" not in result.stderr + result.stdout
+    assert calls == ["services list --enabled"] + (
+        ["secrets versions list"] if case in {
+            "missing", "denied", "no-enabled", "invalid", "zero", "ambiguous",
+        } else []
+    )
+
+
+@pytest.mark.parametrize("case", ["enabled", "full", "demo", "lookup", "disabled"])
+def test_web_key_metadata_only_for_configured_exchange(tmp_path, case):
+    result, calls = invoke(tmp_path, "setup/provision.sh", "", f"scenario={case}\n" + PROVISION_KEY)
+    assert result.returncode == 92, result.stderr
+    expected = ["services list --enabled"]
+    if case in {"enabled", "full"}:
+        expected.append("secrets versions list")
+    assert calls[:-1] == expected and calls[-1].startswith("services enable ")
+
+
+@pytest.mark.parametrize("registry_failure", ["none", "create", "policy"])
+def test_fresh_registry_must_be_prepared_before_database_creation(tmp_path, registry_failure):
+    # Exercise the actual creation and cleanup-policy steps with no provider.
+    provision = (ROOT / "setup/provision.sh").read_text(encoding="utf-8")
+    prefix = provision.index('if ! gcloud artifacts repositories describe "${AR_REPO}"')
+    end = provision.index('if ! gcloud alloydb instances describe "${ALLOYDB_INSTANCE}"')
+    assert provision.index("gcloud services enable") < prefix
+    assert provision.index('grant_project_role "${BUILD_SERVICE_ACCOUNT}"') < prefix
+    assert provision.index("gcloud alloydb clusters create") > prefix
+    script = r"""
+set -euo pipefail
+PROJECT_ID=test-project REGION=us-central1 AR_REPO=repo RESOURCE_LABELS=test
+ARTIFACT_RETENTION_DAYS=14 ARTIFACT_KEEP_COUNT=3 ALLOYDB_CLUSTER=cluster
+ADMIN_DB_PASSWORD=inert VPC_NETWORK=network PSA_RANGE_NAME=range ENABLE_CMEK=false
+gcloud() {
+  echo "$1 $2 $3" >>calls
+  [[ "$*" == *"--project=test-project"* ]] || exit 97
+  case "$1 $2 $3" in
+    "artifacts repositories describe"|"alloydb clusters describe") return 1 ;;
+    "artifacts repositories create")
+      [[ "$4" == repo && "$*" == *"--repository-format=docker"* &&
+         "$*" == *"--location=us-central1"* ]] || exit 97
+      [[ "$failure" != create ]] || exit 88 ;;
+    "artifacts repositories set-cleanup-policies") [[ "$failure" != policy ]] || exit 88 ;;
+    "alloydb clusters create") exit 92 ;;
+    *) exit 97 ;;
+  esac
+}
+"""
+    env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "TEMP", "TMP") if k in os.environ}
+    result = subprocess.run(
+        [BASH, "--noprofile", "--norc", "-s"],
+        input=script + f"\nfailure={registry_failure}\n" + provision[prefix:end],
+        cwd=tmp_path, text=True, capture_output=True, timeout=30, env=env,
+    )
+    expected = ["artifacts repositories describe", "artifacts repositories create"]
+    if registry_failure != "create":
+        expected.append("artifacts repositories set-cleanup-policies")
+    if registry_failure == "none":
+        expected.extend(["alloydb clusters describe", "alloydb clusters create"])
+    assert result.returncode == (92 if registry_failure == "none" else 88), result.stderr
+    assert (tmp_path / "calls").read_text().splitlines() == expected
 
 
 @pytest.mark.parametrize("failure", [

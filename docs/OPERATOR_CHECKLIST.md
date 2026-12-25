@@ -11,10 +11,30 @@
 
 ## Separate staging from production
 
-Start with the protected build and exact-commit checks. Confirm regional
-quotas, least-privilege credentials, independent recovery access and budget
-alerts before any database spend. Estimate costs for the database, read pool,
-network, storage, builds, logging, load tests and recovery drills.
+Confirm the exact commit and separately authorized hosted CI result. Check
+regional quotas, least-privilege credentials, recovery access and budget
+alerts before database spend. Estimate database, network, storage, build,
+logging, test and recovery costs.
+
+### First installation order
+
+Use separate approvals for each step. Keep the combined `full` action
+outside the single-maintainer path.
+
+1. Verify the isolated project, billing decision and [identity prerequisites](IDENTITY.md#prepare-the-web-key-before-first-provisioning).
+   Confirm the owner UID, registration hook and dedicated web key. Prepare
+   [interrupted installation recovery](SHUTDOWN.md#interrupted-first-installation)
+   before spending.
+2. For a new project, run the approved `provision` action before `build`.
+   Provisioning enables the build APIs and creates the regional Docker
+   repository. It can also start the database before applying its stop policy.
+   Verify actual state and costs. Stop and reconcile partial results on failure.
+3. Run the protected `build` on the same commit. Verify all four image
+   digests and the release manifest before migration or deployment. An
+   existing installation with verified prerequisites can proceed directly
+   to the protected build.
+
+### Staging checks
 
 Use isolated staging and synthetic accounts for the following checks. Do
 not use production credentials or route production traffic. Recheck target,

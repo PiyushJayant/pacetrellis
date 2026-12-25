@@ -340,6 +340,10 @@ def main(args: list[str]) -> int:
     cutoff = validate_decision(approval, request, datetime.now(UTC))
     if (
         request["operator"] != guard._operator() or request["action"] != args[0]
+        or (args[0] == "suspend" and (
+            request["target"] not in ("", "first-install")
+            or args[1:] != ([request["target"]] if request["target"] else [])
+        ))
         or request["release"] != guard._release()
         or request["config_sha256"] != hashlib.sha256(
             (guard.ROOT / ".env").read_bytes()

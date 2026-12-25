@@ -152,6 +152,22 @@ echo "$BUILD_TAG"
     assert result.stdout.strip() == ("a" * 40 if scenario == "clean" else "")
 
 
+@pytest.mark.parametrize("response", ["return 1", "echo DOCKER; return 1", "echo MAVEN", "echo"])
+def test_build_refuses_unverified_repository_before_submission(tmp_path, response):
+    result = run_functions(tmp_path, r"""
+PROJECT_ID=test REGION=us-central1 AR_REPO=images
+git() { : >unexpected; return 82; }
+gcloud() {
+  [[ "$1 $2 $3" == "artifacts repositories describe" ]] || { : >unexpected; return 81; }
+  """ + response + """
+}
+build_images
+""")
+    assert result.returncode and "repository" in result.stderr
+    assert not (tmp_path / "unexpected").exists()
+    assert not (tmp_path / "release-manifest.txt").exists()
+
+
 def test_submit_uses_one_commit_snapshot_and_every_image_config(tmp_path):
     source = tmp_path / "committed"
     source.mkdir()
@@ -163,7 +179,7 @@ def test_submit_uses_one_commit_snapshot_and_every_image_config(tmp_path):
         assert dockerfile in parsed["steps"][0]["args"]
         assert parsed["images"] == ["${_IMAGE_URI}"]
     script = r"""
-REPO_ROOT="$PWD" PROJECT_ID=test SKIP_EXISTING_IMAGES=false
+REPO_ROOT="$PWD" PROJECT_ID=test SKIP_EXISTING_IMAGES=false REGION=us-central1 AR_REPO=images
 RELEASE_FILE=release-manifest.txt
 BUILD_TAG=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 ASSISTANT_IMAGE=registry/app:$BUILD_TAG
@@ -176,7 +192,12 @@ git() {
 }
 release_commit() { echo "$BUILD_TAG"; }
 gcloud() {
-  if [[ "$1" == builds ]]; then
+  if [[ "$1 $2 $3" == "artifacts repositories describe" ]]; then
+    [[ "$4" == images && "$*" == *"--location=us-central1"* && "$*" == *"--project=test"* ]]
+    : >checked-repository
+    echo DOCKER
+  elif [[ "$1" == builds ]]; then
+    [[ -e checked-repository ]]
     [[ "$3" != "$PWD" && -f "${5#--config=}" && "$5" == "--config=$3/cloudbuild."* ]]
     echo "$3"
   elif [[ "$1" == artifacts ]]; then

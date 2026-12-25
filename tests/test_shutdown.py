@@ -65,6 +65,12 @@ gcloud() {
   local state role first name prefix=projects/test-project/locations/us-central1
   case "$1 $2 $3" in
     "run services list")
+      if [[ -n "${INSTALL_SERVICES:-}" ]]; then
+        if [[ -f inventory-seen && -n "${LATER_SERVICES:-}" ]]; then echo "$LATER_SERVICES"
+        else echo "$INSTALL_SERVICES"; fi
+        : >inventory-seen
+        return 0
+      fi
       echo '[{"metadata":{"name":"assistant"},"status":{"url":"https://assistant.run.app"}},
              {"metadata":{"name":"toolbox"}}'
       if [[ -n "$WORKER_SERVICE_NAME" ]]; then
@@ -72,6 +78,7 @@ gcloud() {
       fi
       echo ']' ;;
     "scheduler jobs list")
+      if [[ -n "${INSTALL_JOBS:-}" ]]; then echo "$INSTALL_JOBS"; return 0; fi
       first=true
       echo '['
       for name in scan cycle-resume cycle-suspend privacy-retention unrelated; do
@@ -117,13 +124,14 @@ gcloud() {
       printf '{"metadata":{"name":"%s","labels":{"serving.knative.dev/service":"%s"}}' "$4" "$name"
       echo ',"spec":{"containers":[{"env":[{"name":"ENABLE_WORKFLOW_DISPATCH",
         "value":"false"}]}]}}' ;;
-    "run jobs executions") echo '[]' ;;
+    "run jobs executions") echo "${EXECUTIONS:-[]}" ;;
     "monitoring uptime list-configs")
       if [[ -e removed ]]; then echo "$UPTIME_AFTER"
       elif [[ -e observed && -n "${UPTIME_CHANGED:-}" ]]; then echo "$UPTIME_CHANGED"
       else : >observed; echo "$UPTIME_BEFORE"; fi ;;
     "monitoring uptime delete") [[ "$4" == ping ]] || return 94; : >removed ;;
     "alloydb clusters list")
+      if [[ -n "${CLUSTERS:-}" ]]; then echo "$CLUSTERS"; return 0; fi
       echo "[{\"name\":\"$prefix/clusters/cluster\"}${EXTRA_CLUSTER:-}]" ;;
     "alloydb instances list")
       echo '['
@@ -132,7 +140,10 @@ gcloud() {
         if [[ -e "stopped-$name" ]]; then echo '"activationPolicy":"NEVER","state":"STOPPED"}'
         elif [[ "$name" == primary ]]; then echo '"activationPolicy":"ALWAYS","state":"STOPPED"}'
         else echo '"activationPolicy":"NEVER","state":"STOPPING"}'; fi
-        if [[ "$name" == primary ]]; then echo ,; fi
+        if [[ "$name" == primary ]]; then
+          if [[ "${NO_POOL:-}" == true ]]; then break; fi
+          echo ,
+        fi
       done
       echo ']' ;;
     "alloydb instances update") [[ "$*" == *"--activation-policy=NEVER"* ]] || return 95 ;;
@@ -189,7 +200,7 @@ bash() {
     assert result.stdout.splitlines() == expected
 
 
-def run(tmp_path, action="suspend_application", **changes):
+def run(tmp_path, action="suspend_application", confirmation="wrong-project", **changes):
     bash = shutil.which("bash")
     if os.name == "nt":
         bash = shutil.which(str(Path(os.environ["ProgramFiles"]) / "Git/bin/bash.exe"))
@@ -206,7 +217,7 @@ def run(tmp_path, action="suspend_application", **changes):
     assert "source " not in functions
     keys = ("PATH", "SYSTEMROOT", "TEMP", "TMP")
     env = {name: os.environ[name] for name in keys if name in os.environ}
-    script = DOUBLE + guard + functions + "\n" + action + ' <<<"wrong-project"\n'
+    script = DOUBLE + guard + functions + "\n" + action + ' <<<"' + confirmation + '"\n'
     log = tmp_path / "calls"
     log.write_text("")
     # The subprocess checks real UTC. Collection can precede execution by over ten minutes.
@@ -242,6 +253,64 @@ def test_shutdown_requires_drain_after_pausing_and_converges_without_repeating_w
     assert repeat.returncode == 0, repeat.stderr
     for write in (" update ", " delete ", " pause ", "remove-iam-policy-binding", "billing"):
         assert write not in calls
+
+
+INSTALL = {
+    "ENVIRONMENT": "staging", "COST_PROFILE": "staging", "ACTION": "suspend",
+    "CLOUD_OPERATION_TARGET": "first-install", "ENABLE_DATASTREAM": "false",
+    "WORKER_SERVICE_NAME": "", "DISPATCH_QUEUE": "", "DISPATCH_SCHEDULER_NAME": "",
+    "SHUTDOWN_DRAIN_SHA256": "", "SHUTDOWN_DRAIN_PATH": "", "SHUTDOWN_UPTIME_NAME": "",
+    "UPTIME_BEFORE": "[]", "INSTALL_SERVICES": "[]", "INSTALL_JOBS": "[]", "NO_POOL": "true",
+}
+TOOLBOX_ONLY = '[{"metadata":{"name":"toolbox"}}]'
+
+
+@pytest.mark.parametrize("toolbox", [False, True])
+def test_interrupted_first_install_can_stop_only_the_database(tmp_path, toolbox):
+    settings = INSTALL.copy()
+    if toolbox:
+        settings.update(INSTALL_SERVICES=TOOLBOX_ONLY, ENABLE_ALLOYDB_READ_POOL="true", NO_POOL="")
+        for suffix in ("allUsers", "allAuthenticatedUsers"):
+            (tmp_path / ("toolbox-" + suffix)).touch()
+        (tmp_path / "updated-toolbox").touch()
+    result, calls = run(tmp_path, confirmation="test-project", **settings)
+    assert result.returncode == 0 and "STOPPED/NEVER" in result.stdout, result.stderr
+    assert "First installation" in result.stdout and "Checked service IAM" not in result.stdout
+    assert calls.count("run services list") == calls.count("alloydb instances list") == 2
+    assert calls.count("alloydb instances update primary") == 1
+    assert ("run revisions describe toolbox" in calls) == toolbox
+    if toolbox:
+        assert calls.index("instances describe pool") < calls.index("instances update primary")
+    for forbidden in ("run services update", "delete", "ALWAYS", "resume", "billing"):
+        assert forbidden not in calls
+
+
+@pytest.mark.parametrize("override", [
+    {"CLOUD_OPERATION_TARGET": ""}, {"FAIL": "run services list"},
+    {"FAIL": "alloydb clusters list"}, {"FAIL": "scheduler jobs list"},
+    {"FAIL": "run jobs executions"}, {"FAIL": "monitoring uptime"},
+    {"CLUSTERS": "[]"}, {"INSTALL_SERVICES": "{}"}, {"INSTALL_SERVICES": TOOLBOX_ONLY},
+    {"NO_POOL": ""}, {"FAIL": "alloydb instances list"},
+    {"INSTALL_SERVICES": '[{"metadata":{"name":"assistant"}}]'},
+    {"INSTALL_SERVICES": '[{"metadata":{"name":"productivity-intelligence"}}]'},
+    {"INSTALL_JOBS": json.dumps([{
+        "name": "projects/test-project/locations/us-central1/jobs/x", "state": "ENABLED",
+    }])},
+    {"EXECUTIONS": '[{"metadata":{"labels":{"run.googleapis.com/job":"custom"}},"status":{}}]'},
+    {"UPTIME_BEFORE": json.dumps([CHECK])}, {"ENABLE_ALLOYDB_READ_POOL": "true"},
+])
+def test_partial_shutdown_rejects_unproven_inventory_before_writes(tmp_path, override):
+    result, calls = run(tmp_path, confirmation="test-project", **(INSTALL | override))
+    assert result.returncode and "STOPPED/NEVER" not in result.stdout
+    assert all(word not in calls for word in (" update ", " delete ", " pause ", "remove-iam"))
+
+
+def test_partial_shutdown_rechecks_after_stopping_and_never_claims_full_shutdown(tmp_path):
+    result, calls = run(
+        tmp_path, confirmation="test-project", **INSTALL, LATER_SERVICES=TOOLBOX_ONLY,
+    )
+    assert "alloydb instances update primary" in calls
+    assert result.returncode and "STOPPED/NEVER" not in result.stdout
 
 
 LEGACY_CHECK = dict(CHECK, displayName="Productivity Intelligence hosted liveness")

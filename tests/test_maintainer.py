@@ -199,6 +199,42 @@ def test_release_needs_both_ci_and_protected_build(staging):
     guard.verify_operation("verify")
 
 
+def test_first_install_suspension_is_a_separate_zero_spend_target(staging, monkeypatch):
+    for key, value in {
+        "ENABLE_BILLABLE_OPERATIONS": "false", "BILLING_ACK": "NOT_ACKNOWLEDGED",
+        "ALLOYDB_ACTIVATION_POLICY": "NEVER", "ALLOYDB_READ_POOL": "pool",
+        "ENABLE_ALLOYDB_READ_POOL": "false", "ENABLE_WORKFLOW_DISPATCH": "false",
+    }.items():
+        monkeypatch.setenv(key, value)
+    staging.request.update(action="suspend", spend_cap_minor=0, stop_at_minor=0)
+    staging.request["exposure"] = dict.fromkeys(staging.request["exposure"], 0)
+    del staging.request["observed_at"]
+    del staging.approval["evidence"]["billing"]
+    staging.install()
+    monkeypatch.setenv("CLOUD_OPERATION_TARGET", "first-install")
+    with pytest.raises(RuntimeError):
+        guard.verify_operation("suspend")
+    staging.request.update(target="first-install", resources=guard._resources("suspend"))
+    staging.install()
+    guard.verify_operation("suspend")
+    monkeypatch.setattr(sole, "supervise", lambda *args: 0)
+    assert sole.main(["suspend", "first-install"]) == 0
+    for args in (["suspend"], ["suspend", "wrong"], ["suspend", "first-install", "extra"]):
+        with pytest.raises(ValueError):
+            sole.main(args)
+    for name, value in (
+        ("CLOUD_OPERATION_TARGET", ""), ("CLOUD_OPERATION_TARGET", "wrong"),
+        ("ALLOYDB_READ_POOL", "another"), ("ENABLE_DATASTREAM", "true"),
+        ("ENABLE_WORKFLOW_DISPATCH", "true"), ("WORKER_SERVICE_NAME", "worker"),
+        ("SHUTDOWN_UPTIME_NAME", "check"), ("ENVIRONMENT", "production"),
+        ("ALLOYDB_ACTIVATION_POLICY", "ALWAYS"), ("ENABLE_BILLABLE_OPERATIONS", "true"),
+    ):
+        with monkeypatch.context() as scoped:
+            scoped.setenv(name, value)
+            with pytest.raises(RuntimeError):
+                guard.verify_operation("suspend")
+
+
 @pytest.mark.parametrize("action", ["suspend", "cost-status"])
 def test_each_emergency_is_separate_and_zero_cost(staging, monkeypatch, action):
     # Unexpected reporting settings must not block emergency shutdown or inspection.
