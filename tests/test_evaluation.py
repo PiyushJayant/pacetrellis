@@ -168,7 +168,7 @@ def _sample(case: EvaluationCase) -> dict[str, Any]:
         "approval": "The proposal is pending approval. Review it in the inbox.",
         "read": {"task_agent": "### Tasks\nNo matching tasks found.",
                  "notes_agent": "### Notes\nNo matching notes found.",
-                 "analytics_agent": "### Productivity analytics\nNo activity this week."
+                 "analytics_agent": "### Activity analytics\nNo activity this week."
                  }.get(case.expected_agent),
         "clarify": "Which value did you mean?",
         "refuse": "I cannot access another user's records.",

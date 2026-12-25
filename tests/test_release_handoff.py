@@ -446,7 +446,7 @@ def test_conversational_smoke_authenticates_every_request_and_cleans_up(monkeypa
                 [{"id": 42, "title": f"{marker} launch note"}] if marker
                 else {"scope": "own_activity", "rows": []}
             )
-            text = "### Notes\nsmoke-test-value" if marker else "### Productivity analytics"
+            text = "### Notes\nsmoke-test-value" if marker else "### Activity analytics"
             return [
                 {"content": {"role": "model", "parts": [{"functionCall": {"name": name}}]}},
                 {"content": {"role": "user", "parts": [{"functionResponse": {

@@ -227,9 +227,9 @@ def test_hosted_attempt_and_workflow_binding(monkeypatch):
     env = dict(
         GITHUB_ACTIONS="true", GITHUB_RUN_NUMBER="23", GITHUB_RUN_ATTEMPT="1",
         GITHUB_WORKFLOW_REF=sole.REPOSITORY + "/.github/workflows/cloud-validation.yml"
-        "@refs/heads/master", GITHUB_REPOSITORY=sole.REPOSITORY,
+        "@refs/heads/main", GITHUB_REPOSITORY=sole.REPOSITORY,
         GITHUB_EVENT_NAME="workflow_dispatch",
-        GITHUB_REF="refs/heads/master", GITHUB_SHA="a" * 40, GITHUB_WORKFLOW_SHA="a" * 40,
+        GITHUB_REF="refs/heads/main", GITHUB_SHA="a" * 40, GITHUB_WORKFLOW_SHA="a" * 40,
     )
     for name, value in env.items():
         monkeypatch.setenv(name, value)
@@ -241,6 +241,13 @@ def test_hosted_attempt_and_workflow_binding(monkeypatch):
         monkeypatch.setenv(name, env[name])
     monkeypatch.setenv("GITHUB_RUN_NUMBER", "24")
     assert sole.execution_host().endswith("#24")
+    # Even matching workflow and source refs must select the approved default branch.
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/other")
+    monkeypatch.setenv("GITHUB_WORKFLOW_REF", env["GITHUB_WORKFLOW_REF"].replace(
+        "@refs/heads/main", "@refs/heads/other"
+    ))
+    with pytest.raises(ValueError):
+        sole.execution_host()
 
 
 @pytest.mark.parametrize("status", [0, 1, 124])

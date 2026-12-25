@@ -448,13 +448,8 @@ bootstrap_assistant() {
   is_private_release_profile && [[ "${AUTH_MODE}" == identity_platform &&
       "${APP_MODE}" == full && "${ASSISTANT_MIN_INSTANCES}" == 0 ]] || return 1
   local -a scope=("--project=${PROJECT_ID}" "--region=${REGION}" --format=json)
-  gcloud run services list "${scope[@]}" | "${PYTHON_BIN}" -c '
-import json,sys
-items = json.load(sys.stdin)
-if not isinstance(items, list) or any(not item["metadata"]["name"] or
-        item["metadata"]["name"] == sys.argv[1] for item in items):
-    sys.exit("Cannot prove absence for private bootstrap")
-' "${ASSISTANT_SERVICE_NAME}" || return 1
+  gcloud run services list "${scope[@]}" |
+    "${PYTHON_BIN}" -I -B -S "${SCRIPT_DIR}/shutdown.py" bootstrap || return 1
   echo "[PENDING] Private bootstrap requires independent readback before use." >&2
   deploy_assistant
   local public revision candidate
@@ -794,6 +789,8 @@ suspend_application() {
     active="$(active_dispatch_queue)"
     [[ -z "${active}" ]] || { echo "Queue pause not verified." >&2; exit 1; }
   fi
+  gcloud alloydb clusters list --project="${PROJECT_ID}" --region="${ALLOYDB_REGION}" \
+    --format=json | shutdown_filter clusters
   suspend_alloydb
   echo "[OK] Checked service IAM, zero minima, paused triggers and STOPPED/NEVER database instances."
   echo "[INFO] Retained databases, backups, images, logs, and secrets may still incur storage charges."

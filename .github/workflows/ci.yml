@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       expected_commit:
-        description: Full reviewed master commit for this one CI run
+        description: Full reviewed commit on main for this one CI run
         type: string
         required: true
 
@@ -58,7 +58,7 @@ jobs:
             *) exit 1 ;;
           esac
           [[ "$GITHUB_REPOSITORY" == PiyushJayant/pacetrellis ]]
-          [[ "$GITHUB_REF" == refs/heads/master && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_RUN_ATTEMPT" == 1 ]]
           [[ "$REVIEWED_NUMBER" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_NUMBER" == "$REVIEWED_NUMBER" ]]
           [[ -n "$REVIEWED_ACTOR" && "$GITHUB_ACTOR" == "$REVIEWED_ACTOR" ]]
           [[ "$TRIGGERING_ACTOR" == "$GITHUB_ACTOR" ]]

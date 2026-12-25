@@ -8,6 +8,7 @@ import json
 import re
 
 from pacetrellis.resource_names import QUEUE_ID
+from setup.migration_runner import DISPATCH_ROLE, LEGACY_DISPATCH_ROLE
 
 _ORIGIN = r"https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+run\.app"
 
@@ -19,6 +20,8 @@ def plan(
     toolbox_url: str,
     dispatch_toolbox_url: str,
     queue: str = "workflow",
+    *,
+    dispatch_role: str = DISPATCH_ROLE,
 ) -> dict:
     """Build a disabled configuration overlay for the approved assistant image."""
     for name, value, pattern in (
@@ -31,6 +34,8 @@ def plan(
     ):
         if not re.fullmatch(pattern, value):
             raise ValueError(f"Invalid {name}")
+    if dispatch_role not in (DISPATCH_ROLE, LEGACY_DISPATCH_ROLE):
+        raise ValueError("Unknown migration dispatch role")
     if len({url, toolbox_url, dispatch_toolbox_url}) != 3:
         raise ValueError("The worker and both Toolbox services require distinct origins")
 
@@ -56,7 +61,7 @@ def plan(
             "min_instances": 0,
             "port": 5000,
             "database": {
-                "group": "pacetrellis_dispatch",
+                "group": dispatch_role,
                 "login_setting": "DISPATCH_DB_USER",
                 "password_runtime_setting": "DISPATCH_DB_PASSWORD",
                 "password_secret_id_setting": "DISPATCH_DB_SECRET",
@@ -65,7 +70,8 @@ def plan(
             },
             "preconditions": [
                 "Verify migration 0016 and denial of dispatch access by the assistant role.",
-                "Approve a dedicated database login inheriting only pacetrellis_dispatch.",
+                "Match the group to dispatch_role in the verified migration evidence.",
+                f"Approve a dedicated database login inheriting only {dispatch_role}.",
                 "Grant only this Toolbox service access to the dedicated password secret.",
                 "Verify worker and assistant cannot invoke each other's Toolbox.",
             ],
@@ -176,6 +182,10 @@ def main() -> None:
     for name in ("project", "region", "url", "toolbox-url", "dispatch-toolbox-url"):
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--queue", default="workflow")
+    parser.add_argument(
+        "--dispatch-role", choices=(DISPATCH_ROLE, LEGACY_DISPATCH_ROLE), default=DISPATCH_ROLE,
+        help="Database group from verified migration evidence",
+    )
     try:
         result = plan(**vars(parser.parse_args()))
     except ValueError as exc:

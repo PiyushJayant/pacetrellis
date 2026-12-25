@@ -13,16 +13,19 @@ from google.cloud.alloydb.connector import Connector, IPTypes
 from pacetrellis.config_values import boolean, note_embedding_spec
 from setup.job_guard import approved_instance_uri
 from setup.migration_runner import (
+    DISPATCH_ROLE,
+    LEGACY_DISPATCH_ROLE,
     Cursor,
     Migration,
     apply_migrations,
     bind_note_endpoint,
     discover_migrations,
+    installed_templates,
+    migration_manifest_sha256,
     plan_migrations,
 )
 
 SUBJECT_NAMESPACE = uuid.UUID("2ea7b872-6bc4-4a37-9a58-75fd18d94086")
-DISPATCH_ROLE = "pacetrellis_dispatch"
 
 
 def required(name: str) -> str:
@@ -133,6 +136,39 @@ def verify_note_binding(
             raise RuntimeError(f"Existing note command or grants do not match: {installed}")
 
 
+def verify_legacy_roles(
+    cursor: Cursor, applied: tuple[str, ...], analytics: str, privacy: str, cdc: str,
+) -> None:
+    """Reject substituted logins before a legacy upgrade can grant them new privileges."""
+    # The note binding check already verifies the application's direct grant.
+    checks = (
+        (1, analytics, "activity_events", "SELECT"),
+        (5, privacy, "erase_subject_data(uuid)", "EXECUTE"),
+        (6, cdc, "analytics_export_events", "SELECT"),
+        (16, LEGACY_DISPATCH_ROLE, "dispatch_command(text,jsonb)", "EXECUTE"),
+    )
+    for first, role, resource, privilege in checks:
+        if len(applied) < first:
+            continue
+        if privilege == "SELECT":
+            query = (
+                "SELECT 1 FROM pg_catalog.pg_class c, aclexplode(c.relacl) a "
+                "WHERE c.oid = to_regclass(%s) "
+            )
+        else:
+            query = (
+                "SELECT 1 FROM pg_catalog.pg_proc p, aclexplode(p.proacl) a "
+                "WHERE p.oid = to_regprocedure(%s) "
+            )
+        cursor.execute(
+            query + "AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = %s) "
+            "AND a.privilege_type = %s AND NOT a.is_grantable",
+            ("public." + resource, role, privilege),
+        )
+        if cursor.fetchone() is None:
+            raise RuntimeError(f"Legacy database role binding mismatch for {resource}")
+
+
 def main() -> None:
     instance_uri = approved_instance_uri("migrate")
     # Check the exact templates we will render before credentials or bootstrap DDL.
@@ -144,7 +180,9 @@ def main() -> None:
     analytics_user = required("ANALYTICS_DB_USER")
     privacy_user = required("PRIVACY_DB_USER")
     cdc_user = required("CDC_DB_USER")
-    if DISPATCH_ROLE in {admin_user, app_user, analytics_user, privacy_user, cdc_user}:
+    if {DISPATCH_ROLE, LEGACY_DISPATCH_ROLE} & {
+        admin_user, app_user, analytics_user, privacy_user, cdc_user,
+    }:
         raise ValueError("The dispatch group cannot be used as a database login")
     if len({admin_user, app_user, analytics_user, privacy_user, cdc_user}) != 5:
         raise ValueError("All database logins must be distinct")
@@ -202,9 +240,19 @@ def main() -> None:
             bootstrap.autocommit = True
             cursor = bootstrap.cursor()
             # The session lock is released when this bootstrap connection closes.
+            cursor.execute("SELECT pg_advisory_lock(hashtext('productivity_database_bootstrap'))")
             cursor.execute("SELECT pg_advisory_lock(hashtext('pacetrellis_database_bootstrap'))")
             cursor.execute("SELECT 1 FROM pg_database WHERE datname = %s", (database,))
             if cursor.fetchone() is None:
+                if database == "pacetrellis":
+                    cursor.execute(
+                        "SELECT 1 FROM pg_database WHERE datname='productivity_platform'"
+                    )
+                    if cursor.fetchone() is not None:
+                        raise RuntimeError(
+                            "Legacy database found. Review the original ALLOYDB_DATABASE "
+                            "before creating another database."
+                        )
                 cursor.execute(f"CREATE DATABASE {quote_identifier(database)}")
         finally:
             bootstrap.close()
@@ -222,15 +270,20 @@ def main() -> None:
         cursor = connection.cursor()
         # Hold the runner's reentrant session lock through role bootstrap, the
         # before/after plans and all postchecks. Closing the connection releases it.
+        cursor.execute("SELECT pg_advisory_lock(hashtext('productivity_schema_migrations'))")
         cursor.execute("SELECT pg_advisory_lock(hashtext('pacetrellis_schema_migrations'))")
         # History uses template checksums, independent of role and tenant substitution.
+        release_manifest = migration_manifest_sha256(templates)
+        templates, legacy = installed_templates(cursor, templates)
         initial_plan = plan_migrations(cursor, templates)
+        prefix = "productivity" if legacy else "pacetrellis"
+        dispatch_role = LEGACY_DISPATCH_ROLE if legacy else DISPATCH_ROLE
         role_identifiers = {
             app_user: quote_identifier(app_user, "APP_DB_USER"),
             analytics_user: quote_identifier(analytics_user, "ANALYTICS_DB_USER"),
             privacy_user: quote_identifier(privacy_user, "PRIVACY_DB_USER"),
             cdc_user: quote_identifier(cdc_user, "CDC_DB_USER"),
-            DISPATCH_ROLE: quote_identifier(DISPATCH_ROLE, "dispatch group"),
+            dispatch_role: quote_identifier(dispatch_role, "dispatch group"),
         }
         replacements = {
             "__EMBEDDING_DIMENSIONS__": str(embedding_dimensions),
@@ -242,12 +295,12 @@ def main() -> None:
                 "'", "''"
             ),
             "__TAXONOMY_VERSION__": taxonomy_version,
-            "pacetrellis_app": role_identifiers[app_user],
-            "pacetrellis_analytics": role_identifiers[analytics_user],
-            "pacetrellis_privacy": role_identifiers[privacy_user],
-            "pacetrellis_cdc": role_identifiers[cdc_user],
+            f"{prefix}_app": role_identifiers[app_user],
+            f"{prefix}_analytics": role_identifiers[analytics_user],
+            f"{prefix}_privacy": role_identifiers[privacy_user],
+            f"{prefix}_cdc": role_identifiers[cdc_user],
         }
-        binding = f"pacetrellis:google_ml.text_embedding:{embedding_model}:{embedding_dimensions}"
+        binding = f"{prefix}:google_ml.text_embedding:{embedding_model}:{embedding_dimensions}"
         migrations = []
         for migration in templates:
             sql = bind_note_endpoint(migration.sql)
@@ -269,6 +322,11 @@ def main() -> None:
             cursor, initial_plan.applied, migrations, app_user, embedding_dimensions, binding
         )
 
+        if legacy:
+            verify_legacy_roles(
+                cursor, initial_plan.applied, analytics_user, privacy_user, cdc_user
+            )
+
         created_logins = []
         for role, identifier in role_identifiers.items():
             cursor.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,))
@@ -286,7 +344,7 @@ def main() -> None:
             "OR EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member=d.oid) "
             "OR EXISTS (SELECT 1 FROM pg_roles a WHERE a.rolname IN (%s,%s,%s,%s) "
             "AND pg_has_role(a.oid,d.oid,'MEMBER')))",
-            (DISPATCH_ROLE, app_user, analytics_user, privacy_user, cdc_user),
+            (dispatch_role, app_user, analytics_user, privacy_user, cdc_user),
         )
         if cursor.fetchone() is not None:
             raise RuntimeError("Unsafe database membership or privileges on the dispatch group")
@@ -329,6 +387,10 @@ def main() -> None:
                 f"{quote_literal(login_passwords[role])}"
             )
         evidence = initial_plan.evidence(completed)
+        evidence["manifest_sha256"] = release_manifest
+        evidence["installed_manifest_sha256"] = final_plan.manifest_sha256
+        evidence["lineage"] = "6e1d550" if legacy else "pacetrellis"
+        evidence["dispatch_role"] = dispatch_role
         evidence["final_applied_versions"] = list(final_plan.applied)
         evidence["postchecks_passed"] = True
         rendered_evidence = json.dumps(evidence, sort_keys=True)

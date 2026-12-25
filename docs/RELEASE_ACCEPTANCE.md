@@ -120,7 +120,7 @@ review record. Resolve each warning. Missing evidence, required skips,
 unresolved failures or unverified cleanup block acceptance.
 
 The single-maintainer decision for domain, database, reliability and change
-control applies only to `rc-c66c3e8`. Preserve its tag. For every successor,
+control applies separately to each frozen candidate. For every successor,
 record a fresh decision on its own commit and reviewed inputs. A successful
 offline qualification can only establish `OFFLINE-QUALIFIED / LIVE-UNVERIFIED`.
 
@@ -134,7 +134,7 @@ for production and any activity outside that model.
 | Checkpoint | Acceptance evidence |
 |---|---|
 | Offline release controls | Test scope drift, separate decisions, risk acceptance, cost arithmetic, expiry, exclusive launch, permit consumption, repeat child verification, interruption and emergency shutdown. Verify rejection of unsupported profiles and mismatched hosted evidence. |
-| Hosted CI | After separate authorization, require successful checks on the exact master commit. Verify checkout, job results, secret and dependency scans and all image checks. A successor cannot qualify the frozen tag retroactively. |
+| Hosted CI | After separate authorization, require successful checks on the exact commit on `main`. Verify checkout, job results, secret and dependency scans and all image checks. A successor cannot qualify the frozen tag retroactively. |
 | Live window | Follow the [operator checklist](OPERATOR_CHECKLIST.md#before-opening-a-window). Document the window, per-action owner and cost decisions, maximum spend, stop conditions, recovery access and closure evidence. Billing activation requires its own approval. |
 | Deployment | Require a separate protected build on that commit, verified manifest and four immutable images. Validate the isolated staging boundary and approved rollback before provider changes. |
 

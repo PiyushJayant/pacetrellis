@@ -9,6 +9,29 @@ source "${SCRIPT_DIR}/common.sh"
 require_cloud_approval provision full
 preflight
 
+# Inspect enabled APIs before changing the project. A new project may need API
+# enablement first. Inspect those APIs immediately afterward and before creation.
+check_prior_deployment() {
+  case "$1" in
+    run.googleapis.com)
+      gcloud run services list --project="${PROJECT_ID}" --region="${REGION}" --format=json |
+        "${PYTHON_BIN}" -I -B -S "${SCRIPT_DIR}/shutdown.py" services ;;
+    alloydb.googleapis.com)
+      gcloud alloydb clusters list --project="${PROJECT_ID}" --region="${ALLOYDB_REGION}" --format=json |
+        "${PYTHON_BIN}" -I -B -S "${SCRIPT_DIR}/shutdown.py" clusters ;;
+  esac
+}
+
+enabled="$(gcloud services list --enabled --project="${PROJECT_ID}" --format='value(config.name)')"
+deferred=()
+for api in run.googleapis.com alloydb.googleapis.com; do
+  if grep -Fxq "${api}" <<<"${enabled}"; then
+    check_prior_deployment "${api}"
+  else
+    deferred+=("${api}")
+  fi
+done
+
 APIS=(
   alloydb.googleapis.com
   aiplatform.googleapis.com
@@ -30,6 +53,7 @@ APIS=(
   serviceusage.googleapis.com
 )
 gcloud services enable "${APIS[@]}" --project="${PROJECT_ID}"
+for api in "${deferred[@]}"; do check_prior_deployment "${api}"; done
 bash "${SCRIPT_DIR}/security_setup.sh"
 
 BILLING_ACCOUNT="$(gcloud billing projects describe "${PROJECT_ID}" \

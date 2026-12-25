@@ -15,7 +15,7 @@ COMMIT = "c" * 40
 TREE = "d" * 40
 MANUAL = {
     "GITHUB_REPOSITORY": "PiyushJayant/pacetrellis",
-    "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/master",
+    "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
     "GITHUB_RUN_NUMBER": "12", "REVIEWED_NUMBER": "12", "GITHUB_RUN_ATTEMPT": "1",
     "GITHUB_ACTOR": "operator", "TRIGGERING_ACTOR": "operator", "REVIEWED_ACTOR": "operator",
     "GITHUB_SHA": COMMIT, "EXPECTED_COMMIT": COMMIT, "REVIEWED_COMMIT": COMMIT,
@@ -30,6 +30,13 @@ git() {
     "rev-parse --verify HEAD") echo "$CHECKED" ;;
     "rev-parse --verify HEAD^{tree}") echo "$CHECKED_TREE" ;;
     "status --porcelain --untracked-files=all") printf '%s' "${CHANGES:-}" ;;
+    *) return 81 ;;
+  esac
+}
+id() {
+  case "$1" in
+    -u) echo 1001 ;;
+    -g) echo 1002 ;;
     *) return 81 ;;
   esac
 }
@@ -93,6 +100,7 @@ def test_ci_accepts_expected_events_and_verifies_source(tmp_path, event):
 
 @pytest.mark.parametrize(("key", "value"), [
     ("GITHUB_EVENT_NAME", "other"), ("GITHUB_REPOSITORY", "other/project"),
+    ("GITHUB_REF", "refs/heads/other"),
     ("GITHUB_REF", "refs/tags/rc-c66c3e8"), ("GITHUB_RUN_ATTEMPT", "2"),
     ("GITHUB_RUN_NUMBER", "13"), ("REVIEWED_NUMBER", ""), ("REVIEWED_ACTOR", ""),
     ("GITHUB_ACTOR", "someone-else"), ("TRIGGERING_ACTOR", "someone-else"),
@@ -125,6 +133,7 @@ def test_scanner_covers_checkout_and_history_and_propagates_failures(tmp_path):
     history, files = result.stdout.splitlines()
     for line in (history, files):
         assert "--network=none --read-only" in line and "--volume=/example:/repo:ro" in line
+        assert "--user=1001:1002" in line
         assert "gitleaks:v8.24.2" in line and "--redact" in line
     assert " git --log-opts=--all HEAD " in history and " dir " in files
     for method in ("git", "dir"):

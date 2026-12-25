@@ -53,7 +53,7 @@ def _check_run(run_id: str, sha: str, *, build: bool) -> None:
         type(run["id"]) is not int or str(run["id"]) != run_id
         or run["repository"]["full_name"] != maintainer.REPOSITORY
         or run["head_repository"]["full_name"] != maintainer.REPOSITORY
-        or run["head_sha"] != sha or run["head_branch"] != "master"
+        or run["head_sha"] != sha or run["head_branch"] != maintainer.RELEASE_BRANCH
         or run["status"] != "completed" or run["conclusion"] != "success"
         or type(run["run_attempt"]) is not int or run["run_attempt"] < 1
     ):
