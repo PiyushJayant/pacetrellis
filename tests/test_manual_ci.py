@@ -101,7 +101,7 @@ def test_ci_accepts_expected_events_and_verifies_source(tmp_path, event):
 @pytest.mark.parametrize(("key", "value"), [
     ("GITHUB_EVENT_NAME", "other"), ("GITHUB_REPOSITORY", "other/project"),
     ("GITHUB_REF", "refs/heads/other"),
-    ("GITHUB_REF", "refs/tags/rc-c66c3e8"), ("GITHUB_RUN_ATTEMPT", "2"),
+    ("GITHUB_REF", "refs/tags/v1.0.0"), ("GITHUB_RUN_ATTEMPT", "2"),
     ("GITHUB_RUN_NUMBER", "13"), ("REVIEWED_NUMBER", ""), ("REVIEWED_ACTOR", ""),
     ("GITHUB_ACTOR", "someone-else"), ("TRIGGERING_ACTOR", "someone-else"),
     ("EXPECTED_COMMIT", COMMIT[:7]), ("GITHUB_SHA", TREE), ("WORKFLOW_SHA", TREE),

@@ -14,7 +14,6 @@ from setup.migration_runner import (
     apply_migrations,
     bind_note_endpoint,
     discover_migrations,
-    legacy_templates,
 )
 
 pytestmark = pytest.mark.postgres
@@ -75,7 +74,7 @@ def postgres_baseline(sql):
 
 
 @contextmanager
-def operational_database(*, through=None, legacy=False):
+def operational_database(*, through=None):
     """Give real connections a common committed fixture in a disposable test cluster."""
     admin = connect(os.getenv("TEST_POSTGRES_DATABASE", "postgres"))
     admin.autocommit = True
@@ -87,9 +86,8 @@ def operational_database(*, through=None, legacy=False):
     try:
         control.execute(f"CREATE DATABASE {database}")
         created = True
-        prefix = "productivity" if legacy else "pacetrellis"
         for role in ("app", "analytics", "privacy", "cdc", "dispatch"):
-            name = f"{prefix}_{role}"
+            name = f"pacetrellis_{role}"
             control.execute(f"CREATE ROLE {name} NOLOGIN")
             created_roles.append(name)
         connection = connect(database)
@@ -97,8 +95,6 @@ def operational_database(*, through=None, legacy=False):
         cursor = connection.cursor()
         migrations = []
         templates = discover_migrations(Path("setup"))
-        if legacy:
-            templates = legacy_templates(templates)
         for migration in templates[:through]:
             sql = render(migration.sql)
             if migration.version == "0001_baseline":

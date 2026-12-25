@@ -17,7 +17,7 @@ from setup.monitoring_spec import (
     EXCLUSION_NAME,
     LOG_METRICS,
     POLICIES,
-    UPTIME_NAMES,
+    UPTIME_NAME,
     conflicts_with_analytics_cpu,
     desired_resources,
     monitoring_enabled,
@@ -114,8 +114,8 @@ def check_resources(actual: Inventory, expected: Inventory) -> list[str]:
     faults: list[str] = []
     managed = {
         "policies": POLICIES, "metrics": LOG_METRICS,
-        "uptime": UPTIME_NAMES,
-        "exclusions": {EXCLUSION_NAME, "productivity-health-success"},
+        "uptime": {UPTIME_NAME},
+        "exclusions": {EXCLUSION_NAME},
     }
     for kind in KINDS:
         observed = actual.get(kind)
@@ -123,15 +123,7 @@ def check_resources(actual: Inventory, expected: Inventory) -> list[str]:
             faults.append(f"{kind}:invalid_inventory")
             continue
         targets = {resource_id(kind, row): row for row in expected[kind]}
-        # Include only exact former names of known controls, including dispatch.
-        # Treat them as conflicts, never as permission to update or remove them.
         known = set(managed.get(kind, ()))
-        if kind == "policies":
-            known.update(name.replace("PaceTrellis ", "Productivity Intelligence ", 1)
-                         for name in POLICIES | targets.keys())
-        elif kind == "metrics":
-            known.update(name.replace("pacetrellis_", "productivity_", 1)
-                         for name in LOG_METRICS | targets.keys())
         indexed: dict[str, list[Resource]] = {}
         for row in observed:
             try:

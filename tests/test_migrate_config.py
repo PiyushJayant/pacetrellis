@@ -1,21 +1,13 @@
 import json
 from contextlib import contextmanager
-from dataclasses import replace
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
-from migration_fixtures import LEGACY_BASELINES
 
 from setup import migrate
 from setup.migrate import quote_identifier
-from setup.migration_runner import (
-    LEGACY_MANIFEST_SHA256,
-    REVIEWED_MANIFEST_SHA256,
-    MigrationPlan,
-    legacy_templates,
-    migration_manifest_sha256,
-)
+from setup.migration_runner import MigrationPlan
 
 
 @pytest.fixture(autouse=True)
@@ -192,10 +184,9 @@ def test_overlapping_database_logins_stop_before_connection(monkeypatch, migrati
     "setting",
     ["ADMIN_DB_USER", "APP_DB_USER", "ANALYTICS_DB_USER", "PRIVACY_DB_USER", "CDC_DB_USER"],
 )
-@pytest.mark.parametrize("group", ["pacetrellis_dispatch", "productivity_dispatch"])
-def test_dispatch_group_is_reserved_and_cannot_become_a_login(monkeypatch, setting, group):
+def test_dispatch_group_is_reserved_and_cannot_become_a_login(monkeypatch, setting):
     monkeypatch.setattr(
-        migrate, "required", lambda key: group if key == setting else "test"
+        migrate, "required", lambda key: "pacetrellis_dispatch" if key == setting else "test"
     )
     connector = MagicMock()
     monkeypatch.setattr(migrate, "Connector", connector)
@@ -204,31 +195,19 @@ def test_dispatch_group_is_reserved_and_cannot_become_a_login(monkeypatch, setti
     connector.assert_not_called()
 
 
-def test_legacy_database_blocks_default_database_creation(monkeypatch, migration_settings):
-    migration_settings["ALLOYDB_DATABASE"] = "pacetrellis"
-    connector = MagicMock()
-    cursor = connector.connect.return_value.cursor.return_value
-    cursor.fetchone.side_effect = [None, [1]]
-    monkeypatch.setattr(migrate, "Connector", lambda: connector)
-    with pytest.raises(RuntimeError, match="Legacy database found"):
-        migrate.main()
-    assert not any("CREATE DATABASE" in c.args[0] for c in cursor.execute.call_args_list)
-
-
 @contextmanager
-def migration_job(monkeypatch, migration_settings, *, legacy=False):
+def migration_job(monkeypatch, migration_settings):
     """Exercise the full job and real grants, with only AlloyDB and its vector type simulated."""
     from test_release_postgres import operational_database, postgres_baseline
 
-    with operational_database(through=0, legacy=legacy) as database:
+    with operational_database(through=0) as database:
         database.autocommit = True
         admin = database.cursor()
         admin.execute("CREATE FUNCTION vector_dims(text) RETURNS int AS $$ SELECT 3072 $$ "
                       "LANGUAGE sql")
         admin.execute("SET fixture.note_width = '3072'")
-        prefix = "productivity" if legacy else "pacetrellis"
         for role in ("app", "analytics", "privacy", "cdc"):
-            migration_settings[f"{role.upper()}_DB_USER"] = f"{prefix}_{role}"
+            migration_settings[f"{role.upper()}_DB_USER"] = f"pacetrellis_{role}"
         migration_settings["SEED_DEMO"] = "true"
         raw = database.cursor()
         statements = []
@@ -327,81 +306,3 @@ def test_incompatible_populated_install_stops_before_role_changes(populated_inst
             assert not any("health check" in sql for sql in statements)
         finally:
             admin.execute("ROLLBACK")
-
-
-@pytest.mark.postgres
-@pytest.mark.parametrize("count,manifest", LEGACY_BASELINES)
-def test_archived_upgrade_keeps_legacy_clients_and_roles(
-    monkeypatch, migration_settings, tmp_path, count, manifest
-):
-    from test_release_postgres import postgres_baseline, render
-
-    evidence = tmp_path / "upgrade.json"
-    monkeypatch.setenv("MIGRATION_EVIDENCE_PATH", str(evidence))
-    with migration_job(monkeypatch, migration_settings, legacy=True) as (admin, statements):
-        def rows(sql):
-            admin.execute(sql)
-            return admin.fetchall()
-
-        archive = legacy_templates(migrate.discover_migrations(Path("setup")))
-        assert migration_manifest_sha256(archive[:count]) == manifest
-        baseline = []
-        for item in archive[:count]:
-            sql = render(item.sql).replace("test-model", "gemini-embedding-2")
-            if item.version == "0001_baseline":
-                sql = postgres_baseline(sql)
-                sql += (
-                    "\nCOMMENT ON COLUMN public.notes.embedding IS "
-                    "'productivity:google_ml.text_embedding:gemini-embedding-2:3072';"
-                )
-            baseline.append(replace(item, sql=sql))
-        migrate.apply_migrations(admin, baseline)
-        admin.execute(render(Path("setup/seed_demo.sql").read_text(encoding="utf-8")))
-        migration_settings["SEED_DEMO"] = "false"
-        subjects = rows("SELECT id, issuer, external_subject FROM subjects ORDER BY id")
-        notes = rows("SELECT id, content, embedding FROM notes ORDER BY id")
-        assert subjects and notes
-        history = "SELECT version, checksum, applied_at FROM schema_migrations ORDER BY version"
-        before = rows(history)
-        admin.execute("SET ROLE productivity_app")
-        admin.execute("PREPARE old_client AS SELECT id, content FROM notes ORDER BY id")
-        client = rows("EXECUTE old_client")
-        admin.execute("RESET ROLE")
-
-        migration_settings["ANALYTICS_DB_USER"] = "wrong_analytics"
-        with pytest.raises(RuntimeError, match="Legacy database role binding mismatch"):
-            migrate.main()
-        assert rows(history) == before and not evidence.exists()
-        assert not any("CREATE ROLE" in sql or "ALTER ROLE" in sql for sql in statements)
-        migration_settings["ANALYTICS_DB_USER"] = "productivity_analytics"
-
-        migrate.main()
-        result = json.loads(evidence.read_bytes())
-        assert result["lineage"] == "6e1d550" and result["dispatch_role"] == "productivity_dispatch"
-        assert result["manifest_sha256"] == REVIEWED_MANIFEST_SHA256
-        assert result["installed_manifest_sha256"] == LEGACY_MANIFEST_SHA256
-        assert result["newly_applied_versions"] == [item.version for item in archive[count:]]
-        assert rows("SELECT id, issuer, external_subject FROM subjects ORDER BY id") == subjects
-        assert rows("SELECT id, content, embedding FROM notes ORDER BY id") == notes
-        after = rows(history)
-        assert all(row in after for row in before)
-        admin.execute("SET ROLE productivity_app")
-        assert rows("EXECUTE old_client") == client
-        assert rows("SELECT classify_productivity_topic('learn')")[0][0] == "learning"
-        admin.execute("RESET ROLE")
-        admin.execute("SET ROLE productivity_analytics")
-        assert rows("SELECT count(*) FROM productivity_topics")[0][0] > 0
-        assert rows("SELECT count(*) FROM activity_events")[0][0] >= 0
-        admin.execute("RESET ROLE")
-        assert rows(
-            "SELECT has_function_privilege('productivity_dispatch', "
-            "'dispatch_command(text,jsonb)', 'EXECUTE')"
-        )[0][0]
-        assert not rows(
-            "SELECT has_function_privilege('productivity_app', "
-            "'dispatch_command(text,jsonb)', 'EXECUTE')"
-        )[0][0]
-        migrate.main()
-        assert json.loads(evidence.read_bytes())["newly_applied_versions"] == []
-        assert rows(history) == after
-        assert not any("CREATE ROLE" in sql or "PASSWORD" in sql for sql in statements)

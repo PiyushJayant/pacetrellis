@@ -292,7 +292,6 @@ def test_interrupted_first_install_can_stop_only_the_database(tmp_path, toolbox)
     {"CLUSTERS": "[]"}, {"INSTALL_SERVICES": "{}"}, {"INSTALL_SERVICES": TOOLBOX_ONLY},
     {"NO_POOL": ""}, {"FAIL": "alloydb instances list"},
     {"INSTALL_SERVICES": '[{"metadata":{"name":"assistant"}}]'},
-    {"INSTALL_SERVICES": '[{"metadata":{"name":"productivity-intelligence"}}]'},
     {"INSTALL_JOBS": json.dumps([{
         "name": "projects/test-project/locations/us-central1/jobs/x", "state": "ENABLED",
     }])},
@@ -313,12 +312,7 @@ def test_partial_shutdown_rechecks_after_stopping_and_never_claims_full_shutdown
     assert result.returncode and "STOPPED/NEVER" not in result.stdout
 
 
-LEGACY_CHECK = dict(CHECK, displayName="Productivity Intelligence hosted liveness")
-
-
 @pytest.mark.parametrize("checks,approved", [
-    ([LEGACY_CHECK], ""), ([LEGACY_CHECK], CHECK["name"] + "2"),
-    ([LEGACY_CHECK, dict(CHECK, name=CHECK["name"] + "2")], CHECK["name"]),
     ([CHECK], ""), ([CHECK], CHECK["name"] + "2"),
     ([CHECK, dict(CHECK, name=CHECK["name"] + "2")], CHECK["name"]),
     ([CHECK, dict(CHECK, displayName="unrelated")], CHECK["name"]),
@@ -371,16 +365,6 @@ def test_untrusted_uptime_protocol_or_project_is_rejected(change):
                                approved_name=CHECK["name"], host="assistant.run.app")
 
 
-def test_exact_legacy_uptime_still_requires_approved_host_and_id():
-    assert shutdown.uptime_checks(
-        [LEGACY_CHECK], "test-project", approved_name=CHECK["name"], host="assistant.run.app"
-    ) == ["ping"]
-    with pytest.raises(shutdown.ShutdownError, match="target mismatch"):
-        shutdown.uptime_checks(
-            [LEGACY_CHECK], "test-project", approved_name=CHECK["name"], host="other.run.app"
-        )
-
-
 def test_unrelated_checks_do_not_require_removal_authority():
     assert not shutdown.uptime_checks([dict(CHECK, displayName="unrelated")], "test-project")
 
@@ -403,13 +387,10 @@ def test_scheduler_pause_needs_new_drain_even_when_queue_was_already_paused(tmp_
     assert "alloydb " not in calls
 
 
-@pytest.mark.parametrize("denied", [False, True])
-def test_incomplete_cluster_inventory_cannot_verify_shutdown(tmp_path, denied):
-    path = "projects/test-project/locations/us-central1/clusters/productivity-cluster"
+def test_incomplete_cluster_inventory_cannot_verify_shutdown(tmp_path):
     result, calls = run(
         tmp_path, WORKER_SERVICE_NAME="", DISPATCH_QUEUE="", DISPATCH_SCHEDULER_NAME="",
-        FAIL="alloydb clusters list" if denied else "none",
-        EXTRA_CLUSTER="," + json.dumps({"name": path}),
+        FAIL="alloydb clusters list",
     )
     assert result.returncode and "alloydb clusters list" in calls
     assert "alloydb instances update" not in calls and "[OK]" not in result.stdout
@@ -490,46 +471,14 @@ def test_independent_digest_and_strict_json(tmp_path):
             shutdown.decode(data)
 
 
-@pytest.mark.parametrize("entry", ["productivity_intelligence.dispatch:app",
-                                   "pacetrellis.dispatch:app"])
-def test_unconfigured_worker_cannot_be_skipped_even_with_a_custom_service_name(entry):
-    args = [entry, "--app-dir", "/app/agents"]
+def test_unconfigured_worker_cannot_be_skipped_even_with_a_custom_service_name():
+    args = ["pacetrellis.dispatch:app", "--app-dir", "/app/agents"]
     record = {"metadata": {"name": "old-worker"},
               "spec": {"template": {"spec": {"containers": [{"args": args}]}}}}
     with pytest.raises(shutdown.ShutdownError, match="Unconfigured dispatch"):
         shutdown.service_inventory([record], ENV)
     record["metadata"]["name"] = "worker"
     assert shutdown.service_inventory([record], ENV) == {"worker": record}
-
-
-@pytest.mark.parametrize("name", [
-    "productivity-intelligence", "productivity-toolbox", "productivity-toolbox-dispatch",
-])
-def test_previous_services_must_be_in_reviewed_shutdown_scope(name):
-    services = [{"metadata": {"name": item}} for item in
-                ("assistant", "toolbox", "worker", "toolbox-dispatch")]
-    with pytest.raises(shutdown.ShutdownError, match="legacy service"):
-        shutdown.inventory([*services, {"metadata": {"name": name}}], ENV)
-    approved = dict(ENV, ASSISTANT_SERVICE_NAME="productivity-intelligence",
-                    TOOLBOX_SERVICE_NAME="productivity-toolbox", SHUTDOWN_UPTIME_NAME="")
-    prior = [{"metadata": {"name": item}} for item in
-             ("productivity-intelligence", "productivity-toolbox", "worker",
-              "productivity-toolbox-dispatch")]
-    assert shutdown.inventory(prior, approved) == ""
-
-
-def test_legacy_writers_block_unrelated_shutdown_until_quiescent():
-    schedule = {
-        "name": "projects/test-project/locations/us-central1/jobs/productivity-lifecycle-resume",
-        "state": "ENABLED",
-    }
-    with pytest.raises(shutdown.ShutdownError, match="legacy schedule"):
-        shutdown.triggers([schedule], "scheduler", [], ENV)
-    job = {"metadata": {"labels": {"run.googleapis.com/job": "productivity-migrate"}},
-           "status": {}}
-    with pytest.raises(shutdown.ShutdownError, match="active"):
-        shutdown.check_executions([job], ENV)
-    shutdown.check_executions([dict(job, status={"completionTime": "2030-01-07T08:00:00Z"})], ENV)
 
 
 def test_orphan_dispatch_partial_targets_and_unknown_trigger_states_block_shutdown():

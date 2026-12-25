@@ -512,8 +512,8 @@ def test_emergency_suspend_fails_closed_when_network_denied(tmp_path):
 
 
 @pytest.mark.parametrize("case", [
-    "new", "unrelated", "old-service", "old-cluster", "service-denied", "cluster-denied",
-    "api-denied", "hidden-cluster", "wrong-region", "invalid",
+    "new", "unrelated", "service-denied", "cluster-denied",
+    "api-denied", "wrong-region", "invalid",
 ])
 def test_provision_reconciles_prior_inventory_before_creation(tmp_path, case):
     import sys
@@ -529,21 +529,17 @@ gcloud() {
   case "$1 $2" in
     "services list")
       if [[ "$scenario" == api-denied ]]; then return 88; fi
-      if [[ "$scenario" != new && "$scenario" != hidden-cluster ]]; then
+      if [[ "$scenario" != new ]]; then
         printf '%s\n' run.googleapis.com alloydb.googleapis.com
       fi ;;
     "services enable") return 0 ;;
     "run services"|"alloydb clusters")
       [[ "$3" == list && "$*" == *"--region=us-central1"* ]] || exit 96
       case "$scenario $1" in
-        "old-service run") echo '[{"metadata":{"name":"productivity-toolbox"}}]' ;;
         "service-denied run"|"cluster-denied alloydb") echo '[]'; return 89 ;;
-        "old-cluster alloydb"|"hidden-cluster alloydb")
-          prefix=projects/test-project/locations/us-central1/clusters
-          echo "[{\"name\":\"$prefix/productivity-cluster\"}]" ;;
         "wrong-region alloydb")
           echo '[{"name":"projects/test-project/locations/other/clusters/db"}]' ;;
-        "unrelated run") echo '[{"metadata":{"name":"productivity-other"}}]' ;;
+        "unrelated run") echo '[{"metadata":{"name":"unrelated-service"}}]' ;;
         "invalid run") echo '{}' ;;
         *) echo '[]' ;;
       esac ;;
@@ -563,7 +559,7 @@ bash() { echo security >>calls; exit 92; }
         assert calls.count("run services") == calls.count("alloydb clusters") == 1
     else:
         assert result.returncode and "security" not in calls, result.stderr
-    assert ("services enable" in calls) == (case in {"new", "unrelated", "hidden-cluster"})
+    assert ("services enable" in calls) == (case in {"new", "unrelated"})
 
 
 # Keep the deployed version selector in the test. The fake rejects any access
@@ -695,7 +691,7 @@ gcloud() {
 
 
 @pytest.mark.parametrize("failure", [
-    "", "present", "legacy", "legacy-label", "denied", "interrupted", "public", "drift",
+    "", "present", "denied", "interrupted", "public", "drift",
 ])
 def test_private_bootstrap_requires_absence_and_readback(tmp_path, failure):
     import sys
@@ -722,10 +718,6 @@ gcloud() {
     "run services list")
       if [[ "$failure" == denied ]]; then echo '[]'; return 1; fi
       if [[ "$failure" == present ]]; then echo '[{"metadata":{"name":"assistant"}}]'
-      elif [[ "$failure" == legacy ]]; then
-        echo '[{"metadata":{"name":"productivity-intelligence"}}]'
-      elif [[ "$failure" == legacy-label ]]; then
-        echo '[{"metadata":{"name":"app","labels":{"application":"productivity-intelligence"}}}]'
       else echo '[]'; fi ;;
     "run services describe")
       if [[ "$4" == toolbox ]]; then echo https://toolbox.run.app
@@ -756,7 +748,7 @@ gcloud() {
     )
     assert (result.returncode == 0) == (not failure), result.stderr
     steps = (tmp_path / "calls").read_text().splitlines()
-    before_write = {"present", "denied", "legacy", "legacy-label"}
+    before_write = {"present", "denied"}
     assert steps.count("run deploy assistant") == int(failure not in before_write)
     assert ("[PRIVATE]" in result.stdout) == (not failure)
     if failure == "interrupted":

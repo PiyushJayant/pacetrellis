@@ -6,14 +6,12 @@ from types import SimpleNamespace
 
 import pytest
 import yaml
-from migration_fixtures import LEGACY_BASELINES, UPGRADE_BASELINES, FakeCursor
+from migration_fixtures import UPGRADE_BASELINES, FakeCursor
 
 from setup import check_python, ci_pytest, verify_environment
 from setup.migration_runner import (
     apply_migrations,
     discover_migrations,
-    installed_templates,
-    legacy_templates,
     migration_manifest_sha256,
     plan_migrations,
 )
@@ -146,62 +144,6 @@ def test_replay_requires_exact_pacetrellis_checksums():
         changed[index] = replace(current, checksum="1" * 64)
         with pytest.raises(RuntimeError, match="changed after application"):
             plan_migrations(FakeCursor(installed), changed)
-
-
-@pytest.mark.parametrize("count,manifest", LEGACY_BASELINES)
-def test_legacy_install_uses_only_its_own_pending_suffix(count, manifest):
-    current = discover_migrations(Path("setup"))
-    original = legacy_templates(current)
-    assert migration_manifest_sha256(original[:count]) == manifest
-    history = {item.version: item.checksum for item in original[:count]}
-    cursor = FakeCursor(history.copy())
-    selected, legacy = installed_templates(cursor, current)
-    assert legacy and selected == original
-    assert apply_migrations(cursor, selected) == [item.version for item in original[count:]]
-    assert all(cursor.history[k] == v for k, v in history.items())
-    assert not any(item.sql in cursor.operations for item in original[:count])
-    assert apply_migrations(cursor, selected) == []
-
-
-def test_legacy_comment_only_variants_preserve_recorded_bytes():
-    current = discover_migrations(Path("setup"))
-    history = {item.version: item.checksum for item in legacy_templates(current)}
-    history["0001_baseline"] = "2689293b8b92bca0c0d15b095c0b966fb8fbee9fec6b3059dd4cb9745436deef"
-    history["0004_federation_guardrails"] = (
-        "58ea2d8f9f85dd3b530c93669a9e49f0eb669753bfc625b995c3063f68e2c05b"
-    )
-    cursor = FakeCursor(history.copy())
-    selected, legacy = installed_templates(cursor, current)
-    assert legacy and apply_migrations(cursor, selected) == []
-    assert cursor.history == history
-
-
-@pytest.mark.parametrize("fault", ["gap", "checksum", "newer", "mixed", "baseline"])
-def test_legacy_prefix_rejects_drift_before_any_replay(fault):
-    current = discover_migrations(Path("setup"))
-    history = {item.version: item.checksum for item in legacy_templates(current)}
-    if fault == "gap":
-        del history[current[20].version]
-    elif fault == "checksum":
-        history[current[15].version] = "0" * 64
-    elif fault == "newer":
-        history["9999_newer"] = "1" * 64
-    elif fault == "mixed":
-        history[current[15].version] = current[15].checksum
-    else:
-        history[current[0].version] = current[0].checksum
-    cursor = FakeCursor(history.copy())
-    selected, _ = installed_templates(cursor, current)
-    with pytest.raises(RuntimeError):
-        apply_migrations(cursor, selected)
-    assert "BEGIN" not in cursor.operations and cursor.history == history
-
-
-def test_reconstruction_fails_for_unreviewed_sql():
-    current = discover_migrations(Path("setup"))
-    current[6] = replace(current[6], sql=current[6].sql + "\n-- unreviewed")
-    with pytest.raises(ValueError, match="Legacy migration archive"):
-        legacy_templates(current)
 
 
 def test_migration_prefixes_match_reviewed_manifests():

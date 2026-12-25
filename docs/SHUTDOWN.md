@@ -6,13 +6,11 @@ For [single-maintainer staging](MAINTAINER_APPROVAL.md#protected-linux-execution
 
 ## Reconcile existing resources
 
-Check the approved project and region for resources created under older names. Provisioning inspects Cloud Run services and AlloyDB clusters before creating resources. If a required API is disabled, its inventory runs immediately after authorized API enablement. A failed inventory stops the operation. First installation also checks for an existing assistant before bootstrap.
+Provisioning inspects Cloud Run services and AlloyDB clusters in the approved project and region before creating resources. If a required API is disabled, its inventory runs immediately after authorized API enablement. A failed inventory stops the operation. First installation also checks for an existing assistant before bootstrap.
 
-Unconfigured prior service names, prior application labels, worker entry points and default database clusters require review. Check custom names and other regions separately. An unrelated name prefix alone does not establish ownership. Keep the actual resource IDs in the approved inventory. Never create replacements, rename or delete resources to clear a failed check. An active older schedule or unfinished job must be reconciled before shutdown can be verified.
+Keep the actual resource IDs in the approved inventory. Never create replacements, rename or delete resources to clear a failed check. Any unfinished job must be reconciled before shutdown can be verified.
 
-Monitoring stops before writing if it detects an earlier name for a managed alert, log metric or health log exclusion. Reconcile the inventory before retrying.
-
-An existing hosted liveness check under the previous display name still requires the exact approved ID and verified HTTPS target. Multiple matches block removal. Reconcile the existing check before enabling a replacement. Disabling a check requires its own reviewed scope.
+Hosted liveness checks require the exact approved ID and verified HTTPS target. Multiple matches block removal. Disabling a check requires its own reviewed scope.
 
 ## Before the window
 
