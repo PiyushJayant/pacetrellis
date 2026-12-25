@@ -31,6 +31,32 @@ must review the following route and demonstrate that direct access is denied.
 | Authenticated API and chat | Send the end-user ID token in `Authorization: Bearer …`. The server verifies the provider and live membership before accepting the tenant scope. |
 | Service calls | The assistant invokes its private Toolbox with a separate service token. [Candidate probes](../setup/candidate_probe.py) and [smoke checks](../setup/smoke_test.py) keep service and user tokens separate. Never include either in arguments, redirects, logs or evidence. |
 
+## Prepare the web key before first provisioning
+
+Full staging and production installations require a dedicated
+`IDENTITY_PLATFORM_WEB_API_KEY_SECRET` in the approved project. Keep the key
+value out of configuration, logs and review records. In modes that allow
+lookup only or disabled authentication, omit the secret when password
+exchange is off.
+
+A fresh project may need a separate approved setup step before
+[provisioning](../setup/provision.sh). During that authorized window, confirm
+Secret Manager is enabled and have the authorized key owner install a
+restricted Identity Platform web key as an enabled version in its own secret.
+Keep the name distinct from database, dispatch and pseudonymization secrets.
+Confirm the provisioning operator can list enabled APIs and version metadata.
+This check needs no access to the web key value. Never enable an API or create
+a key to test readiness during a hold.
+
+Provisioning checks the enabled API inventory and resolves one positive
+numeric version using the newest enabled version metadata before any project
+writes. An unavailable API, missing secret, disabled versions, denied lookup
+or ambiguous result stops provisioning. Verify the target, permissions and
+the key owner's preparation before a newly approved attempt. This check
+cannot verify key contents or restrictions. The existing grant gives the
+assistant access to that secret. At deployment, confirm the numeric version
+again and review any change before allowing sign-in.
+
 ## Bootstrap the first owner
 
 Deployment checks identity settings before provisioning. The installer and

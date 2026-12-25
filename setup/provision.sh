@@ -22,7 +22,50 @@ check_prior_deployment() {
   esac
 }
 
-enabled="$(gcloud services list --enabled --project="${PROJECT_ID}" --format='value(config.name)')"
+# The web key belongs to the project owner. Never create, read or rotate it.
+check_identity_web_key() {
+  local secret="${IDENTITY_PLATFORM_WEB_API_KEY_SECRET:-}" version managed
+  if [[ -z "${secret}" ]]; then
+    if [[ "${ENVIRONMENT}" =~ ^(staging|production)$ && "${APP_MODE:-}" == full ]]; then
+      echo "Error: set IDENTITY_PLATFORM_WEB_API_KEY_SECRET to a prepared web key secret." >&2
+      return 1
+    fi
+    return 0
+  fi
+  if [[ "${AUTH_MODE}" != identity_platform || "${APP_MODE}" != full ||
+        ! "${secret}" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]{0,254}$ ]]; then
+    echo "Error: provide a valid dedicated secret name only for full Identity Platform mode." >&2
+    return 1
+  fi
+  # A collision would let the password synchronizer access or overwrite the web key.
+  for managed in "${ADMIN_DB_SECRET}" "${APP_DB_SECRET}" "${ANALYTICS_DB_SECRET}" \
+      "${PRIVACY_DB_SECRET}" "${CDC_DB_SECRET}" "${PSEUDONYMIZATION_SECRET}" \
+      "${DISPATCH_DB_SECRET:-}"; do
+    if [[ "${secret}" == "${managed##*/}" ]]; then
+      echo "Error: use a dedicated web key secret separate from all other secrets." >&2
+      return 1
+    fi
+  done
+  if ! grep -Fxq secretmanager.googleapis.com <<<"$1"; then
+    echo "Error: separately authorize Secret Manager API enablement and web key setup first." >&2
+    return 1
+  fi
+  if ! version="$(secret_version "${secret}" 2>/dev/null)"; then
+    echo "Error: verify the web key secret exists and the operator can list its versions." >&2
+    return 1
+  fi
+  if [[ ! "${version}" =~ ^[1-9][0-9]*$ ]]; then
+    echo "Error: prepare and verify an enabled numeric web key secret version first." >&2
+    return 1
+  fi
+}
+
+if ! enabled="$(gcloud services list --enabled --project="${PROJECT_ID}" \
+    --format='value(config.name)' 2>/dev/null)"; then
+  echo "Error: verify permission to list enabled APIs in the approved project." >&2
+  exit 1
+fi
+check_identity_web_key "${enabled}"
 deferred=()
 for api in run.googleapis.com alloydb.googleapis.com; do
   if grep -Fxq "${api}" <<<"${enabled}"; then
@@ -191,10 +234,6 @@ gcloud secrets add-iam-policy-binding "${PSEUDONYMIZATION_SECRET}" \
   --project="${PROJECT_ID}" --member="serviceAccount:${ASSISTANT_SA}" \
   --role=roles/secretmanager.secretAccessor --condition=None --quiet >/dev/null
 if [[ -n "${IDENTITY_PLATFORM_WEB_API_KEY_SECRET:-}" ]]; then
-  [[ "${IDENTITY_PLATFORM_WEB_API_KEY_SECRET}" =~ ^[A-Za-z0-9_-]{1,255}$ ]] || {
-    echo "Error: IDENTITY_PLATFORM_WEB_API_KEY_SECRET must be a valid Secret Manager name." >&2
-    exit 1
-  }
   gcloud secrets add-iam-policy-binding "${IDENTITY_PLATFORM_WEB_API_KEY_SECRET}" \
     --project="${PROJECT_ID}" --member="serviceAccount:${ASSISTANT_SA}" \
     --role=roles/secretmanager.secretAccessor --condition=None --quiet >/dev/null

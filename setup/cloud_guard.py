@@ -189,6 +189,19 @@ def _resources(action: str) -> dict[str, str]:
     values.update({key: os.environ[key] for key in OPTIONAL_KEYS if os.getenv(key)})
     _identity_scope(action, values)
     validate_staging_profile(os.environ)
+    if action == "suspend" and os.getenv("CLOUD_OPERATION_TARGET") == "first-install":
+        if (
+            values["ENVIRONMENT"] != "staging"
+            or os.environ["ENABLE_DATASTREAM"] != "false"
+            or os.environ["ENABLE_WORKFLOW_DISPATCH"] != "false"
+            or any(os.getenv(key) for key in (
+                "WORKER_SERVICE_NAME", "DISPATCH_QUEUE", "DISPATCH_SCHEDULER_NAME",
+                "SHUTDOWN_DRAIN_PATH", "SHUTDOWN_DRAIN_SHA256", "SHUTDOWN_UPTIME_NAME",
+            ))
+        ):
+            raise ValueError()
+        values["ALLOYDB_READ_POOL"] = os.environ["ALLOYDB_READ_POOL"]
+        values["ENABLE_ALLOYDB_READ_POOL"] = os.environ["ENABLE_ALLOYDB_READ_POOL"]
     if values["ENVIRONMENT"] == "staging" and action in {
         "runtime-promote", "promote", "runtime-probe",
     }:
@@ -216,7 +229,7 @@ def verify_operation(action: str, *, preflight: bool = False) -> None:
         if action in {"rollback", "privacy-erase", "cdc-reconcile", "runtime-promote"}:
             if not target:
                 raise ValueError()
-        elif target:
+        elif target and (action, target) != ("suspend", "first-install"):
             raise ValueError()
         if action == "cleanup" and not SHA256.fullmatch(os.environ["CLEANUP_INVENTORY_SHA256"]):
             raise ValueError()
@@ -276,7 +289,7 @@ def verify_operation(action: str, *, preflight: bool = False) -> None:
             or reviewer.casefold() in {operator, *operator.split("+")}
         ):
             raise ValueError()
-        if sole and emergency and (
+        if emergency and (sole or target == "first-install") and (
             os.environ["ENABLE_BILLABLE_OPERATIONS"] != "false"
             or os.environ["BILLING_ACK"] != "NOT_ACKNOWLEDGED"
             or os.environ["ALLOYDB_ACTIVATION_POLICY"] != "NEVER"

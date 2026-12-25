@@ -106,7 +106,7 @@ The table describes the independent format. Use the [sole-maintainer field diffe
 |---|---|
 | `schema`, `release`, `config_sha256` | `operation/v1`, exact 40-character clean Git HEAD, SHA-256 of the protected configuration bytes. |
 | `operator`, `reviewer` | Exact local login or `login+actor` for Actions, and a distinct reviewer. |
-| `action`, `target` | Exact command. Use the prior revision, erasure UUID, `start/end`, or `build_run_id/percent` where applicable. Otherwise the empty string. |
+| `action`, `target` | Exact command. Use the prior revision, erasure UUID, `start/end`, or `build_run_id/percent` where applicable. Use `first-install` only for [interrupted installation recovery](SHUTDOWN.md#interrupted-first-installation) with `suspend`. Otherwise use the empty string. |
 | `resources` | Exact nonempty `RESOURCE_KEYS` and every populated `OPTIONAL_KEYS` value from [cloud_guard.py](../setup/cloud_guard.py), including project, region, environment, services, reporting targets, evidence paths and digests. Include the private staging metadata and the SHA-256 of each short-lived staging token as `user_sha256` and `invoker_sha256` for `staging-probe`. |
 | `issued_at`, `expires_at` | Timezone-aware ISO timestamps covering the current instant, at most 24 hours apart. Retire the record after the approved action. Stop at expiry or any failed gate. |
 | `currency`, `spend_cap_minor`, `stop_at_minor` | Three-letter currency matching the budget. Positive integer minor units with the stop threshold at or below the cap. Use zero for both amounts for the separately approved `suspend` and `cost-status` paths. Those two actions require no billing activation. |
@@ -167,7 +167,9 @@ reviewed release, project, resource inventory, operator and approval model,
 and checks active project access. If either profile field selects staging,
 both must be exactly `staging` and the staging prerequisites above apply.
 Correct an inconsistent staging pair and obtain fresh review before retrying.
-Keep billing disabled.
+Keep billing disabled. The staging-only `suspend first-install` decision must
+also bind `ALLOYDB_READ_POOL` and `ENABLE_ALLOYDB_READ_POOL` in `resources`.
+A normal suspension decision cannot authorize this target.
 
 Use [cloud_operations.sh](../setup/cloud_operations.sh) for billing-dependent actions during an approved live window. The wrapper requires `ENABLE_BILLABLE_OPERATIONS=true` and `BILLING_ACK=I_ACKNOWLEDGE_GCP_CHARGES`. It validates configuration and the operation record before billing and active-project lookups. Only after confirming the active project and billing status does the wrapper set `CLOUD_OPERATION_ACTIVE`, `CLOUD_APPROVED_PROJECT` and `CLOUD_APPROVED_ACTION`. It binds `CLOUD_OPERATION_TARGET` to the requested resource or stage when required. Shell and Python children recheck authorization. The two [emergency actions](SHUTDOWN.md) below have separate gates. The production cost profile requires regional AlloyDB, at least two vCPUs, configured notification channels and scheduled lifecycle automation disabled.
 
