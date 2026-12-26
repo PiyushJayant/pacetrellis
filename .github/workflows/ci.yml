@@ -133,6 +133,22 @@ jobs:
       - name: Audit development, runtime, setup and migration dependencies
         # The development requirements include all three deployment requirement sets.
         run: pip-audit --strict -r requirements-dev.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build, check, and audit frontend console
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run lint
+          npm run typecheck
+          npm test
+          npm audit --omit=dev --audit-level=high
+          npm run build
+          git diff --exit-code -- ../pacetrellis/console
       - name: Validate shell scripts and console JavaScript
         shell: bash
         run: |

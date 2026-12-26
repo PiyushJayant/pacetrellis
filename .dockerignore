@@ -30,6 +30,7 @@ offline-release-evidence.json
 .ruff_cache
 .adk
 cleanup
+frontend
 tests
 README.md
 SECURITY.md
