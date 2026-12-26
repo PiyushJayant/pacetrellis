@@ -127,3 +127,19 @@ absence. A lost session creation response still triggers cleanup of the
 run-specific URL. An explicit HTTP 409 conflict fails the smoke and preserves
 the pre-existing session. Unknown cleanup fails the run, retains the sanitized primary
 error and suppresses the success marker.
+
+## Frontend development
+
+The console UI source lives in `frontend/` (React 19, Vite, TypeScript) and builds into the three committed static files served by FastAPI (`pacetrellis/console/index.html`, `console.js`, and `console.css`):
+
+```bash
+npm --prefix frontend ci
+npm --prefix frontend run dev        # local Vite dev server
+npm --prefix frontend run lint       # ESLint (blocks dangerouslySetInnerHTML)
+npm --prefix frontend run typecheck  # strict TypeScript check
+npm --prefix frontend test       # Vitest unit tests
+npm --prefix frontend run build      # deterministic IIFE + single CSS output
+```
+
+Keep `pacetrellis/console/*` in sync with `frontend/` — [CI](../.github/workflows/ci.yml) rebuilds and fails on drift (`git diff --exit-code -- ../pacetrellis/console`). No inline scripts, inline styles, or external CDNs are permitted under the console CSP.
+

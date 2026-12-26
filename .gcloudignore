@@ -38,6 +38,7 @@ toolbox-*
 README.md
 .env.example
 cleanup/
+frontend/
 tests/
 .github/
 SECURITY.md

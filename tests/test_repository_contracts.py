@@ -33,8 +33,8 @@ def test_pacetrellis_entry_points_and_console_share_the_product_name():
     console = (package / "console" / "index.html").read_text(encoding="utf-8")
     assert "<title>Goals | PaceTrellis</title>" in console
     assert (ROOT / "README.md").read_text(encoding="utf-8").startswith("# PaceTrellis\n")
-    script = (package / "console" / "console.js").read_text(encoding="utf-8")
-    assert f"const appName = '{pacetrellis.__name__}';" in script
+    config_ts = (ROOT / "frontend" / "src" / "config.ts").read_text(encoding="utf-8")
+    assert f"export const APP_NAME = '{pacetrellis.__name__}';" in config_ts
 
 
 def test_toolbox_configuration_is_valid_and_parameterized():
