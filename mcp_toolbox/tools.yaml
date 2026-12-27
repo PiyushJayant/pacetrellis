@@ -60,14 +60,15 @@ tools:
           title, description, priority, due_date, due_at, tenant_id,
           created_by_subject_id, analytics_tenant_token, analytics_subject_token
         )
-        VALUES (
+        SELECT
           $1, $2, $3,
           COALESCE(
             NULLIF($4, '')::date,
             (NULLIF($5, '')::timestamptz AT TIME ZONE '${DEFAULT_TIMEZONE}')::date
           ),
           NULLIF($5, '')::timestamptz, $6::uuid, $7::uuid, $8, $9
-        )
+        WHERE (SELECT public.tenant_actor_role($6::uuid, $7::uuid))
+          IN ('owner', 'admin', 'member')
         RETURNING id, title, priority, status, due_date, due_at
       )
       SELECT id, title, priority, status,
@@ -263,11 +264,12 @@ tools:
         title, content, tags, embedding, tenant_id, created_by_subject_id,
         analytics_tenant_token, analytics_subject_token
       )
-      VALUES (
+      SELECT
         $1, $2, $3,
         google_ml.text_embedding('${EMBEDDING_MODEL}', $1 || ' ' || $2)::vector,
         $4::uuid, $5::uuid, $6, $7
-      )
+      WHERE (SELECT public.tenant_actor_role($4::uuid, $5::uuid))
+        IN ('owner', 'admin', 'member')
       RETURNING id, title, LEFT(content, 180) AS content_preview,
         CASE WHEN tags = '' THEN 'No tags' ELSE tags END AS tags;
 
@@ -434,7 +436,9 @@ tools:
           title, date, time, duration_minutes, description, tenant_id,
           created_by_subject_id, analytics_tenant_token, analytics_subject_token
         )
-        VALUES ($1, $2::date, $3::time, $4, $5, $6::uuid, $7::uuid, $8, $9)
+        SELECT $1, $2::date, $3::time, $4, $5, $6::uuid, $7::uuid, $8, $9
+        WHERE (SELECT public.tenant_actor_role($6::uuid, $7::uuid))
+          IN ('owner', 'admin', 'member')
         RETURNING id, title, date, time, duration_minutes
       )
       SELECT id, title, date::text AS date,

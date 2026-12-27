@@ -218,12 +218,13 @@ def _goal(row: dict) -> bool:
 
 
 def _approval(row: dict) -> bool:
-    if set(row) != {"approval_id", "operation", "ids", "status", "state", "expires_at"}:
+    keys = {"approval_id", "operation", "ids", "status", "state", "expires_at"}
+    if not (keys <= set(row) <= keys | {"targets"}):
         return False
     UUID(row["approval_id"])
     operation, ids = row["operation"], row["ids"]
     field = APPROVAL_TARGETS.get(operation)
-    return (
+    if not (
         field is not None and row["state"] == "pending"
         and datetime.fromisoformat(row["expires_at"]).tzinfo is not None
         and isinstance(ids, list) and 1 <= len(ids) <= 32
@@ -232,7 +233,24 @@ def _approval(row: dict) -> bool:
         and len(ids) == len(set(ids))
         and (row["status"] is None if operation in DESTRUCTIVE_TOOL_ID_ARGUMENT
              else row["status"] in TASK_STATES)
-    )
+    ):
+        return False
+    if "targets" in row and row["targets"] is not None:
+        targets = row["targets"]
+        if not isinstance(targets, list) or len(targets) != len(ids):
+            return False
+        for item, expected_id in zip(targets, ids, strict=True):
+            if (
+                not isinstance(item, dict)
+                or set(item) != {"id", "title", "kind"}
+                or type(item["id"]) is not int
+                or item["id"] != expected_id
+                or not (item["title"] is None
+                        or (isinstance(item["title"], str) and len(item["title"]) <= 180))
+                or item["kind"] not in {None, "task", "note", "event"}
+            ):
+                return False
+    return True
 
 
 def _watch(row: dict) -> bool:
