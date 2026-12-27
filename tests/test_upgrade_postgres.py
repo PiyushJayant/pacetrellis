@@ -150,7 +150,19 @@ def test_upgrade_from_merged_release_preserves_data_and_pending_actions(count, m
         assert datetime.fromisoformat(returned["expires_at"]) == datetime.fromisoformat(
             proposal["expires_at"]
         )
-        assert inbox == {"approvals": [dict(proposal, expires_at=returned["expires_at"])]}
+        assert inbox == {
+            "approvals": [
+                dict(
+                    proposal,
+                    expires_at=returned["expires_at"],
+                    targets=[{
+                        "id": task_id,
+                        "kind": "task",
+                        "title": scalar(db, "SELECT title FROM tasks WHERE id=%s", (task_id,)),
+                    }],
+                )
+            ]
+        }
         decision = decide(proposal)
         assert invoke(db, "approve", decision)["state"] == "approved"
         assert invoke(db, "approve", decision)["state"] == "approved"
