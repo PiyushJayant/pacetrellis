@@ -68,9 +68,19 @@ export function PlanPanel({ ctrl, goal }: { ctrl: ConsoleController; goal: GoalS
       </form>
       {plan && (
         <>
-          <p>
-            {plan.timezone} working hours {plan.work_hours}
-          </p>
+          <div className="between">
+            <p>
+              {plan.timezone} working hours {plan.work_hours}
+            </p>
+            <button
+              type="button"
+              className="plain link-btn"
+              disabled={disabled}
+              onClick={() => ctrl.openSection('settings', 'general')}
+            >
+              Change in Settings →
+            </button>
+          </div>
           {plan.blockers.map((issue, i) => {
             const reason =
               issue === 'insufficient_capacity'
@@ -95,7 +105,8 @@ export function PlanPanel({ ctrl, goal }: { ctrl: ConsoleController; goal: GoalS
             {plan.slots.map((slot) => (
               <li key={slot.task_id + '-' + slot.start}>
                 <small>
-                  {formatDate(slot.start, plan.timezone)} – {formatTime(slot.end, plan.timezone)}
+                  {formatDate(slot.start, plan.timezone)} – {formatTime(slot.end, plan.timezone)} (
+                  {plan.timezone})
                 </small>
                 <strong>{slot.title || 'Task ' + slot.task_id}</strong>
                 <button

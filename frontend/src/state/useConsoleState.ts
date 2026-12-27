@@ -8,7 +8,7 @@ import {
   isTrustedOrigin,
 } from '../lib/api';
 import { RequestError, SessionClosed } from '../lib/errors';
-import { formatTime } from '../lib/time';
+import { setClockPreference, formatTime } from '../lib/time';
 import type {
   Account,
   Approval,
@@ -16,13 +16,16 @@ import type {
   Booking,
   BookingsResponse,
   ChatTurn,
+  ClockFormat,
   Credentials,
   GoalSummary,
-  LegacyPage,
+  GoalTaskItem,
   OverviewResponse,
   Review,
   Role,
+  SettingsTab,
   StudyPlan,
+  UnzonedEventPage,
   WorkflowRun,
   WorkspaceTab,
 } from '../lib/types';
@@ -35,9 +38,9 @@ export interface ConfirmDialogState {
   alert: string;
 }
 
-export interface LegacyState {
+export interface TimeZoneFixesState {
   open: boolean;
-  page: LegacyPage | null;
+  page: UnzonedEventPage | null;
   beforeId: number | null;
 }
 
@@ -47,6 +50,13 @@ export interface PickerState {
   nextBeforeId: number | null;
   tasks: Array<{ task_id: number; title: string; status: string }>;
 }
+
+const SECTION_TITLES: Record<WorkspaceTab, string> = {
+  goals: 'Goals',
+  notes: 'Notes',
+  activity: 'Activity',
+  settings: 'Settings',
+};
 
 export function useConsoleState() {
   const trustedOrigin = isTrustedOrigin();
@@ -74,10 +84,18 @@ export function useConsoleState() {
   });
   const [reviews, setReviews] = useState<Map<string, Review>>(() => new Map());
   const [plans, setPlans] = useState<Map<string, StudyPlan>>(() => new Map());
+  const [goalTasks, setGoalTasksMap] = useState<Map<string, GoalTaskItem[]>>(() => new Map());
   const [workflowRuns, setWorkflowRuns] = useState<Map<string, WorkflowRun>>(() => new Map());
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('goals');
+  const [activeTab, setActiveTabState] = useState<WorkspaceTab>('goals');
+  const [settingsTab, setSettingsTabState] = useState<SettingsTab>('general');
+  const [preferredTimeZone, setPreferredTimeZoneState] = useState<string | null>(null);
+  const [clockFormat, setClockFormatState] = useState<ClockFormat | null>(null);
   const [role, setRole] = useState<Role | null>(null);
-  const [legacy, setLegacy] = useState<LegacyState>({ open: false, page: null, beforeId: null });
+  const [timeZoneFixes, setTimeZoneFixes] = useState<TimeZoneFixesState>({
+    open: false,
+    page: null,
+    beforeId: null,
+  });
   const [picker, setPicker] = useState<PickerState>({
     open: false,
     beforeId: null,
@@ -102,6 +120,7 @@ export function useConsoleState() {
   const keysRef = useRef<Map<string, string>>(new Map());
   const reviewsRef = useRef<Map<string, Review>>(new Map());
   const plansRef = useRef<Map<string, StudyPlan>>(new Map());
+  const refreshHandlersRef = useRef<Map<string, () => Promise<string | void>>>(new Map());
 
   const mainRef = useRef<HTMLElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
@@ -109,8 +128,8 @@ export function useConsoleState() {
   const detailRef = useRef<HTMLElement>(null);
   const inboxRef = useRef<HTMLDivElement>(null);
   const messageRef = useRef<HTMLTextAreaElement>(null);
-  const legacyRef = useRef<HTMLDivElement>(null);
-  const legacyToggleRef = useRef<HTMLButtonElement>(null);
+  const timeZoneFixesRef = useRef<HTMLDivElement>(null);
+  const timeZoneToggleRef = useRef<HTMLButtonElement>(null);
   const filterSelectRef = useRef<HTMLSelectElement>(null);
   const createDialogRef = useRef<HTMLDialogElement>(null);
   const decisionDialogRef = useRef<HTMLDialogElement>(null);
@@ -143,8 +162,8 @@ export function useConsoleState() {
     flushSync(() => setBusyState(value));
   }, []);
 
-  const closeLegacy = useCallback(() => {
-    flushSync(() => setLegacy({ open: false, page: null, beforeId: null }));
+  const closeTimeZoneFixes = useCallback(() => {
+    flushSync(() => setTimeZoneFixes({ open: false, page: null, beforeId: null }));
   }, []);
 
   const resetPicker = useCallback(() => {
@@ -152,6 +171,57 @@ export function useConsoleState() {
       setPicker({ open: false, beforeId: null, nextBeforeId: null, tasks: [] }),
     );
   }, []);
+
+  const openSection = useCallback((tab: WorkspaceTab, nextSettingsTab?: SettingsTab) => {
+    document.title = `${SECTION_TITLES[tab]} | PaceTrellis`;
+    flushSync(() => {
+      setActiveTabState(tab);
+      if (nextSettingsTab) setSettingsTabState(nextSettingsTab);
+      setNoticeText('');
+      setNoticeError(false);
+    });
+  }, []);
+
+  const setSettingsTab = useCallback((nextSettingsTab: SettingsTab) => {
+    flushSync(() => {
+      setSettingsTabState(nextSettingsTab);
+      setNoticeText('');
+      setNoticeError(false);
+    });
+  }, []);
+
+  const setClockFormat = useCallback((format: ClockFormat | null) => {
+    setClockPreference(format);
+    flushSync(() => setClockFormatState(format));
+  }, []);
+
+  const setPreferredTimeZone = useCallback((zone: string | null) => {
+    flushSync(() => setPreferredTimeZoneState(zone));
+  }, []);
+
+  const setGoalTasks = useCallback((goalId: string, tasks: GoalTaskItem[]) => {
+    flushSync(() =>
+      setGoalTasksMap((prev) => {
+        const next = new Map(prev);
+        next.set(goalId, tasks);
+        return next;
+      }),
+    );
+  }, []);
+
+  const registerRefreshHandler = useCallback(
+    (key: string, handler: (() => Promise<string | void>) | null) => {
+      if (handler) refreshHandlersRef.current.set(key, handler);
+      else refreshHandlersRef.current.delete(key);
+    },
+    [],
+  );
+
+  const getActiveRefreshHandler = useCallback((): (() => Promise<string | void>) | undefined => {
+    if (activeTab === 'goals') return undefined;
+    const key = activeTab === 'settings' ? `settings:${settingsTab}` : activeTab;
+    return refreshHandlersRef.current.get(key);
+  }, [activeTab, settingsTab]);
 
   const clear = useCallback(
     (message = '') => {
@@ -171,6 +241,9 @@ export function useConsoleState() {
       keysRef.current.clear();
       reviewsRef.current = new Map();
       plansRef.current = new Map();
+      refreshHandlersRef.current.clear();
+      setClockPreference(null);
+      document.title = 'Goals | PaceTrellis';
       createDialogRef.current?.close();
       decisionDialogRef.current?.close();
       document.querySelectorAll('form').forEach((form) => form.reset());
@@ -193,10 +266,14 @@ export function useConsoleState() {
         setConfirmState({ title: '', description: '', label: '', alert: '' });
         setReviews(new Map());
         setPlans(new Map());
+        setGoalTasksMap(new Map());
         setWorkflowRuns(new Map());
-        setActiveTab('goals');
+        setActiveTabState('goals');
+        setSettingsTabState('general');
+        setPreferredTimeZoneState(null);
+        setClockFormatState(null);
         setRole(null);
-        setLegacy({ open: false, page: null, beforeId: null });
+        setTimeZoneFixes({ open: false, page: null, beforeId: null });
         setPicker({ open: false, beforeId: null, nextBeforeId: null, tasks: [] });
         setNoticeText(message);
         setNoticeError(Boolean(message));
@@ -325,7 +402,7 @@ export function useConsoleState() {
     plansRef.current = new Map();
     reviewsRef.current = new Map();
     flushSync(() => {
-      setLegacy({ open: false, page: null, beforeId: null });
+      setTimeZoneFixes({ open: false, page: null, beforeId: null });
       setBookings([]);
       setApprovals([]);
       setReviews(new Map());
@@ -476,6 +553,10 @@ export function useConsoleState() {
   }, [clear]);
 
   useEffect(() => {
+    document.title = `${SECTION_TITLES[activeTab]} | PaceTrellis`;
+  }, [activeTab]);
+
+  useEffect(() => {
     if (!trustedOrigin) {
       notice('Open the secure HTTPS address to sign in.', true);
     }
@@ -524,6 +605,8 @@ export function useConsoleState() {
     plans,
     setPlan,
     deletePlan,
+    goalTasks,
+    setGoalTasks,
     workflowRuns,
     setWorkflowRun: (run: WorkflowRun) =>
       flushSync(() =>
@@ -534,10 +617,18 @@ export function useConsoleState() {
         }),
       ),
     activeTab,
-    setActiveTab: (tab: WorkspaceTab) => flushSync(() => setActiveTab(tab)),
+    settingsTab,
+    openSection,
+    setSettingsTab,
+    preferredTimeZone,
+    setPreferredTimeZone,
+    clockFormat,
+    setClockFormat,
+    registerRefreshHandler,
+    getActiveRefreshHandler,
     role,
-    legacy,
-    setLegacy: (value: LegacyState) => flushSync(() => setLegacy(value)),
+    timeZoneFixes,
+    setTimeZoneFixes: (value: TimeZoneFixesState) => flushSync(() => setTimeZoneFixes(value)),
     picker,
     setPicker: (value: PickerState) => flushSync(() => setPicker(value)),
     resetEpoch,
@@ -551,7 +642,7 @@ export function useConsoleState() {
     submitDecision,
     refresh,
     confirmChange,
-    closeLegacy,
+    closeTimeZoneFixes,
     resetPicker,
     refs: {
       mainRef,
@@ -560,8 +651,8 @@ export function useConsoleState() {
       detailRef,
       inboxRef,
       messageRef,
-      legacyRef,
-      legacyToggleRef,
+      timeZoneFixesRef,
+      timeZoneToggleRef,
       filterSelectRef,
       createDialogRef,
       decisionDialogRef,

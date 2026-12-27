@@ -1,8 +1,34 @@
 import { useState } from 'react';
-import type { GoalSummary, SkillTemplate, SkillsResponse, WorkflowRun } from '../lib/types';
+import type {
+  GoalSummary,
+  SkillName,
+  SkillTemplate,
+  SkillsResponse,
+  WorkflowRun,
+  WorkflowStep,
+} from '../lib/types';
 import { pathId } from '../lib/validators';
 import { validSkillTemplate, validWorkflowRun } from '../lib/workspaceValidators';
 import type { ConsoleController } from '../state/useConsoleState';
+
+const TEMPLATE_LABELS: Record<SkillName, string> = {
+  'learning-sequence/v1': 'Sequential order',
+  'parallel-review/v1': 'Pairwise review',
+};
+
+function runStateClass(state: WorkflowRun['state']): string {
+  if (state === 'failed') return 'state badge-danger';
+  if (state === 'paused') return 'state badge-warn';
+  if (state === 'cancelled') return 'state badge-muted';
+  return 'state';
+}
+
+function stepStateClass(state: WorkflowStep['state']): string {
+  if (state === 'failed') return 'badge badge-danger';
+  if (state === 'waiting') return 'badge badge-warn';
+  if (state === 'completed' || state === 'running') return 'badge';
+  return 'badge badge-muted';
+}
 
 export function WorkflowPanel({ ctrl, goal }: { ctrl: ConsoleController; goal: GoalSummary }) {
   const disabled = ctrl.busy || !ctrl.trustedOrigin;
@@ -19,9 +45,9 @@ export function WorkflowPanel({ ctrl, goal }: { ctrl: ConsoleController; goal: G
         ) : (
           <div className="panel-stack">
             <div className="between">
-              <span className="state">{run.state}</span>
+              <span className={runStateClass(run.state)}>{run.state}</span>
               <small>
-                v{run.version}
+                Revision {run.version}
                 {run.batches_used !== undefined ? ` · ${run.batches_used} batches` : ''}
                 {run.retries !== undefined ? ` · ${run.retries} retries` : ''}
               </small>
@@ -31,8 +57,16 @@ export function WorkflowPanel({ ctrl, goal }: { ctrl: ConsoleController; goal: G
               {run.steps.map((step) => (
                 <li key={step.task_id} className="data-item">
                   <div className="between">
-                    <strong>Task #{step.task_id}</strong>
-                    <span className="badge">{step.state ?? 'queued'}</span>
+                    <strong>
+                      {step.title ? (
+                        <>
+                          <bdi>{step.title}</bdi> · Task #{step.task_id}
+                        </>
+                      ) : (
+                        `Task #${step.task_id}`
+                      )}
+                    </strong>
+                    <span className={stepStateClass(step.state)}>{step.state ?? 'queued'}</span>
                   </div>
                   <small>
                     {step.depends_on.length
@@ -72,7 +106,7 @@ export function WorkflowPanel({ ctrl, goal }: { ctrl: ConsoleController; goal: G
               onClick={() =>
                 ctrl.confirmChange(
                   'Retry workflow?',
-                  `Retry failed workflow run v${run.version} for "${goal.outcome}".`,
+                  `Retry failed workflow run (revision ${run.version}) for "${goal.outcome}".`,
                   'Retry workflow',
                   async () => {
                     const updated = await ctrl.api<WorkflowRun>(
@@ -106,43 +140,46 @@ export function WorkflowPanel({ ctrl, goal }: { ctrl: ConsoleController; goal: G
         <p>No workflow templates are available right now.</p>
       ) : (
         <ul className="data-list" aria-label="Workflow templates">
-          {templates.map((tpl) => (
-            <li key={tpl.skill} className="data-item">
-              <div className="between">
-                <strong>{tpl.skill}</strong>
-                <button
-                  type="button"
-                  disabled={disabled}
-                  onClick={() =>
-                    ctrl.confirmChange(
-                      `Launch ${tpl.skill}?`,
-                      `${tpl.description} Goal: ${goal.outcome}`,
-                      'Launch template',
-                      async () => {
-                        const launched = await ctrl.api<WorkflowRun>(
-                          'skills/launch',
-                          { skill: tpl.skill, goal_id: goal.goal_id },
-                          true,
-                          (res) =>
-                            validWorkflowRun(res) &&
-                            res.goal_id === goal.goal_id &&
-                            res.skill === tpl.skill,
-                          201,
-                        );
-                        ctrl.setWorkflowRun(launched);
-                        ctrl.refs.decisionDialogRef.current?.close();
-                        await ctrl.refresh(goal.goal_id);
-                        return `Launched ${tpl.skill}.`;
-                      },
-                    )
-                  }
-                >
-                  Launch
-                </button>
-              </div>
-              <small>{tpl.description}</small>
-            </li>
-          ))}
+          {templates.map((tpl) => {
+            const label = TEMPLATE_LABELS[tpl.skill];
+            return (
+              <li key={tpl.skill} className="data-item">
+                <div className="between">
+                  <strong>{label}</strong>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() =>
+                      ctrl.confirmChange(
+                        `Launch ${label}?`,
+                        `${tpl.description} Goal: ${goal.outcome}`,
+                        'Launch template',
+                        async () => {
+                          const launched = await ctrl.api<WorkflowRun>(
+                            'skills/launch',
+                            { skill: tpl.skill, goal_id: goal.goal_id },
+                            true,
+                            (res) =>
+                              validWorkflowRun(res) &&
+                              res.goal_id === goal.goal_id &&
+                              res.skill === tpl.skill,
+                            201,
+                          );
+                          ctrl.setWorkflowRun(launched);
+                          ctrl.refs.decisionDialogRef.current?.close();
+                          await ctrl.refresh(goal.goal_id);
+                          return `Launched ${label}.`;
+                        },
+                      )
+                    }
+                  >
+                    Launch
+                  </button>
+                </div>
+                <small>{tpl.description}</small>
+              </li>
+            );
+          })}
         </ul>
       )}
       <div className="row">

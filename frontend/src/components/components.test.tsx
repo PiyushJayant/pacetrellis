@@ -84,7 +84,7 @@ function makeCtrl(overrides: Partial<ConsoleController> = {}): ConsoleController
     busy: false,
     goals: [makeGoal()],
     selected: GOAL_ID,
-    setSelected: vi.fn(),
+    setSelectedSync: vi.fn(),
     filter: 'all',
     applyFilter: vi.fn(),
     approvals: [],
@@ -109,13 +109,23 @@ function makeCtrl(overrides: Partial<ConsoleController> = {}): ConsoleController
     plans: new Map(),
     setPlan: vi.fn(),
     deletePlan: vi.fn(),
+    goalTasks: new Map(),
+    setGoalTasks: vi.fn(),
     workflowRuns: new Map(),
     setWorkflowRun: vi.fn(),
     activeTab: 'goals',
-    setActiveTab: vi.fn(),
+    settingsTab: 'general',
+    openSection: vi.fn(),
+    setSettingsTab: vi.fn(),
+    preferredTimeZone: null,
+    setPreferredTimeZone: vi.fn(),
+    clockFormat: null,
+    setClockFormat: vi.fn(),
+    registerRefreshHandler: vi.fn(),
+    getActiveRefreshHandler: vi.fn(() => undefined),
     role: 'member',
-    legacy: { open: false, page: null, beforeId: null },
-    setLegacy: vi.fn(),
+    timeZoneFixes: { open: false, page: null, beforeId: null },
+    setTimeZoneFixes: vi.fn(),
     picker: { open: false, beforeId: null, nextBeforeId: null, tasks: [] },
     setPicker: vi.fn(),
     resetEpoch: 0,
@@ -131,7 +141,7 @@ function makeCtrl(overrides: Partial<ConsoleController> = {}): ConsoleController
     submitDecision: vi.fn(async () => ({})),
     refresh: vi.fn(async () => {}),
     confirmChange: vi.fn(),
-    closeLegacy: vi.fn(),
+    closeTimeZoneFixes: vi.fn(),
     resetPicker: vi.fn(),
     refs: {
       mainRef: createRef<HTMLElement>(),
@@ -140,8 +150,8 @@ function makeCtrl(overrides: Partial<ConsoleController> = {}): ConsoleController
       detailRef: createRef<HTMLElement>(),
       inboxRef: createRef<HTMLDivElement>(),
       messageRef: createRef<HTMLTextAreaElement>(),
-      legacyRef: createRef<HTMLDivElement>(),
-      legacyToggleRef: createRef<HTMLButtonElement>(),
+      timeZoneFixesRef: createRef<HTMLDivElement>(),
+      timeZoneToggleRef: createRef<HTMLButtonElement>(),
       filterSelectRef: createRef<HTMLSelectElement>(),
       createDialogRef: createRef<HTMLDialogElement>(),
       decisionDialogRef: createRef<HTMLDialogElement>(),
@@ -219,6 +229,64 @@ describe('ApprovalsInbox', () => {
     rerender(<ApprovalsInbox ctrl={makeCtrl({ inboxCleared: true })} />);
     expect(screen.getByText('Refresh to check for pending changes.')).toBeInTheDocument();
   });
+
+  it('groups bookings, task updates, and destructive deletions with resolved target titles', async () => {
+    const confirmChange = vi.fn();
+    const openSection = vi.fn();
+    const submitDecision = vi.fn(async () => ({
+      approval_id: '22222222-2222-4222-8222-222222222221',
+      state: 'approved',
+      operation: 'delete_task',
+      ids: [7],
+      status: null,
+      expires_at: '2030-03-04T10:05:00Z',
+    }));
+    const ctrl = makeCtrl({
+      bookings: [makeBooking()],
+      approvals: [
+        {
+          approval_id: '22222222-2222-4222-8222-222222222222',
+          state: 'pending',
+          operation: 'update_task_status',
+          ids: [5],
+          status: 'done',
+          expires_at: '2030-03-04T10:05:00Z',
+          targets: [{ id: 5, title: 'Read chapter 5', kind: 'task' }],
+        },
+        {
+          approval_id: '22222222-2222-4222-8222-222222222221',
+          state: 'pending',
+          operation: 'delete_task',
+          ids: [7],
+          status: null,
+          expires_at: '2030-03-04T10:05:00Z',
+          targets: [{ id: 7, title: 'Old scratch task', kind: 'task' }],
+        },
+      ],
+      confirmChange,
+      openSection,
+      submitDecision: submitDecision as unknown as ConsoleController['submitDecision'],
+    });
+    render(<ApprovalsInbox ctrl={ctrl} />);
+    expect(screen.getByRole('group', { name: 'Calendar bookings' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Task updates' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Destructive deletions' })).toBeInTheDocument();
+    expect(screen.getByText('Task #5: Read chapter 5')).toBeInTheDocument();
+    expect(screen.getByText('Task #7: Old scratch task')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    expect(confirmChange).toHaveBeenCalledOnce();
+    await confirmChange.mock.calls[0][3]();
+    expect(submitDecision).toHaveBeenCalledWith(
+      'approvals/22222222-2222-4222-8222-222222222221/approve',
+      { confirmation: 'APPROVE' },
+      true,
+      expect.any(Function),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fix missing event time zones →' }));
+    expect(openSection).toHaveBeenCalledWith('settings', 'calendar');
+  });
 });
 
 describe('ChatPanel', () => {
@@ -271,7 +339,7 @@ describe('NewGoalDialog', () => {
     dialog.showModal();
     const footer = container.querySelector('.dialog-footer');
     expect(footer).toBeInTheDocument();
-    expect(footer).toContainElement(screen.getByRole('button', { name: 'Back' }));
+    expect(footer).toContainElement(screen.getByRole('button', { name: 'Cancel' }));
     expect(footer).toContainElement(screen.getByRole('button', { name: 'Create goal' }));
 
     const outcome = container.querySelector('#outcome') as HTMLTextAreaElement;

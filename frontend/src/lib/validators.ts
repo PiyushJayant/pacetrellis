@@ -7,8 +7,8 @@ import type {
   BookingState,
   GoalReceipt,
   GoalState,
-  LegacyEvent,
   StudyPlan,
+  UnzonedEvent,
 } from './types';
 
 export const pathId = (id: string | number): string => encodeURIComponent(String(id));
@@ -130,6 +130,24 @@ export function validApproval(a: unknown, state: ApprovalState): a is Approval {
   ) {
     return false;
   }
+  if (item.targets !== undefined) {
+    if (
+      !Array.isArray(item.targets) ||
+      item.targets.length !== item.ids.length ||
+      !item.targets.every(
+        (t, i) =>
+          t &&
+          typeof t === 'object' &&
+          t.id === item.ids![i] &&
+          (t.title === undefined || t.title === null || typeof t.title === 'string') &&
+          (t.kind === undefined ||
+            t.kind === null ||
+            ['task', 'note', 'event'].includes(String(t.kind))),
+      )
+    ) {
+      return false;
+    }
+  }
   if (item.operation.startsWith('delete_')) {
     return item.status === null && (item.operation.endsWith('s') || item.ids.length === 1);
   }
@@ -187,14 +205,16 @@ export function validStudyPlan(
   );
 }
 
-export function validLegacyPage(page: unknown): page is { events: LegacyEvent[]; next_before_id: number | null } {
+export function validUnzonedEventPage(
+  page: unknown,
+): page is { events: UnzonedEvent[]; next_before_id: number | null } {
   if (!page || typeof page !== 'object') return false;
   const p = page as { events?: unknown; next_before_id?: unknown };
   return (
     Array.isArray(p.events) &&
     p.events.length <= 20 &&
     p.events.every(
-      (entry: Partial<LegacyEvent>) =>
+      (entry: Partial<UnzonedEvent>) =>
         validId(entry?.event_id) &&
         validId(entry.version) &&
         validId(entry.duration_minutes) &&

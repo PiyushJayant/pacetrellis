@@ -234,6 +234,12 @@ export function NewGoalDialog({ ctrl }: { ctrl: ConsoleController }) {
           <label htmlFor="deadline">
             Deadline in your browser time zone (<span id="deadline-zone">{ctrl.deadlineZone}</span>)
           </label>
+          {ctrl.preferredTimeZone && ctrl.deadlineZone && ctrl.preferredTimeZone !== ctrl.deadlineZone && (
+            <small className="warning">
+              Your saved preference is {ctrl.preferredTimeZone}. Deadlines entered here use{' '}
+              {ctrl.deadlineZone}.
+            </small>
+          )}
           <input id="deadline" name="deadline" type="datetime-local" required disabled={disabled} />
           <label htmlFor="checks">Maximum checks</label>
           <input
@@ -256,7 +262,7 @@ export function NewGoalDialog({ ctrl }: { ctrl: ConsoleController }) {
             disabled={disabled}
             onClick={() => ctrl.refs.createDialogRef.current?.close()}
           >
-            Back
+            Cancel
           </button>
           <button type="submit" className="primary" disabled={disabled}>
             Create goal

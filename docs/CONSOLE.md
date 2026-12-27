@@ -18,18 +18,35 @@ describes sign-in, invitations and the separate service and user credentials.
 3. Launch the goal and review remaining tasks and calendar conflicts.
    A study preview leaves the calendar unchanged. It checks at most 30 local
    dates and stops at the deadline. A capacity warning applies only until
-   the displayed cutoff. If a calendar needs confirmation, select **Review
-   missing time zones** in Approvals before running the preview again.
+   the displayed cutoff. If a calendar needs confirmation, open **Settings →
+   Calendar time zones** (or follow the link from Approvals) and select
+   **Review missing time zones** before running the preview again.
    Check the proposed time,
    duration and zone, then find the matching pending proposal in the inbox.
 4. Inspect each proposal before deciding. Confirm only the displayed slot,
-   task IDs and status. For legacy events, supply the timezone and UTC offset
-   and confirm the exact version. If another tab has already acted, refresh
-   the inbox. Never approve a substituted or malformed pending item.
+   task IDs and status. For events missing a time zone, supply the timezone
+   and UTC offset and confirm the exact revision. If another tab has already
+   acted, refresh the inbox. Never approve a substituted or malformed pending
+   item.
 5. Review the final answer after streaming completes. An interruption or
    invalid answer can follow a committed action. Check the current state
    before retrying. The console retains the key for an unverified operation
    during the session. Keep the same payload and key for that retry.
+
+Workspace navigation is organized into four sections:
+
+- **Goals** — Assistant chat, goal rail, goal details (with lazy **Load tasks**
+  via `GET /api/console/goals/{goal_id}/tasks`), workflow runs/templates,
+  progress review, study schedule preview, and risk-grouped approvals inbox.
+- **Notes** — Keyword/semantic search with collapsible search options and a
+  read-only note viewer backed by `GET /api/console/notes/{note_id}`.
+- **Activity** — Delivered task and calendar notifications with a link to
+  notification rules.
+- **Settings** — Sub-sections for **General** (time zone, language, clock
+  format, work hours), **Notifications** (watch subscriptions and quiet hours),
+  **Calendar time zones** (lazy review of unzoned events), **Privacy**
+  (self-service erasure requests), and role-gated **Admin** (members, pending
+  invitations via `GET /api/tenant/invitations`, and tenant erasure requests).
 
 See [workflow recovery](PERSISTENT_TASKS.md), [consent and scheduling](PERSISTENT_RUNTIME.md)
 and [reporting](REPORTING.md) for the underlying API contracts.
@@ -64,7 +81,7 @@ Use a synthetic member, a fake identity provider and local browser and API fixtu
 - Numeric IDs and positive versions must be integers from 1 to
   9,007,199,254,740,991 so browsers can return them exactly.
 - The task picker reads 20 open tasks per page from `GET /api/console/tasks`
-  with `before_id`. Legacy events load only on explicit review.
+  with `before_id`. Events missing time zones load only on explicit review.
 - The browser keeps tokens in page memory. Within 30 seconds of expiry,
   the next request first calls `POST /auth/refresh` and checks tenant and
   subject. A rejected identity or sign-out clears the workspace. An aborted

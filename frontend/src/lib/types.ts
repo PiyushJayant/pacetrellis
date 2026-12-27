@@ -85,6 +85,12 @@ export interface BookingsResponse {
   bookings: Booking[];
 }
 
+export interface TargetSummary {
+  id: number;
+  title?: string | null;
+  kind?: 'task' | 'note' | 'event' | null;
+}
+
 export interface Approval {
   approval_id: string;
   state: ApprovalState;
@@ -92,10 +98,30 @@ export interface Approval {
   ids: number[];
   status: TaskStatusValue | null;
   expires_at: string;
+  targets?: TargetSummary[];
 }
 
 export interface ApprovalsResponse {
   approvals: Approval[];
+}
+
+export interface GoalTaskItem {
+  task_id: number;
+  title: string | null;
+  status: 'pending' | 'in_progress' | 'done' | 'missing';
+}
+
+export interface GoalTasksResponse {
+  goal_id: string;
+  tasks: GoalTaskItem[];
+}
+
+export interface NoteDetail {
+  note_id: number;
+  title: string;
+  content: string;
+  tags: string;
+  created_at: string;
 }
 
 export interface Review {
@@ -128,7 +154,7 @@ export interface StudyPlan {
   slots: PlanSlot[];
 }
 
-export interface LegacyEvent {
+export interface UnzonedEvent {
   event_id: number;
   version: number;
   title: string;
@@ -136,8 +162,8 @@ export interface LegacyEvent {
   wall_time: string;
 }
 
-export interface LegacyPage {
-  events: LegacyEvent[];
+export interface UnzonedEventPage {
+  events: UnzonedEvent[];
   next_before_id: number | null;
 }
 
@@ -159,7 +185,9 @@ export interface ChatTurn {
   reply: string;
 }
 
-export type WorkspaceTab = 'goals' | 'activity' | 'search' | 'preferences' | 'privacy' | 'team';
+export type WorkspaceTab = 'goals' | 'notes' | 'activity' | 'settings';
+export type SettingsTab = 'general' | 'notifications' | 'calendar' | 'privacy' | 'admin';
+export type ClockFormat = '12h' | '24h';
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 export type WatchSource = 'task' | 'calendar';
@@ -234,6 +262,7 @@ export interface SkillsResponse {
 export interface WorkflowStep {
   task_id: number;
   depends_on: number[];
+  title?: string | null;
   position?: number;
   state?: 'pending' | 'running' | 'waiting' | 'completed' | 'failed' | 'cancelled';
   attempts?: number;
@@ -273,6 +302,19 @@ export interface IssuedInvitation {
   invitation_id: string;
   expires_at: string;
   role: Role;
+}
+
+export interface PendingInvitation {
+  invitation_id: string;
+  target: string;
+  role: Role;
+  actor: string;
+  created_at: string;
+  expires_at: string;
+}
+
+export interface InvitationsResponse {
+  invitations: PendingInvitation[];
 }
 
 export interface ErasureRequestRecord {

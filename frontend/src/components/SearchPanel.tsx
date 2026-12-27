@@ -1,28 +1,19 @@
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { formatDate } from '../lib/time';
-import type { SearchMatch, SearchResponse } from '../lib/types';
-import { validSearchMatch } from '../lib/workspaceValidators';
+import type { NoteDetail, SearchMatch, SearchResponse } from '../lib/types';
+import { pathId } from '../lib/validators';
+import { validNoteDetail, validSearchMatch } from '../lib/workspaceValidators';
 import type { ConsoleController } from '../state/useConsoleState';
 
 export function SearchPanel({ ctrl }: { ctrl: ConsoleController }) {
   const disabled = ctrl.busy || !ctrl.trustedOrigin;
   const [matches, setMatches] = useState<SearchMatch[] | null>(null);
+  const [selectedNote, setSelectedNote] = useState<NoteDetail | null>(null);
+  const lastSearchRef = useRef<{ query: string; limit: number; semantic: boolean } | null>(null);
+  const noteDialogRef = useRef<HTMLDialogElement>(null);
 
-  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const query = String(form.get('query') ?? '').trim();
-    const limit = Number(form.get('limit') ?? 5);
-    const semantic = form.get('semantic') === 'on';
-    if (!query || query.length > 256) {
-      ctrl.notice('Enter a search query between 1 and 256 characters.', true);
-      return;
-    }
-    if (!Number.isInteger(limit) || limit < 1 || limit > 10) {
-      ctrl.notice('Result limit must be between 1 and 10.', true);
-      return;
-    }
-    void ctrl.action(async () => {
+  const runSearch = useCallback(
+    async (query: string, limit: number, semantic: boolean) => {
       const response = await ctrl.api<SearchResponse>(
         'context/search',
         { query, limit, semantic },
@@ -40,53 +31,104 @@ export function SearchPanel({ ctrl }: { ctrl: ConsoleController }) {
               : undefined,
         },
       );
+      lastSearchRef.current = { query, limit, semantic };
       setMatches(response.matches);
       return response.matches.length
         ? `Found ${response.matches.length} matching note${response.matches.length === 1 ? '' : 's'}.`
         : 'No matching notes found.';
+    },
+    [ctrl],
+  );
+
+  useEffect(() => {
+    ctrl.registerRefreshHandler('notes', async () => {
+      const last = lastSearchRef.current;
+      if (!last) return 'Enter a search query to find notes.';
+      return runSearch(last.query, last.limit, last.semantic);
+    });
+    return () => ctrl.registerRefreshHandler('notes', null);
+  }, [ctrl, runSearch]);
+
+  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const query = String(form.get('query') ?? '').trim();
+    const limit = Number(form.get('limit') ?? 5);
+    const semantic = form.get('semantic') === 'on';
+    if (!query || query.length > 256) {
+      ctrl.notice('Enter a search query between 1 and 256 characters.', true);
+      return;
+    }
+    if (!Number.isInteger(limit) || limit < 1 || limit > 10) {
+      ctrl.notice('Result limit must be between 1 and 10.', true);
+      return;
+    }
+    void ctrl.action(() => runSearch(query, limit, semantic));
+  };
+
+  const openNote = (noteId: number) => {
+    void ctrl.action(async () => {
+      const detail = await ctrl.api<NoteDetail>(
+        'console/notes/' + pathId(noteId),
+        undefined,
+        false,
+        (res) => validNoteDetail(res) && res.note_id === noteId,
+      );
+      setSelectedNote(detail);
+      noteDialogRef.current?.showModal();
     });
   };
 
+  const tagList = selectedNote?.tags
+    ? selectedNote.tags
+        .split(',')
+        .map((tag) => tag.trim())
+        .filter(Boolean)
+    : [];
+
   return (
     <section className="panel" aria-labelledby="search-heading">
-      <h2 id="search-heading">Search notes</h2>
-      <p>Find matching excerpts across your saved notes without starting a chat turn.</p>
+      <h2 id="search-heading">Notes</h2>
+      <p>Search your saved notes and open any match to inspect its full content.</p>
       <form className="subcard" onSubmit={onSubmit}>
-        <label htmlFor="search-query">Query</label>
-        <input
-          id="search-query"
-          name="query"
-          maxLength={256}
-          placeholder="Search terms…"
-          required
-          disabled={disabled}
-        />
-        <div className="settings">
-          <div>
-            <label htmlFor="search-limit">Max results</label>
-            <input
-              id="search-limit"
-              name="limit"
-              type="number"
-              min={1}
-              max={10}
-              defaultValue={5}
-              required
-              disabled={disabled}
-            />
-          </div>
-          <div className="checkbox-slot">
-            <label className="check-row" htmlFor="search-semantic">
-              <input id="search-semantic" name="semantic" type="checkbox" disabled={disabled} />
-              Include semantic search
-            </label>
-          </div>
-        </div>
-        <div className="row">
+        <label htmlFor="search-query">Search notes</label>
+        <div className="inline-controls">
+          <input
+            id="search-query"
+            name="query"
+            maxLength={256}
+            placeholder="Search terms…"
+            required
+            disabled={disabled}
+          />
           <button type="submit" className="primary" disabled={disabled}>
             Search
           </button>
         </div>
+        <details className="disclosure">
+          <summary>Search options</summary>
+          <div className="settings">
+            <div>
+              <label htmlFor="search-limit">Max results</label>
+              <input
+                id="search-limit"
+                name="limit"
+                type="number"
+                min={1}
+                max={10}
+                defaultValue={5}
+                required
+                disabled={disabled}
+              />
+            </div>
+            <div className="checkbox-slot">
+              <label className="check-row" htmlFor="search-semantic">
+                <input id="search-semantic" name="semantic" type="checkbox" disabled={disabled} />
+                Include semantic search
+              </label>
+            </div>
+          </div>
+        </details>
       </form>
       {matches &&
         (!matches.length ? (
@@ -102,13 +144,53 @@ export function SearchPanel({ ctrl }: { ctrl: ConsoleController }) {
                   </span>
                 </div>
                 <p className="excerpt">{match.excerpt}</p>
-                <small>
-                  Note #{match.note_id} · {formatDate(match.created_at)}
-                </small>
+                <div className="between">
+                  <small>
+                    Note #{match.note_id} · {formatDate(match.created_at)}
+                  </small>
+                  <button type="button" disabled={disabled} onClick={() => openNote(match.note_id)}>
+                    Open note
+                  </button>
+                </div>
               </li>
             ))}
           </ul>
         ))}
+      <dialog
+        ref={noteDialogRef}
+        className="note-dialog"
+        aria-labelledby="note-dialog-title"
+        onClose={() => setSelectedNote(null)}
+      >
+        {selectedNote && (
+          <>
+            <h2 id="note-dialog-title">{selectedNote.title}</h2>
+            <small>
+              Note #{selectedNote.note_id} · Created {formatDate(selectedNote.created_at)}
+            </small>
+            {tagList.length > 0 && (
+              <div className="row tag-list" aria-label="Note tags">
+                {tagList.map((tag) => (
+                  <span key={tag} className="badge badge-muted">
+                    {tag}
+                  </span>
+                ))}
+              </div>
+            )}
+            <p className="note-body">{selectedNote.content}</p>
+            <div className="row">
+              <button
+                type="button"
+                className="primary"
+                autoFocus
+                onClick={() => noteDialogRef.current?.close()}
+              >
+                Close
+              </button>
+            </div>
+          </>
+        )}
+      </dialog>
     </section>
   );
 }

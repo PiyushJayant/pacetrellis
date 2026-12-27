@@ -2,6 +2,15 @@ import type { ConsoleController } from '../state/useConsoleState';
 
 export function Header({ ctrl }: { ctrl: ConsoleController }) {
   const controlDisabled = ctrl.busy || !ctrl.trustedOrigin;
+  const refreshLabel =
+    ctrl.activeTab === 'goals'
+      ? 'Refresh goals and approvals'
+      : ctrl.activeTab === 'notes'
+        ? 'Refresh notes'
+        : ctrl.activeTab === 'activity'
+          ? 'Refresh activity'
+          : 'Refresh settings';
+
   return (
     <header>
       <div className="brand">
@@ -17,10 +26,17 @@ export function Header({ ctrl }: { ctrl: ConsoleController }) {
         <button
           id="refresh"
           type="button"
+          title={refreshLabel}
+          aria-label={refreshLabel}
           disabled={controlDisabled}
           onClick={() =>
             void ctrl.action(async () => {
-              ctrl.closeLegacy();
+              const handler = ctrl.getActiveRefreshHandler();
+              if (handler) {
+                const msg = await handler();
+                return msg || 'Section refreshed.';
+              }
+              ctrl.closeTimeZoneFixes();
               ctrl.clearCompletedReviews();
               await ctrl.refresh();
               return 'Workspace refreshed.';
