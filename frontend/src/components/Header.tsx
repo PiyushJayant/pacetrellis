@@ -1,4 +1,5 @@
 import type { ConsoleController } from '../state/useConsoleState';
+import { LogOutIcon, RefreshIcon, SettingsIcon, UserIcon } from './Icons';
 
 export function Header({ ctrl }: { ctrl: ConsoleController }) {
   const controlDisabled = ctrl.busy || !ctrl.trustedOrigin;
@@ -10,6 +11,8 @@ export function Header({ ctrl }: { ctrl: ConsoleController }) {
         : ctrl.activeTab === 'activity'
           ? 'Refresh activity'
           : 'Refresh settings';
+  const roleLabel = ctrl.role ? ctrl.role[0].toUpperCase() + ctrl.role.slice(1) : 'Account';
+  const inSettings = ctrl.activeTab === 'settings';
 
   return (
     <header>
@@ -21,11 +24,12 @@ export function Header({ ctrl }: { ctrl: ConsoleController }) {
         </svg>
         PaceTrellis
       </div>
-      <div id="account" className="row" hidden={!ctrl.signedIn}>
+      <div id="account" className="row header-controls" hidden={!ctrl.signedIn}>
         <span id="updated">{ctrl.updatedLabel}</span>
         <button
           id="refresh"
           type="button"
+          className="icon-btn"
           title={refreshLabel}
           aria-label={refreshLabel}
           disabled={controlDisabled}
@@ -43,10 +47,37 @@ export function Header({ ctrl }: { ctrl: ConsoleController }) {
             })
           }
         >
-          Refresh
+          <RefreshIcon />
+          <span className="btn-label-sm">Refresh</span>
         </button>
-        <button id="exit" type="button" className="plain" onClick={() => ctrl.clear()}>
-          Sign out
+        <button
+          id="tab-settings"
+          type="button"
+          className={inSettings ? 'icon-btn active' : 'icon-btn'}
+          title="Settings"
+          aria-label="Settings"
+          aria-current={inSettings ? 'page' : undefined}
+          disabled={controlDisabled}
+          onClick={() => ctrl.openSection('settings')}
+        >
+          <SettingsIcon />
+          <span className="btn-label-sm">Settings</span>
+        </button>
+        <span className="header-divider" aria-hidden="true" />
+        <span className="profile-chip" title={`Signed in as ${roleLabel}`}>
+          <UserIcon />
+          <span>{roleLabel}</span>
+        </span>
+        <button
+          id="exit"
+          type="button"
+          className="plain icon-btn"
+          title="Sign out"
+          aria-label="Sign out"
+          onClick={() => ctrl.clear()}
+        >
+          <LogOutIcon />
+          <span className="btn-label-sm">Sign out</span>
         </button>
       </div>
     </header>

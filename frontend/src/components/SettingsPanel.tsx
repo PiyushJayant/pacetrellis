@@ -1,6 +1,7 @@
 import type { SettingsTab } from '../lib/types';
 import type { ConsoleController } from '../state/useConsoleState';
 import { EventTimeZoneFixes } from './EventTimeZoneFixes';
+import { BellRingIcon, CalendarClockIcon, ShieldIcon, SlidersIcon, UsersIcon } from './Icons';
 import { MemoryPanel } from './MemoryPanel';
 import { NotificationSettingsPanel } from './NotificationSettingsPanel';
 import { PrivacyPanel } from './PrivacyPanel';
@@ -10,12 +11,12 @@ export function SettingsPanel({ ctrl }: { ctrl: ConsoleController }) {
   const disabled = ctrl.busy || !ctrl.trustedOrigin;
   const isAdmin = ctrl.role === 'admin' || ctrl.role === 'owner';
 
-  const items: ReadonlyArray<{ id: SettingsTab; label: string }> = [
-    { id: 'general', label: 'General' },
-    { id: 'notifications', label: 'Notifications' },
-    { id: 'calendar', label: 'Calendar time zones' },
-    { id: 'privacy', label: 'Privacy' },
-    ...(isAdmin ? [{ id: 'admin' as const, label: 'Admin' }] : []),
+  const items: ReadonlyArray<{ id: SettingsTab; label: string; Icon: typeof SlidersIcon }> = [
+    { id: 'general', label: 'General', Icon: SlidersIcon },
+    { id: 'notifications', label: 'Notifications', Icon: BellRingIcon },
+    { id: 'calendar', label: 'Calendar time zones', Icon: CalendarClockIcon },
+    { id: 'privacy', label: 'Privacy', Icon: ShieldIcon },
+    ...(isAdmin ? [{ id: 'admin' as const, label: 'Admin', Icon: UsersIcon }] : []),
   ];
 
   const active =
@@ -24,17 +25,20 @@ export function SettingsPanel({ ctrl }: { ctrl: ConsoleController }) {
   return (
     <div className="panel settings-layout">
       <nav className="settings-nav" aria-label="Settings sections">
-        {items.map((item) => (
+        {items.map(({ id, label, Icon }) => (
           <button
-            key={item.id}
-            id={`subtab-${item.id}`}
+            key={id}
+            id={`subtab-${id}`}
             type="button"
-            aria-current={active === item.id ? 'page' : undefined}
-            className={active === item.id ? 'settings-link active' : 'settings-link'}
+            aria-current={active === id ? 'page' : undefined}
+            className={
+              active === id ? 'settings-link icon-btn active' : 'settings-link icon-btn'
+            }
             disabled={disabled}
-            onClick={() => ctrl.setSettingsTab(item.id)}
+            onClick={() => ctrl.setSettingsTab(id)}
           >
-            {item.label}
+            <Icon />
+            <span>{label}</span>
           </button>
         ))}
       </nav>

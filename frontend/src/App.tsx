@@ -5,6 +5,7 @@ import { ConfirmDialog } from './components/ConfirmDialog';
 import { GoalDetail } from './components/GoalDetail';
 import { GoalsRail } from './components/GoalsRail';
 import { Header } from './components/Header';
+import { BellIcon, FileTextIcon, PlusIcon, TargetIcon } from './components/Icons';
 import { NewGoalDialog } from './components/NewGoalDialog';
 import { SearchPanel } from './components/SearchPanel';
 import { SettingsPanel } from './components/SettingsPanel';
@@ -12,19 +13,29 @@ import { SignInView } from './components/SignInView';
 import type { WorkspaceTab } from './lib/types';
 import { useConsoleState } from './state/useConsoleState';
 
-const TABS: ReadonlyArray<{ id: WorkspaceTab; label: string }> = [
-  { id: 'goals', label: 'Goals' },
-  { id: 'notes', label: 'Notes' },
-  { id: 'activity', label: 'Activity' },
-  { id: 'settings', label: 'Settings' },
+const PRIMARY_TABS: ReadonlyArray<{
+  id: Exclude<WorkspaceTab, 'settings'>;
+  label: string;
+  Icon: typeof TargetIcon;
+}> = [
+  { id: 'goals', label: 'Goals', Icon: TargetIcon },
+  { id: 'notes', label: 'Notes', Icon: FileTextIcon },
+  { id: 'activity', label: 'Activity', Icon: BellIcon },
 ];
+
+const SECTION_HEADINGS: Record<WorkspaceTab, string> = {
+  goals: 'Goals',
+  notes: 'Notes',
+  activity: 'Activity',
+  settings: 'Settings',
+};
 
 export function App() {
   const ctrl = useConsoleState();
   const disabled = ctrl.busy || !ctrl.trustedOrigin;
   const filtered = ctrl.goals.filter((g) => ctrl.filter === 'all' || ctrl.filter === g.state);
   const focus = filtered.find((g) => g.goal_id === ctrl.selected) || filtered[0];
-  const activeLabel = TABS.find((tab) => tab.id === ctrl.activeTab)?.label ?? 'Goals';
+  const activeLabel = SECTION_HEADINGS[ctrl.activeTab];
 
   const openNewGoal = () => {
     ctrl.resetPicker();
@@ -62,27 +73,29 @@ export function App() {
               <button
                 id="new"
                 type="button"
-                className="primary"
+                className="primary icon-btn"
                 disabled={disabled}
                 onClick={openNewGoal}
               >
-                + New goal
+                <PlusIcon />
+                <span>New goal</span>
               </button>
             )}
           </div>
           <div className="tabs" role="tablist" aria-label="Workspace sections">
-            {TABS.map((tab) => (
+            {PRIMARY_TABS.map(({ id, label, Icon }) => (
               <button
-                key={tab.id}
-                id={`tab-${tab.id}`}
+                key={id}
+                id={`tab-${id}`}
                 type="button"
                 role="tab"
-                aria-selected={ctrl.activeTab === tab.id}
-                className={ctrl.activeTab === tab.id ? 'tab active' : 'tab'}
+                aria-selected={ctrl.activeTab === id}
+                className={ctrl.activeTab === id ? 'tab active icon-btn' : 'tab icon-btn'}
                 disabled={disabled}
-                onClick={() => ctrl.openSection(tab.id)}
+                onClick={() => ctrl.openSection(id)}
               >
-                {tab.label}
+                <Icon />
+                <span>{label}</span>
               </button>
             ))}
           </div>

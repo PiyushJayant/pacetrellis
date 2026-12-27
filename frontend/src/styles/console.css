@@ -134,7 +134,10 @@ dialog .dialog-footer { margin-top: 0 }
   #goals { max-height: 205px }
   header { padding: 1rem 4% }
   #account { width: 100%; gap: .35rem }
-  #updated { margin-right: auto }
+  #updated { margin-right: auto; font-size: .8rem }
+  .btn-label-sm, .header-divider { display: none }
+  .header-controls button.icon-btn { min-width: 40px; min-height: 40px; padding: .45rem .55rem }
+  .profile-chip { padding: .3rem .55rem; font-size: .82rem }
   article { min-height: 0 }
   .between { gap: .45rem }
   button { padding-inline: .72rem }
@@ -142,6 +145,12 @@ dialog .dialog-footer { margin-top: 0 }
   .dialog-footer { padding: .85rem 1.25rem }
 }
 @media (max-width: 410px) { .settings { grid-template-columns: 1fr } }
+.icon { flex: none; display: block }
+.icon-btn { display: inline-flex; align-items: center; justify-content: center; gap: .42rem }
+.header-controls { gap: .45rem }
+.header-divider { width: 1px; height: 24px; background: var(--line); margin-inline: .15rem }
+.profile-chip { display: inline-flex; align-items: center; gap: .38rem; padding: .38rem .72rem; border-radius: 999px; background: var(--mist); color: var(--ink); font-size: .88rem; font-weight: 600; white-space: nowrap }
+#tab-settings.active { background: #d9f1e8; color: var(--ink); border-color: var(--teal) }
 .tabs { display: flex; gap: .45rem; flex-wrap: wrap; margin-top: 1rem; padding-bottom: .35rem }
 .tab { border-color: var(--line); background: white; color: var(--muted); padding: .5rem .95rem; border-radius: 999px; min-height: 40px }
 .tab:hover { background: var(--mist); color: var(--ink); border-color: var(--teal) }
@@ -176,7 +185,7 @@ dialog .dialog-footer { margin-top: 0 }
 .disclosure .settings { margin-top: .5rem; margin-bottom: 0 }
 .settings-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 1.5rem; align-items: start }
 .settings-nav { display: grid; gap: .35rem; border-right: 1px solid var(--line); padding-right: 1rem }
-.settings-link { text-align: left; border-color: transparent; background: transparent; color: var(--muted); min-height: 40px; padding: .5rem .8rem; border-radius: 10px }
+.settings-link { justify-content: flex-start; text-align: left; border-color: transparent; background: transparent; color: var(--muted); min-height: 40px; padding: .5rem .8rem; border-radius: 10px }
 .settings-link:hover { background: var(--mist); color: var(--ink); border-color: transparent }
 .settings-link.active { background: #d9f1e8; color: var(--ink); border-color: transparent; box-shadow: inset 3px 0 var(--teal) }
 .settings-body { min-width: 0 }

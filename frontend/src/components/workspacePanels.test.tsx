@@ -710,12 +710,18 @@ describe('App 4-section navigation and role-gated Admin', () => {
       await waitFor(() => expect(screen.getByRole('tab', { name: 'Notes' })).toBeInTheDocument());
       expect(screen.getByRole('tab', { name: 'Goals' })).toBeInTheDocument();
       expect(screen.getByRole('tab', { name: 'Activity' })).toBeInTheDocument();
-      expect(screen.getByRole('tab', { name: 'Settings' })).toBeInTheDocument();
+      expect(screen.queryByRole('tab', { name: 'Settings' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Settings' })).toBeInTheDocument();
+      expect(screen.getByTitle('Signed in as Member')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Team' })).toBeNull();
 
-      fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
       expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: '+ New goal' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Settings' })).toHaveAttribute(
+        'aria-current',
+        'page',
+      );
+      expect(screen.queryByRole('button', { name: 'New goal' })).toBeNull();
       expect(screen.getByRole('button', { name: 'Calendar time zones' })).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Admin' })).toBeNull();
     } finally {
