@@ -199,8 +199,8 @@ describe('GoalDetail', () => {
       />,
     );
     expect(screen.getByText('Missing task')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Manage time zone in Settings' }));
-    expect(openSection).toHaveBeenCalledWith('settings', 'calendar');
+    fireEvent.click(screen.getByRole('button', { name: 'Inspect tasks' }));
+    await waitFor(() => expect(setGoalTasks).toHaveBeenCalledTimes(1));
 
     fireEvent.click(screen.getByRole('button', { name: 'Refresh tasks' }));
     await waitFor(() =>
@@ -257,7 +257,7 @@ describe('WorkflowPanel', () => {
       version: 3,
       batches_used: 2,
       retries: 1,
-      failure_reason: 'max_attempts',
+      failure_reason: 'worker_timeout',
       steps: [
         { task_id: 10, depends_on: [], title: 'Outline', state: 'completed', attempts: 1 },
         { task_id: 11, depends_on: [10], title: 'Benchmark', state: 'failed', attempts: 3 },
@@ -272,7 +272,7 @@ describe('WorkflowPanel', () => {
       />,
     );
 
-    expect(screen.getByText('Failure: max_attempts')).toBeInTheDocument();
+    expect(screen.getByText('Failure: worker timed out')).toBeInTheDocument();
     expect(screen.getByText('Benchmark').closest('strong')?.textContent).toBe(
       'Benchmark · Task #11',
     );
@@ -296,6 +296,7 @@ describe('ActivityFeed and NotificationSettingsPanel', () => {
       notifications: [
         {
           activity_event_id: 4,
+          event_id: 4,
           entity_id: 99,
           kind: 'task_completed',
           source: 'task',
@@ -344,7 +345,7 @@ describe('ActivityFeed and NotificationSettingsPanel', () => {
       selector: '#watch-start-calendar',
     });
     fireEvent.change(startInput, { target: { value: '23:00' } });
-    fireEvent.click(screen.getAllByRole('button', { name: 'Save watch' })[1]);
+    fireEvent.click(screen.getByRole('button', { name: 'Save calendar watch' }));
     expect(notice).toHaveBeenCalledWith(
       'Set two different HH:MM quiet-hour boundaries or leave both empty.',
       true,
@@ -354,7 +355,7 @@ describe('ActivityFeed and NotificationSettingsPanel', () => {
       selector: '#watch-end-calendar',
     });
     fireEvent.change(endInput, { target: { value: '06:00' } });
-    fireEvent.click(screen.getAllByRole('button', { name: 'Save watch' })[1]);
+    fireEvent.click(screen.getByRole('button', { name: 'Save calendar watch' }));
     await waitFor(() =>
       expect(spy).toHaveBeenCalledWith(
         'watches/calendar',
@@ -468,7 +469,7 @@ describe('MemoryPanel (General & scheduling)', () => {
     await waitFor(() => expect(setPreferredTimeZone).toHaveBeenCalledWith('Asia/Kolkata'));
     expect(setClockFormat).toHaveBeenCalledWith('24h');
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[1]);
+    fireEvent.click(screen.getByRole('button', { name: 'Save language' }));
     await waitFor(() =>
       expect(spy).toHaveBeenCalledWith(
         'memories/language',
@@ -631,8 +632,8 @@ describe('TeamPanel (Admin)', () => {
     expect(revokeButtons[0]).toBeDisabled();
     expect(revokeButtons[1]).not.toBeDisabled();
 
-    fireEvent.change(screen.getByLabelText('Member email or ID'), {
-      target: { value: 'bob@example.test' },
+    fireEvent.change(screen.getByLabelText('Identity Platform user ID (UID)'), {
+      target: { value: 'firebase-uid-bob' },
     });
     expect(screen.getByText(INV_ID)).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole('button', { name: 'Cancel' })[0]);
@@ -641,7 +642,7 @@ describe('TeamPanel (Admin)', () => {
       `tenant/invitations/${INV_ID}`,
       undefined,
       false,
-      undefined,
+      expect.any(Function),
       200,
       { method: 'DELETE' },
     );
@@ -717,15 +718,17 @@ describe('App 4-section navigation and role-gated Admin', () => {
       fireEvent.click(profileTrigger);
       expect(screen.getByText(SUBJECT_ID)).toBeInTheDocument();
       expect(screen.getByText(TENANT_ID)).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Refresh goals and approvals' })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
+      expect(
+        screen.getByRole('menuitem', { name: 'Refresh goals and approvals' }),
+      ).toBeInTheDocument();
+      expect(screen.getByRole('menuitem', { name: 'Sign out' })).toBeInTheDocument();
 
       fireEvent.keyDown(document, { key: 'Escape' });
       expect(profileTrigger).toHaveAttribute('aria-expanded', 'false');
       expect(document.activeElement).toBe(profileTrigger);
 
       fireEvent.click(profileTrigger);
-      fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Settings' }));
       expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
       expect(profileTrigger).toHaveAttribute('aria-expanded', 'false');
       expect(screen.queryByRole('button', { name: 'New goal' })).toBeNull();
@@ -733,7 +736,7 @@ describe('App 4-section navigation and role-gated Admin', () => {
       expect(screen.queryByRole('button', { name: 'Admin' })).toBeNull();
 
       fireEvent.click(profileTrigger);
-      expect(screen.getByRole('button', { name: 'Settings' })).toHaveAttribute(
+      expect(screen.getByRole('menuitem', { name: 'Settings' })).toHaveAttribute(
         'aria-current',
         'page',
       );

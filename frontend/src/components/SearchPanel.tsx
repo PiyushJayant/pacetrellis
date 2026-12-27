@@ -1,4 +1,5 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { formatDate } from '../lib/time';
 import type { NoteDetail, SearchMatch, SearchResponse } from '../lib/types';
 import { pathId } from '../lib/validators';
@@ -19,11 +20,17 @@ export function SearchPanel({ ctrl }: { ctrl: ConsoleController }) {
         'context/search',
         { query, limit, semantic },
         false,
-        (res) =>
-          Boolean(res) &&
-          typeof res === 'object' &&
-          Array.isArray((res as SearchResponse).matches) &&
-          (res as SearchResponse).matches.every(validSearchMatch),
+        (res) => {
+          if (!res || typeof res !== 'object') return false;
+          const items = (res as SearchResponse).matches;
+          return (
+            Array.isArray(items) &&
+            items.length <= limit &&
+            items.every(validSearchMatch) &&
+            new Set(items.map((item) => item.note_id)).size === items.length &&
+            (semantic || items.every((item) => item.source === 'lexical'))
+          );
+        },
         200,
         {
           handle403: (detail) =>
@@ -56,8 +63,8 @@ export function SearchPanel({ ctrl }: { ctrl: ConsoleController }) {
     const query = String(form.get('query') ?? '').trim();
     const limit = Number(form.get('limit') ?? 5);
     const semantic = form.get('semantic') === 'on';
-    if (!query || query.length > 256) {
-      ctrl.notice('Enter a search query between 1 and 256 characters.', true);
+    if (!query || query.length > 256 || query.includes('\0')) {
+      ctrl.notice('Enter a valid search query between 1 and 256 characters.', true);
       return;
     }
     if (!Number.isInteger(limit) || limit < 1 || limit > 10) {
@@ -75,7 +82,7 @@ export function SearchPanel({ ctrl }: { ctrl: ConsoleController }) {
         false,
         (res) => validNoteDetail(res) && res.note_id === noteId,
       );
-      setSelectedNote(detail);
+      flushSync(() => setSelectedNote(detail));
       noteDialogRef.current?.showModal();
     });
   };
@@ -141,12 +148,16 @@ export function SearchPanel({ ctrl }: { ctrl: ConsoleController }) {
             {matches.map((match) => (
               <li key={match.note_id} className="data-item">
                 <div className="between">
-                  <strong>{match.title}</strong>
+                  <strong>
+                    <bdi>{match.title}</bdi>
+                  </strong>
                   <span className="badge">
                     {match.source} · {Math.round(match.score * 100)}%
                   </span>
                 </div>
-                <p className="excerpt">{match.excerpt}</p>
+                <p className="excerpt">
+                  <bdi>{match.excerpt}</bdi>
+                </p>
                 <div className="between">
                   <small>
                     Note #{match.note_id} · {formatDate(match.created_at)}
@@ -173,20 +184,24 @@ export function SearchPanel({ ctrl }: { ctrl: ConsoleController }) {
       >
         {selectedNote && (
           <>
-            <h2 id="note-dialog-title">{selectedNote.title}</h2>
+            <h2 id="note-dialog-title">
+              <bdi>{selectedNote.title}</bdi>
+            </h2>
             <small>
               Note #{selectedNote.note_id} · Created {formatDate(selectedNote.created_at)}
             </small>
             {tagList.length > 0 && (
               <div className="row tag-list" aria-label="Note tags">
-                {tagList.map((tag) => (
-                  <span key={tag} className="badge badge-muted">
-                    {tag}
+                {tagList.map((tag, index) => (
+                  <span key={`${tag}-${index}`} className="badge badge-muted">
+                    <bdi>{tag}</bdi>
                   </span>
                 ))}
               </div>
             )}
-            <p className="note-body">{selectedNote.content}</p>
+            <p className="note-body">
+              <bdi>{selectedNote.content}</bdi>
+            </p>
             <div className="row">
               <button
                 type="button"

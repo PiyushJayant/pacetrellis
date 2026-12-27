@@ -243,13 +243,14 @@ def test_migration_0040_audit_fixes_and_0039_edge_cases():
         started = workflow(db, "start", req)
         assert [s["title"] for s in started["steps"]] == ["T" * 180, "Second step"]
         cursor.execute(
-            "UPDATE workflow_runs SET state='failed', failure_reason='worker_timeout', version=version+1 "
-            "WHERE run_id=%s RETURNING version",
+            "UPDATE workflow_runs SET state='failed', failure_reason='worker_timeout', "
+            "version=version+1 WHERE run_id=%s RETURNING version",
             (started["run_id"],),
         )
         failed_version = cursor.fetchone()[0]
         cursor.execute(
-            "UPDATE task_goals SET state='paused', next_check_at=NULL, version=version+1 WHERE goal_id=%s",
+            "UPDATE task_goals SET state='paused', next_check_at=NULL, version=version+1 "
+            "WHERE goal_id=%s",
             (req["goal_id"],),
         )
         db.commit()
@@ -272,19 +273,23 @@ def test_migration_0040_audit_fixes_and_0039_edge_cases():
         st2 = task(db, title="Beta")
         skill_goal = call(db, "create", dict(plan(st1, st2), key=key()))["goal_id"]
         cursor.execute("SET LOCAL ROLE pacetrellis_app")
+        skill_payload = {
+            "goal_id": skill_goal, "skill": "learning-sequence/v1", "key": key(),
+        }
         launched = scalar(
             db,
             "SELECT public.skill_command(%s,%s,'skill_launch',%s::jsonb)",
-            (TENANT, OWNER, json.dumps({"goal_id": skill_goal, "skill": "learning-sequence/v1", "key": key()})),
+            (TENANT, OWNER, json.dumps(skill_payload)),
         )
         db.commit()
         assert [s["title"] for s in launched["steps"]] == ["Alpha", "Beta"]
 
         # 2. Invalid JSON/UUID payloads return invalid / SQLSTATE 22023 instead of 22P02.
         cursor.execute("SET LOCAL ROLE pacetrellis_app")
+        bad_skill = {"goal_id": "not-a-uuid", "skill": "learning-sequence/v1", "key": key()}
         assert scalar(
             db, "SELECT public.skill_command(%s,%s,'skill_launch',%s::jsonb)",
-            (TENANT, OWNER, json.dumps({"goal_id": "not-a-uuid", "skill": "learning-sequence/v1", "key": key()})),
+            (TENANT, OWNER, json.dumps(bad_skill)),
         ) == {"error": "invalid"}
         assert scalar(
             db, "SELECT public.skill_command(%s,%s,'skill_launch','[]'::jsonb)", (TENANT, OWNER)
@@ -333,7 +338,8 @@ def test_migration_0040_audit_fixes_and_0039_edge_cases():
         cursor.execute(
             "INSERT INTO events(tenant_id,created_by_subject_id,title,date,time,starts_at,"
             "event_timezone,duration_minutes,description) VALUES(%s,%s,%s,CURRENT_DATE+1,"
-            "TIME '10:00',((CURRENT_DATE+1)+TIME '10:00') AT TIME ZONE 'UTC','UTC',30,'d') RETURNING id",
+            "TIME '10:00',((CURRENT_DATE+1)+TIME '10:00') AT TIME ZONE 'UTC','UTC',30,'d') "
+            "RETURNING id",
             (TENANT, OWNER, "E" * 200),
         )
         event_id = cursor.fetchone()[0]
@@ -387,8 +393,16 @@ def test_migration_0040_audit_fixes_and_0039_edge_cases():
         )
 
         # 6. Index hygiene checks
-        assert scalar(db, "SELECT to_regclass('public.dispatch_jobs_finished_at_idx') IS NOT NULL")
-        assert scalar(db, "SELECT to_regclass('public.task_goals_terminal_updated_at_idx') IS NOT NULL")
-        assert scalar(db, "SELECT to_regclass('public.membership_invitations_tenant_expiry_idx') IS NOT NULL")
-        assert scalar(db, "SELECT to_regclass('public.activity_events_tenant_occurred_at_idx') IS NULL")
+        assert scalar(
+            db, "SELECT to_regclass('public.dispatch_jobs_finished_at_idx') IS NOT NULL"
+        )
+        assert scalar(
+            db, "SELECT to_regclass('public.task_goals_terminal_updated_at_idx') IS NOT NULL"
+        )
+        assert scalar(
+            db, "SELECT to_regclass('public.membership_invitations_tenant_expiry_idx') IS NOT NULL"
+        )
+        assert scalar(
+            db, "SELECT to_regclass('public.activity_events_tenant_occurred_at_idx') IS NULL"
+        )
 

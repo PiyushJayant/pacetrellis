@@ -128,9 +128,9 @@ export interface Review {
   review_id: string;
   goal_version: number;
   state: string;
-  recommendation: string;
-  tasks: { remaining: number };
-  calendar: { deadline_conflicts: number };
+  recommendation: string | null;
+  tasks: { remaining: number } | null;
+  calendar: { deadline_conflicts: number } | null;
 }
 
 export interface PlanSlot {
@@ -328,9 +328,4 @@ export interface ErasureRequestRecord {
 
 export interface ErasureRequestsResponse {
   requests: ErasureRequestRecord[];
-}
-
-export interface NoticeState {
-  message: string;
-  error: boolean;
 }

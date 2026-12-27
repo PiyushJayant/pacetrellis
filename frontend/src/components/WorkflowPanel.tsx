@@ -52,7 +52,16 @@ export function WorkflowPanel({ ctrl, goal }: { ctrl: ConsoleController; goal: G
                 {run.retries !== undefined ? ` · ${run.retries} retries` : ''}
               </small>
             </div>
-            {run.failure_reason && <p className="warning">Failure: {run.failure_reason}</p>}
+            {run.failure_reason && (
+              <p className="warning">
+                Failure:{' '}
+                {run.failure_reason === 'budget_exhausted'
+                  ? 'check budget exhausted'
+                  : run.failure_reason === 'worker_timeout'
+                    ? 'worker timed out'
+                    : run.failure_reason.replaceAll('_', ' ')}
+              </p>
+            )}
             <ul className="data-list" aria-label="Workflow steps">
               {run.steps.map((step) => (
                 <li key={step.task_id} className="data-item">
@@ -66,7 +75,7 @@ export function WorkflowPanel({ ctrl, goal }: { ctrl: ConsoleController; goal: G
                         `Task #${step.task_id}`
                       )}
                     </strong>
-                    <span className={stepStateClass(step.state)}>{step.state ?? 'queued'}</span>
+                    <span className={stepStateClass(step.state)}>{step.state ?? 'pending'}</span>
                   </div>
                   <small>
                     {step.depends_on.length
@@ -89,7 +98,10 @@ export function WorkflowPanel({ ctrl, goal }: { ctrl: ConsoleController; goal: G
                   'workflows/' + pathId(runId),
                   undefined,
                   false,
-                  validWorkflowRun,
+                  (res) =>
+                    validWorkflowRun(res) &&
+                    res.run_id === runId &&
+                    res.goal_id === goal.goal_id,
                 );
                 ctrl.setWorkflowRun(loaded);
                 return `Workflow ${loaded.state}.`;
@@ -102,7 +114,14 @@ export function WorkflowPanel({ ctrl, goal }: { ctrl: ConsoleController; goal: G
             <button
               type="button"
               className="primary"
-              disabled={disabled}
+              disabled={disabled || (run.retries ?? 0) >= 2 || goal.checks_left === 0}
+              title={
+                (run.retries ?? 0) >= 2
+                  ? 'Maximum retry count reached.'
+                  : goal.checks_left === 0
+                    ? 'No checks left in this goal.'
+                    : undefined
+              }
               onClick={() =>
                 ctrl.confirmChange(
                   'Retry workflow?',
@@ -113,11 +132,16 @@ export function WorkflowPanel({ ctrl, goal }: { ctrl: ConsoleController; goal: G
                       'workflows/' + pathId(run.run_id) + '/retry',
                       { version: run.version },
                       true,
-                      validWorkflowRun,
+                      (res) =>
+                        validWorkflowRun(res) &&
+                        res.run_id === run.run_id &&
+                        res.goal_id === goal.goal_id &&
+                        res.state === 'active' &&
+                        res.version === run.version + 1,
                     );
-                    ctrl.setWorkflowRun(updated);
                     ctrl.refs.decisionDialogRef.current?.close();
                     await ctrl.refresh(goal.goal_id);
+                    ctrl.setWorkflowRun(updated);
                     return 'Workflow retry requested.';
                   },
                 )

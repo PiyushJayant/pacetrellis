@@ -83,23 +83,47 @@ export function App() {
             )}
           </div>
           <div className="tabs" role="tablist" aria-label="Workspace sections">
-            {PRIMARY_TABS.map(({ id, label, Icon }) => (
-              <button
-                key={id}
-                id={`tab-${id}`}
-                type="button"
-                role="tab"
-                aria-selected={ctrl.activeTab === id}
-                className={ctrl.activeTab === id ? 'tab active icon-btn' : 'tab icon-btn'}
-                disabled={disabled}
-                onClick={() => ctrl.openSection(id)}
-              >
-                <Icon />
-                <span>{label}</span>
-              </button>
-            ))}
+            {PRIMARY_TABS.map(({ id, label, Icon }, index) => {
+              const selected = ctrl.activeTab === id;
+              const isTabStop = selected || (ctrl.activeTab === 'settings' && index === 0);
+              return (
+                <button
+                  key={id}
+                  id={`tab-${id}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  aria-controls={`panel-${id}`}
+                  tabIndex={isTabStop ? 0 : -1}
+                  className={selected ? 'tab active icon-btn' : 'tab icon-btn'}
+                  disabled={disabled}
+                  onClick={() => ctrl.openSection(id)}
+                  onKeyDown={(event) => {
+                    let targetIndex: number | null = null;
+                    if (event.key === 'ArrowRight') targetIndex = (index + 1) % PRIMARY_TABS.length;
+                    else if (event.key === 'ArrowLeft')
+                      targetIndex = (index - 1 + PRIMARY_TABS.length) % PRIMARY_TABS.length;
+                    else if (event.key === 'Home') targetIndex = 0;
+                    else if (event.key === 'End') targetIndex = PRIMARY_TABS.length - 1;
+                    if (targetIndex === null) return;
+                    event.preventDefault();
+                    const next = PRIMARY_TABS[targetIndex];
+                    ctrl.openSection(next.id);
+                    document.getElementById(`tab-${next.id}`)?.focus();
+                  }}
+                >
+                  <Icon />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
           </div>
-          <div hidden={ctrl.activeTab !== 'goals'}>
+          <div
+            id="panel-goals"
+            role="tabpanel"
+            aria-labelledby="tab-goals"
+            hidden={ctrl.activeTab !== 'goals'}
+          >
             <ChatPanel ctrl={ctrl} />
             <div className="layout">
               <GoalsRail ctrl={ctrl} filtered={filtered} focus={focus} />
@@ -107,13 +131,23 @@ export function App() {
               <ApprovalsInbox ctrl={ctrl} />
             </div>
           </div>
-          <div hidden={ctrl.activeTab !== 'notes'}>
+          <div
+            id="panel-notes"
+            role="tabpanel"
+            aria-labelledby="tab-notes"
+            hidden={ctrl.activeTab !== 'notes'}
+          >
             <SearchPanel key={`notes-${ctrl.resetEpoch}`} ctrl={ctrl} />
           </div>
-          <div hidden={ctrl.activeTab !== 'activity'}>
+          <div
+            id="panel-activity"
+            role="tabpanel"
+            aria-labelledby="tab-activity"
+            hidden={ctrl.activeTab !== 'activity'}
+          >
             <ActivityFeed key={`activity-${ctrl.resetEpoch}`} ctrl={ctrl} />
           </div>
-          <div hidden={ctrl.activeTab !== 'settings'}>
+          <div id="panel-settings" hidden={ctrl.activeTab !== 'settings'}>
             <SettingsPanel key={`settings-${ctrl.resetEpoch}`} ctrl={ctrl} />
           </div>
         </section>

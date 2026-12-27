@@ -83,11 +83,30 @@ export function Header({ ctrl }: { ctrl: ConsoleController }) {
         </button>
         <div
           id="profile-menu"
+          role="menu"
           className="profile-menu"
           aria-label="Account menu"
           hidden={!menuOpen}
+          onKeyDown={(event) => {
+            const items = Array.from(
+              event.currentTarget.querySelectorAll<HTMLButtonElement>(
+                '[role="menuitem"]:not(:disabled)',
+              ),
+            );
+            if (!items.length) return;
+            const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement);
+            let nextIndex: number | null = null;
+            if (event.key === 'ArrowDown') nextIndex = (currentIndex + 1) % items.length;
+            else if (event.key === 'ArrowUp')
+              nextIndex = (currentIndex - 1 + items.length) % items.length;
+            else if (event.key === 'Home') nextIndex = 0;
+            else if (event.key === 'End') nextIndex = items.length - 1;
+            if (nextIndex === null) return;
+            event.preventDefault();
+            items[nextIndex].focus();
+          }}
         >
-          <div className="profile-meta">
+          <div className="profile-meta" role="none">
             <div className="between">
               <span className="badge">{roleLabel}</span>
               <span id="updated">{ctrl.updatedLabel}</span>
@@ -105,10 +124,11 @@ export function Header({ ctrl }: { ctrl: ConsoleController }) {
               </dl>
             )}
           </div>
-          <div className="profile-menu-divider" aria-hidden="true" />
+          <div className="profile-menu-divider" role="separator" aria-hidden="true" />
           <button
             id="refresh"
             type="button"
+            role="menuitem"
             className="profile-item icon-btn"
             title={refreshLabel}
             aria-label={refreshLabel}
@@ -133,22 +153,25 @@ export function Header({ ctrl }: { ctrl: ConsoleController }) {
           <button
             id="tab-settings"
             type="button"
+            role="menuitem"
             className={inSettings ? 'profile-item icon-btn active' : 'profile-item icon-btn'}
             aria-label="Settings"
             aria-current={inSettings ? 'page' : undefined}
             disabled={controlDisabled}
             onClick={() => {
-              setMenuOpen(false);
+              flushSync(() => setMenuOpen(false));
               ctrl.openSection('settings');
+              ctrl.refs.headingRef.current?.focus();
             }}
           >
             <SettingsIcon />
             <span>Settings</span>
           </button>
-          <div className="profile-menu-divider" aria-hidden="true" />
+          <div className="profile-menu-divider" role="separator" aria-hidden="true" />
           <button
             id="exit"
             type="button"
+            role="menuitem"
             className="profile-item profile-item-danger icon-btn"
             aria-label="Sign out"
             onClick={() => {

@@ -36,7 +36,18 @@ export function ConfirmDialog({ ctrl }: { ctrl: ConsoleController }) {
           >
             Go back
           </button>
-          <button id="agree" type="submit" className="primary" disabled={disabled}>
+          <button
+            id="agree"
+            type="submit"
+            className={
+              /^(Delete|Revoke|Forget|Request erasure|Cancel goal|Remove watch)/i.test(
+                ctrl.confirmState.label,
+              )
+                ? 'danger-solid'
+                : 'primary'
+            }
+            disabled={disabled}
+          >
             {ctrl.confirmState.label}
           </button>
         </div>

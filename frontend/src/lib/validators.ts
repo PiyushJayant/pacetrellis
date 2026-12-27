@@ -134,16 +134,7 @@ export function validApproval(a: unknown, state: ApprovalState): a is Approval {
     if (
       !Array.isArray(item.targets) ||
       item.targets.length !== item.ids.length ||
-      !item.targets.every(
-        (t, i) =>
-          t &&
-          typeof t === 'object' &&
-          t.id === item.ids![i] &&
-          (t.title === undefined || t.title === null || typeof t.title === 'string') &&
-          (t.kind === undefined ||
-            t.kind === null ||
-            ['task', 'note', 'event'].includes(String(t.kind))),
-      )
+      !item.targets.every((t, i) => validTargetSummary(t) && t.id === item.ids![i])
     ) {
       return false;
     }
@@ -156,6 +147,22 @@ export function validApproval(a: unknown, state: ApprovalState): a is Approval {
     Object.hasOwn(statusLabels, item.status) &&
     (item.operation === 'update_tasks_status' ||
       (item.operation === 'update_task_status' && item.ids.length === 1))
+  );
+}
+
+export function validTargetSummary(
+  value: unknown,
+): value is { id: number; title?: string | null; kind?: 'task' | 'note' | 'event' | null } {
+  if (!value || typeof value !== 'object') return false;
+  const t = value as { id?: unknown; title?: unknown; kind?: unknown };
+  return (
+    validId(t.id) &&
+    (t.title === undefined ||
+      t.title === null ||
+      (typeof t.title === 'string' && t.title.length <= 180)) &&
+    (t.kind === undefined ||
+      t.kind === null ||
+      ['task', 'note', 'event'].includes(String(t.kind)))
   );
 }
 
@@ -188,6 +195,7 @@ export function validStudyPlan(
     validZone(r.timezone) &&
     validTime(r.horizon_end) &&
     Array.isArray(r.blockers) &&
+    r.blockers.every((issue) => typeof issue === 'string') &&
     Array.isArray(r.slots) &&
     Array.isArray(r.missing_ids) &&
     r.missing_ids.every(validId) &&
@@ -210,10 +218,10 @@ export function validUnzonedEventPage(
 ): page is { events: UnzonedEvent[]; next_before_id: number | null } {
   if (!page || typeof page !== 'object') return false;
   const p = page as { events?: unknown; next_before_id?: unknown };
-  return (
-    Array.isArray(p.events) &&
-    p.events.length <= 20 &&
-    p.events.every(
+  if (
+    !Array.isArray(p.events) ||
+    p.events.length > 20 ||
+    !p.events.every(
       (entry: Partial<UnzonedEvent>) =>
         validId(entry?.event_id) &&
         validId(entry.version) &&
@@ -221,9 +229,21 @@ export function validUnzonedEventPage(
         typeof entry.title === 'string' &&
         typeof entry.wall_time === 'string' &&
         /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$/.test(entry.wall_time),
-    ) &&
-    (p.next_before_id === null || validId(p.next_before_id))
-  );
+    ) ||
+    (p.next_before_id !== null && !validId(p.next_before_id))
+  ) {
+    return false;
+  }
+  for (let i = 1; i < p.events.length; i++) {
+    if (p.events[i].event_id >= p.events[i - 1].event_id) return false;
+  }
+  if (
+    p.next_before_id !== null &&
+    (p.events.length !== 20 || p.next_before_id !== p.events[p.events.length - 1].event_id)
+  ) {
+    return false;
+  }
+  return true;
 }
 
 export function parseSelectedTaskIds(raw: string): number[] | null {

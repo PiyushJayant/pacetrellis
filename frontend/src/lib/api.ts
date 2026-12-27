@@ -60,56 +60,74 @@ export async function rawRequest(
   return response;
 }
 
+const inFlightRefreshes = new WeakMap<
+  ApiContext,
+  { session: number; promise: Promise<void> }
+>();
+
 export async function authenticate(ctx: ApiContext, credentials?: Credentials): Promise<void> {
   const started = ctx.getSession();
-  const current = ctx.getAccount();
-  try {
-    const response = await rawRequest(
-      ctx,
-      credentials ? '/auth/sign-in' : '/auth/refresh',
-      {},
-      JSON.stringify(credentials || { refresh_token: current?.refresh_token }),
-    );
-    if (!response.ok) {
-      throw new RequestError(
-        response.status === 503
-          ? 'Sign-in is temporarily unavailable.'
-          : 'Check your account and invitation, then sign in again.',
-      );
-    }
-    const result = (await response.json()) as Partial<AuthResponse>;
-    if (started !== ctx.getSession()) throw new SessionClosed();
-    if (
-      ![result.subject_id, result.tenant_id].every(validUuid) ||
-      !['viewer', 'member', 'admin', 'owner'].includes(String(result.role)) ||
-      ![result.id_token, result.refresh_token].every(
-        (t) => typeof t === 'string' && t.length <= 8192 && !/\s/.test(t) && t.length > 0,
-      ) ||
-      !Number.isInteger(result.expires_in) ||
-      (result.expires_in as number) <= 0 ||
-      (result.expires_in as number) > 86400 ||
-      (current &&
-        (current.subject_id !== result.subject_id || current.tenant_id !== result.tenant_id))
-    ) {
-      throw new RequestError('Sign in with an active workspace account.');
-    }
-    if (result.role === 'viewer') {
-      throw new RequestError('The console requires member, admin or owner access.');
-    }
-    const valid = result as AuthResponse;
-    const lifetime = valid.expires_in * 1000;
-    ctx.setAccount({ ...valid, until: Date.now() + lifetime });
-    ctx.scheduleExpiry(lifetime);
-  } catch (error) {
-    if (started === ctx.getSession()) {
-      ctx.clear(
-        error instanceof RequestError
-          ? error.message
-          : 'Unable to verify this account. Sign in again.',
-      );
-    }
-    throw new SessionClosed();
+  if (!credentials) {
+    const existing = inFlightRefreshes.get(ctx);
+    if (existing && existing.session === started) return existing.promise;
   }
+  const run = async (): Promise<void> => {
+    const current = ctx.getAccount();
+    try {
+      const response = await rawRequest(
+        ctx,
+        credentials ? '/auth/sign-in' : '/auth/refresh',
+        {},
+        JSON.stringify(credentials || { refresh_token: current?.refresh_token }),
+      );
+      if (!response.ok) {
+        throw new RequestError(
+          response.status === 503
+            ? 'Sign-in is temporarily unavailable.'
+            : 'Check your account and invitation, then sign in again.',
+        );
+      }
+      const result = (await response.json()) as Partial<AuthResponse>;
+      if (started !== ctx.getSession()) throw new SessionClosed();
+      if (
+        ![result.subject_id, result.tenant_id].every(validUuid) ||
+        !['viewer', 'member', 'admin', 'owner'].includes(String(result.role)) ||
+        ![result.id_token, result.refresh_token].every(
+          (t) => typeof t === 'string' && t.length <= 8192 && !/\s/.test(t) && t.length > 0,
+        ) ||
+        !Number.isInteger(result.expires_in) ||
+        (result.expires_in as number) <= 0 ||
+        (result.expires_in as number) > 86400 ||
+        (current &&
+          (current.subject_id !== result.subject_id || current.tenant_id !== result.tenant_id))
+      ) {
+        throw new RequestError('Sign in with an active workspace account.');
+      }
+      if (result.role === 'viewer') {
+        throw new RequestError('The console requires member, admin or owner access.');
+      }
+      const valid = result as AuthResponse;
+      const lifetime = valid.expires_in * 1000;
+      ctx.setAccount({ ...valid, until: Date.now() + lifetime });
+      ctx.scheduleExpiry(lifetime);
+    } catch (error) {
+      if (started === ctx.getSession()) {
+        ctx.clear(
+          error instanceof RequestError
+            ? error.message
+            : 'Unable to verify this account. Sign in again.',
+        );
+      }
+      throw new SessionClosed();
+    }
+  };
+  if (credentials) return run();
+  const promise = run().finally(() => {
+    const active = inFlightRefreshes.get(ctx);
+    if (active && active.promise === promise) inFlightRefreshes.delete(ctx);
+  });
+  inFlightRefreshes.set(ctx, { session: started, promise });
+  return promise;
 }
 
 export async function authorized<T = unknown>(
@@ -154,27 +172,28 @@ export async function authorized<T = unknown>(
     throw new SessionClosed();
   }
   if (!response.ok) {
-    if (
-      response.status === 409 &&
-      ['/api/learning/plan', '/api/bookings/study'].includes(path)
-    ) {
+    if (response.status === 409 && path === '/api/learning/plan') {
       const failure = (await response.json().catch(() => null)) as {
         detail?: { code?: string };
       } | null;
       if (started !== ctx.getSession()) throw new SessionClosed();
       if (failure?.detail?.code === 'unresolved_calendar') {
         throw new RequestError(
-          'Select Review missing time zones in Approvals, then preview the schedule again.',
+          'Open Settings → Calendar time zones to review missing time zones, then preview the schedule again.',
           409,
         );
       }
     }
     const messages: Record<number, string> = {
+      400: 'The request could not be processed. Check your entries and try again.',
       404: 'This item is no longer available. Refresh the workspace.',
       409: 'The item changed or expired. Refresh before trying again.',
+      413: 'The request is too large. Shorten your input and try again.',
       422: path.startsWith('/api/bookings/legacy/')
         ? 'Check the event time zone and UTC offset.'
-        : 'Check your entries and use IDs for tasks you own.',
+        : path.startsWith('/api/task-goals') || path.startsWith('/api/console/goals')
+          ? 'Check your entries and use IDs for tasks you own.'
+          : 'Check your entries and try again.',
     };
     throw new RequestError(
       messages[response.status] ||
@@ -182,9 +201,19 @@ export async function authorized<T = unknown>(
       response.status,
     );
   }
-  const result = stream
-    ? await readReply(response, () => started === ctx.getSession(), ctx.onProgress)
-    : await response.json();
+  let result: unknown;
+  if (stream) {
+    result = await readReply(response, () => started === ctx.getSession(), ctx.onProgress);
+  } else {
+    try {
+      result = await response.json();
+    } catch {
+      if (started !== ctx.getSession()) throw new SessionClosed();
+      throw new RequestError(
+        'Unexpected response from the server. Refresh to verify the result before retrying.',
+      );
+    }
+  }
   if (started !== ctx.getSession()) throw new SessionClosed();
   // A lost or unverified receipt must leave the key intact for an explicit retry.
   if (verify && (response.status !== expectedStatus || !verify(result))) {

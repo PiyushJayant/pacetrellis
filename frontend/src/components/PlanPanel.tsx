@@ -91,7 +91,7 @@ export function PlanPanel({ ctrl, goal }: { ctrl: ConsoleController; goal: GoalS
                   ' (' +
                   plan.timezone +
                   ').'
-                : labels[issue];
+                : labels[issue] || issue.replaceAll('_', ' ');
             return (
               <p key={issue + '-' + i} className="warning">
                 {reason}

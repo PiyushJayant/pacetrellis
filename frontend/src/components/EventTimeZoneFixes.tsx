@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { RequestError } from '../lib/errors';
 import { resolveEventTime, validEventZone } from '../lib/time';
@@ -79,16 +79,25 @@ function EventTimeZoneForm({ ctrl, entry }: { ctrl: ConsoleController; entry: Un
 export function EventTimeZoneFixes({ ctrl }: { ctrl: ConsoleController }) {
   const disabled = ctrl.busy || !ctrl.trustedOrigin;
 
-  const loadEvents = async (beforeId?: number | null) => {
-    const path = 'bookings/legacy' + (beforeId ? '?before_id=' + pathId(beforeId) : '');
-    const page = await ctrl.api<UnzonedEventPage>(path);
-    if (!validUnzonedEventPage(page)) {
-      ctrl.closeTimeZoneFixes();
-      throw new RequestError('Cannot verify these event revisions. Refresh to review again.');
-    }
-    ctrl.setTimeZoneFixes({ open: true, page, beforeId: beforeId ?? null });
-    ctrl.refs.timeZoneFixesRef.current?.focus();
-  };
+  const loadEvents = useCallback(
+    async (beforeId?: number | null) => {
+      const path = 'bookings/legacy' + (beforeId ? '?before_id=' + pathId(beforeId) : '');
+      const page = await ctrl.api<UnzonedEventPage>(path);
+      if (!validUnzonedEventPage(page)) {
+        ctrl.closeTimeZoneFixes();
+        throw new RequestError('Cannot verify these event revisions. Refresh to review again.');
+      }
+      ctrl.setTimeZoneFixes({ open: true, page, beforeId: beforeId ?? null });
+      ctrl.refs.timeZoneFixesRef.current?.focus();
+      return 'Calendar time zones refreshed.';
+    },
+    [ctrl],
+  );
+
+  useEffect(() => {
+    ctrl.registerRefreshHandler('settings:calendar', () => loadEvents(ctrl.timeZoneFixes.beforeId));
+    return () => ctrl.registerRefreshHandler('settings:calendar', null);
+  }, [ctrl, loadEvents]);
 
   const page = ctrl.timeZoneFixes.page;
 

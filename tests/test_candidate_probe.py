@@ -66,10 +66,19 @@ def test_browser_identifiers_and_versions_round_trip(value, accepted):
     [
         (None, True),
         ([{"id": 9, "title": "b", "kind": "task"}, {"id": 7, "title": "a", "kind": "task"}], False),
-        ([{"id": 7, "title": "x" * 181, "kind": "task"}, {"id": 9, "title": None, "kind": None}], False),
+        (
+            [{"id": 7, "title": "x" * 181, "kind": "task"}, {"id": 9, "title": None, "kind": None}],
+            False,
+        ),
         ([{"id": 7, "title": "a", "kind": "bad"}, {"id": 9, "title": None, "kind": None}], False),
         ([{"id": 7, "title": "a", "kind": "task"}], False),
-        ([{"id": 7, "title": "a", "kind": "task", "extra": 1}, {"id": 9, "title": None, "kind": None}], False),
+        (
+            [
+                {"id": 7, "title": "a", "kind": "task", "extra": 1},
+                {"id": 9, "title": None, "kind": None},
+            ],
+            False,
+        ),
     ],
 )
 def test_approval_targets_contract(targets, accepted):

@@ -1,5 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
-import { RequestError, SessionClosed } from '../lib/errors';
+import { type FormEvent, useCallback, useState } from 'react';
 import { formatDate } from '../lib/time';
 import type { ClockFormat, MemoriesResponse, MemoryRecord, MemoryTopic } from '../lib/types';
 import {
@@ -10,6 +9,7 @@ import {
   validMemoryValue,
 } from '../lib/workspaceValidators';
 import type { ConsoleController } from '../state/useConsoleState';
+import { usePanelLoader } from '../state/usePanelLoader';
 
 const TOPIC_META: Record<MemoryTopic, { label: string; hint: string }> = {
   timezone: { label: 'Time zone', hint: 'IANA zone, e.g. Asia/Kolkata or UTC' },
@@ -18,13 +18,19 @@ const TOPIC_META: Record<MemoryTopic, { label: string; hint: string }> = {
   work_hours: { label: 'Work hours', hint: '24-hour range, e.g. 09:00-17:30' },
 };
 
+function validMemoryList(data: unknown): data is MemoriesResponse {
+  if (!data || typeof data !== 'object') return false;
+  const list = (data as MemoriesResponse).memories;
+  return (
+    Array.isArray(list) &&
+    list.every(validMemoryRecord) &&
+    new Set(list.map((item) => item.topic)).size === list.length
+  );
+}
+
 export function MemoryPanel({ ctrl }: { ctrl: ConsoleController }) {
   const disabled = ctrl.busy || !ctrl.trustedOrigin;
-  const [loaded, setLoaded] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
   const [memories, setMemories] = useState<MemoryRecord[]>([]);
-  const startedRef = useRef(false);
 
   const syncSharedPreferences = useCallback(
     (records: MemoryRecord[]) => {
@@ -37,55 +43,22 @@ export function MemoryPanel({ ctrl }: { ctrl: ConsoleController }) {
   );
 
   const loadMemories = useCallback(async () => {
-    const res = await ctrl.api<MemoriesResponse>(
-      'memories',
-      undefined,
-      false,
-      (data) =>
-        Boolean(data) &&
-        typeof data === 'object' &&
-        Array.isArray((data as MemoriesResponse).memories) &&
-        (data as MemoriesResponse).memories.every(validMemoryRecord),
-    );
+    const res = await ctrl.api<MemoriesResponse>('memories', undefined, false, validMemoryList);
     setMemories(res.memories);
     syncSharedPreferences(res.memories);
-    setError('');
-    setLoaded(true);
-    return 'Preferences refreshed.';
   }, [ctrl, syncSharedPreferences]);
 
-  useEffect(() => {
-    ctrl.registerRefreshHandler('settings:general', loadMemories);
-    return () => ctrl.registerRefreshHandler('settings:general', null);
-  }, [ctrl, loadMemories]);
-
-  useEffect(() => {
-    if (
-      ctrl.activeTab !== 'settings' ||
-      ctrl.settingsTab !== 'general' ||
-      !ctrl.signedIn ||
-      !ctrl.trustedOrigin ||
-      loaded ||
-      startedRef.current
-    ) {
-      return;
-    }
-    startedRef.current = true;
-    let active = true;
-    setLoading(true);
-    setError('');
-    loadMemories()
-      .catch((err) => {
-        if (!active || err instanceof SessionClosed) return;
-        setError(err instanceof RequestError ? err.message : 'Unable to load preferences.');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [ctrl.activeTab, ctrl.settingsTab, ctrl.signedIn, ctrl.trustedOrigin, loaded, loadMemories]);
+  const { loaded, loading, error, setError, reload } = usePanelLoader(ctrl, {
+    active:
+      ctrl.activeTab === 'settings' &&
+      ctrl.settingsTab === 'general' &&
+      ctrl.signedIn &&
+      ctrl.trustedOrigin,
+    handlerKey: 'settings:general',
+    load: loadMemories,
+    refreshMessage: 'Preferences refreshed.',
+    fallbackError: 'Unable to load preferences.',
+  });
 
   const saveTopic = (
     topic: MemoryTopic,
@@ -110,11 +83,9 @@ export function MemoryPanel({ ctrl }: { ctrl: ConsoleController }) {
         { value, version: currentVersion, confirmation: 'SAVE_MEMORY', ttl_days: ttlDays },
         false,
         (data) =>
-          Boolean(data) &&
-          typeof data === 'object' &&
-          Array.isArray((data as MemoriesResponse).memories) &&
-          (data as MemoriesResponse).memories.length === 1 &&
-          validMemoryRecord((data as MemoriesResponse).memories[0]),
+          validMemoryList(data) &&
+          data.memories.length === 1 &&
+          data.memories[0].topic === topic,
         200,
         { method: 'PUT' },
       );
@@ -123,7 +94,6 @@ export function MemoryPanel({ ctrl }: { ctrl: ConsoleController }) {
       setMemories(next);
       syncSharedPreferences(next);
       setError('');
-      setLoaded(true);
       return `Saved ${TOPIC_META[topic].label.toLowerCase()}.`;
     });
   };
@@ -155,9 +125,18 @@ export function MemoryPanel({ ctrl }: { ctrl: ConsoleController }) {
     <section aria-labelledby="memory-heading">
       <h2 id="memory-heading">General &amp; scheduling</h2>
       <p>Configure default time zone, language, clock format, and daily working hours.</p>
-      {error && <p className="warning">{error}</p>}
+      {error && (
+        <div className="warning-row">
+          <p className="warning">{error}</p>
+          <button type="button" disabled={disabled} onClick={reload}>
+            Retry
+          </button>
+        </div>
+      )}
       {loading && !loaded ? (
         <p>Loading preferences…</p>
+      ) : !loaded ? (
+        <p>Load workspace preferences before making changes.</p>
       ) : (
         <div className="panel-grid">
           {ALL_MEMORY_TOPICS.map((topic) => {
@@ -208,49 +187,44 @@ export function MemoryPanel({ ctrl }: { ctrl: ConsoleController }) {
                     id={`memory-value-${topic}`}
                     name="value"
                     maxLength={64}
+                    placeholder={topic === 'timezone' ? 'Asia/Kolkata' : '09:00-17:30'}
                     defaultValue={current?.value ?? ''}
-                    placeholder={topic === 'work_hours' ? '09:00-17:30' : 'UTC'}
                     disabled={disabled}
                     required
                   />
                 )}
+                <label htmlFor={`memory-ttl-${topic}`}>Retention days (1–90)</label>
+                <input
+                  id={`memory-ttl-${topic}`}
+                  name="ttl_days"
+                  type="number"
+                  min={1}
+                  max={90}
+                  defaultValue={30}
+                  disabled={disabled}
+                  required
+                />
+                {current && (
+                  <small>
+                    Updated {formatDate(current.updated_at)} · Expires{' '}
+                    {formatDate(current.expires_at)}
+                  </small>
+                )}
                 <div className="row">
                   <button type="submit" className="primary" disabled={disabled}>
-                    Save
+                    Save {meta.label.toLowerCase()}
                   </button>
-                </div>
-                <details className="disclosure">
-                  <summary>Expiration &amp; removal</summary>
-                  <label htmlFor={`memory-ttl-${topic}`}>Keep for (days, 1–90)</label>
-                  <input
-                    id={`memory-ttl-${topic}`}
-                    name="ttl_days"
-                    type="number"
-                    min={1}
-                    max={90}
-                    defaultValue={30}
-                    required
-                    disabled={disabled}
-                  />
                   {current && (
-                    <>
-                      <small>
-                        Expires {formatDate(current.expires_at)} ·{' '}
-                        {current.source.replaceAll('_', ' ')}
-                      </small>
-                      <div className="row">
-                        <button
-                          type="button"
-                          className="plain danger"
-                          disabled={disabled}
-                          onClick={() => forgetTopic(current)}
-                        >
-                          Forget
-                        </button>
-                      </div>
-                    </>
+                    <button
+                      type="button"
+                      className="plain danger"
+                      disabled={disabled}
+                      onClick={() => forgetTopic(current)}
+                    >
+                      Forget
+                    </button>
                   )}
-                </details>
+                </div>
               </form>
             );
           })}

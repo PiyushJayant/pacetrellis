@@ -50,7 +50,25 @@ export function NewGoalDialog({ ctrl }: { ctrl: ConsoleController }) {
     let loaded = false;
     await ctrl.action(async () => {
       const path = 'console/tasks' + (beforeId ? '?before_id=' + pathId(beforeId) : '');
-      const page = await ctrl.api<TaskPage>(path);
+      const page = await ctrl.api<TaskPage>(path, undefined, false, (res) => {
+        if (!res || typeof res !== 'object') return false;
+        const p = res as Partial<TaskPage>;
+        return (
+          Array.isArray(p.tasks) &&
+          p.tasks.length <= 20 &&
+          p.tasks.every(
+            (t) =>
+              t &&
+              typeof t === 'object' &&
+              Number.isSafeInteger(t.task_id) &&
+              t.task_id > 0 &&
+              typeof t.title === 'string' &&
+              ['pending', 'in_progress', 'done'].includes(t.status),
+          ) &&
+          (p.next_before_id === null ||
+            (Number.isSafeInteger(p.next_before_id) && (p.next_before_id as number) > 0))
+        );
+      });
       ctrl.setPicker({
         open: true,
         beforeId: beforeId ?? null,

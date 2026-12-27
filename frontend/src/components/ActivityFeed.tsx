@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { RequestError, SessionClosed } from '../lib/errors';
+import { useCallback, useState } from 'react';
 import { formatDate } from '../lib/time';
 import type { WatchInboxResponse, WatchNotification } from '../lib/types';
 import { validWatchNotification } from '../lib/workspaceValidators';
 import type { ConsoleController } from '../state/useConsoleState';
+import { usePanelLoader } from '../state/usePanelLoader';
 import { ArrowRightIcon } from './Icons';
 
 const KIND_LABELS: Record<WatchNotification['kind'], string> = {
@@ -14,11 +14,7 @@ const KIND_LABELS: Record<WatchNotification['kind'], string> = {
 
 export function ActivityFeed({ ctrl }: { ctrl: ConsoleController }) {
   const disabled = ctrl.busy || !ctrl.trustedOrigin;
-  const [loaded, setLoaded] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
   const [notifications, setNotifications] = useState<WatchNotification[]>([]);
-  const startedRef = useRef(false);
 
   const loadInbox = useCallback(async () => {
     const inboxRes = await ctrl.api<WatchInboxResponse>(
@@ -32,47 +28,22 @@ export function ActivityFeed({ ctrl }: { ctrl: ConsoleController }) {
         (res as WatchInboxResponse).notifications.every(validWatchNotification),
     );
     setNotifications(inboxRes.notifications);
-    setError('');
-    setLoaded(true);
-    return 'Activity refreshed.';
   }, [ctrl]);
 
-  useEffect(() => {
-    ctrl.registerRefreshHandler('activity', loadInbox);
-    return () => ctrl.registerRefreshHandler('activity', null);
-  }, [ctrl, loadInbox]);
-
-  useEffect(() => {
-    if (
-      ctrl.activeTab !== 'activity' ||
-      !ctrl.signedIn ||
-      !ctrl.trustedOrigin ||
-      loaded ||
-      startedRef.current
-    ) {
-      return;
-    }
-    startedRef.current = true;
-    let active = true;
-    setLoading(true);
-    setError('');
-    loadInbox()
-      .catch((err) => {
-        if (!active || err instanceof SessionClosed) return;
-        setError(err instanceof RequestError ? err.message : 'Unable to load notifications.');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [ctrl.activeTab, ctrl.signedIn, ctrl.trustedOrigin, loaded, loadInbox]);
+  const { loaded, loading, error, reload } = usePanelLoader(ctrl, {
+    active: ctrl.activeTab === 'activity' && ctrl.signedIn && ctrl.trustedOrigin,
+    handlerKey: 'activity',
+    load: loadInbox,
+    refreshMessage: 'Activity refreshed.',
+    fallbackError: 'Unable to load notifications.',
+  });
 
   return (
     <section className="panel" aria-label="Activity notifications">
       <div className="between">
-        <p className="section-lead">Review delivered task and calendar notifications.</p>
+        <p className="section-lead">
+          Review delivered task and calendar notifications (up to 50 from the last 30 days).
+        </p>
         <button
           type="button"
           className="plain link-btn icon-btn"
@@ -83,7 +54,14 @@ export function ActivityFeed({ ctrl }: { ctrl: ConsoleController }) {
           <ArrowRightIcon />
         </button>
       </div>
-      {error && <p className="warning">{error}</p>}
+      {error && (
+        <div className="warning-row">
+          <p className="warning">{error}</p>
+          <button type="button" disabled={disabled} onClick={reload}>
+            Retry
+          </button>
+        </div>
+      )}
       {loading && !loaded ? (
         <p>Loading activity…</p>
       ) : !loaded ? (
@@ -93,7 +71,7 @@ export function ActivityFeed({ ctrl }: { ctrl: ConsoleController }) {
       ) : (
         <ul className="data-list" aria-label="Delivered notifications">
           {notifications.map((n) => (
-            <li key={n.activity_event_id} className="data-item">
+            <li key={n.activity_event_id ?? n.event_id} className="data-item">
               <div className="between">
                 <strong>{KIND_LABELS[n.kind]}</strong>
                 <span className="badge">{n.source}</span>

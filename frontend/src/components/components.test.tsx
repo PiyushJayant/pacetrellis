@@ -455,7 +455,7 @@ describe('App session chat lifecycle', () => {
       expect(container.querySelector('#chat-history')?.textContent).toContain('Reply 1');
 
       fireEvent.click(screen.getByRole('button', { name: 'Account menu (Member)' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Sign out' }));
       await waitFor(() => {
         expect(container.querySelector('#workspace')).toHaveAttribute('hidden');
       });
