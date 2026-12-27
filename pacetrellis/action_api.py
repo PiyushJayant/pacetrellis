@@ -125,7 +125,7 @@ async def create_batch(batch: CreateBatch, key: OperationKey):
         ):
             raise StorageUnavailable()
         return receipt.model_dump(exclude={"key"})
-    except PermissionError:
+    except (PermissionError, RuntimeError):
         raise HTTPException(403, "Creation access denied.") from None
     except (ValidationError, StorageUnavailable):
         raise HTTPException(

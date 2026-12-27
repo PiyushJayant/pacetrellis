@@ -41,6 +41,19 @@ MONTHS = {
 }
 
 
+def resolve_unique_local_datetime(local_date: date, local_time: time, zone: ZoneInfo) -> datetime:
+    """Attach a ZoneInfo timezone only when the wall time maps to a unique instant."""
+    naive = datetime.combine(local_date, local_time)
+    first = naive.replace(tzinfo=zone, fold=0)
+    second = naive.replace(tzinfo=zone, fold=1)
+    round_trip = first.astimezone(UTC).astimezone(zone).replace(tzinfo=None)
+    if first.utcoffset() != second.utcoffset() or round_trip != naive:
+        raise ValueError(
+            "that local time is ambiguous or nonexistent due to a daylight saving change"
+        )
+    return first
+
+
 def _resolve_date(expression: str, *, today: date) -> tuple[date, str]:
     normalized = re.sub(r"\s+", " ", expression.strip().lower())
     normalized = re.sub(r"^(?:by|on|at)\s+", "", normalized)
@@ -74,7 +87,12 @@ def _resolve_date(expression: str, *, today: date) -> tuple[date, str]:
         except ValueError as error:
             raise ValueError("named date is not a valid calendar date") from error
         if explicit_year is None and resolved < today:
-            resolved = resolved.replace(year=year + 1)
+            try:
+                resolved = resolved.replace(year=year + 1)
+            except ValueError as error:
+                raise ValueError(
+                    "February 29 does not occur next year; specify an explicit year"
+                ) from error
         return resolved, "explicit named date"
 
     fixed_offsets = {
@@ -231,8 +249,8 @@ def resolve_relative_datetime(expression: str) -> str:
         resolved_date, resolved_time, interpretation = _resolve_datetime(
             expression, today=today
         )
-        local_datetime = datetime.combine(
-            resolved_date, resolved_time, tzinfo=timezone
+        local_datetime = resolve_unique_local_datetime(
+            resolved_date, resolved_time, timezone
         )
         return _result(
             "resolved",

@@ -138,6 +138,7 @@ def get_pacetrellis_trends(
             "v2" if settings.analytics_backend == "federated" else "v3"
         ),
     }
+    client = None
     try:
         client = bigquery.Client(project=settings.google_cloud_project)
         # A timed-out submission might have committed. Retry reads of this
@@ -168,7 +169,7 @@ def get_pacetrellis_trends(
             ) from None
     except AnalyticsUnavailableError:
         raise
-    except (GoogleAPIError, GoogleAuthError, TimeoutError):
+    except (GoogleAPIError, GoogleAuthError, TimeoutError, ConnectionError, OSError):
         LOGGER.warning(
             "Bounded activity analytics query failed",
             extra={"analytics_backend": settings.analytics_backend},
@@ -176,6 +177,9 @@ def get_pacetrellis_trends(
         raise AnalyticsUnavailableError(
             "Activity analytics is temporarily unavailable. Please retry shortly."
         ) from None
+    finally:
+        if client is not None and hasattr(client, "close"):
+            client.close()
     return json.dumps(
         {
             "contract_version": (

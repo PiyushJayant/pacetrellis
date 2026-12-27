@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import uuid
@@ -23,6 +24,7 @@ from pacetrellis.config_values import (
     pseudonymization_key,
     timezone_name,
 )
+from pacetrellis.resilience import validate_retry_config
 
 VALID_APP_MODES = {"full", "analytics_only"}
 VALID_AUTH_MODES = {"disabled", "identity_platform"}
@@ -62,6 +64,8 @@ def _float(name: str) -> float:
         value = float(raw)
     except ValueError as error:
         raise ValueError(f"{name} must be a number") from error
+    if not math.isfinite(value):
+        raise ValueError(f"{name} must be a finite number")
     return value
 
 
@@ -202,6 +206,10 @@ class Settings:
             scan_bytes_per_day=scan_bytes,
         )
         input_rate, output_rate, cost = model_pricing(os.environ)
+        retry_attempts = _positive_integer("ANALYTICS_RETRY_ATTEMPTS")
+        retry_base = _float("ANALYTICS_RETRY_BASE_SECONDS")
+        retry_max = _float("ANALYTICS_RETRY_MAX_SECONDS")
+        validate_retry_config(retry_attempts, retry_base, retry_max)
 
         return cls(
             app_mode=app_mode,
@@ -257,15 +265,9 @@ class Settings:
             auth_clock_skew_seconds=_integer("AUTH_CLOCK_SKEW_SECONDS"),
             analytics_backend=analytics_backend,
             bigquery_native_tvf=_sql_identifier("BIGQUERY_NATIVE_TVF"),
-            analytics_retry_attempts=_positive_integer(
-                "ANALYTICS_RETRY_ATTEMPTS"
-            ),
-            analytics_retry_base_seconds=_float(
-                "ANALYTICS_RETRY_BASE_SECONDS"
-            ),
-            analytics_retry_max_seconds=_float(
-                "ANALYTICS_RETRY_MAX_SECONDS"
-            ),
+            analytics_retry_attempts=retry_attempts,
+            analytics_retry_base_seconds=retry_base,
+            analytics_retry_max_seconds=retry_max,
             pseudonymization_key=pseudonymization_key(os.getenv("PSEUDONYMIZATION_KEY", "")),
             privacy_retention_days=_positive_integer("PRIVACY_RETENTION_DAYS"),
         )

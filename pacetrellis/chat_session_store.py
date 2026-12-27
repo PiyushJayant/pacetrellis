@@ -57,8 +57,13 @@ def _safe_history(event: Event) -> Event:
         event.error_code or event.error_message or event.finish_reason not in (None, "STOP")
     )
     if event.content and event.content.role == "model":
-        text = "".join(p.text or "" for p in event.content.parts or [] if not p.thought)
+        visible_parts = [p for p in event.content.parts or [] if not p.thought]
+        text = "".join(p.text or "" for p in visible_parts)
         unsafe = unsafe or bool(text and validate_visible_response("", text))
+        if not unsafe and len(visible_parts) != len(event.content.parts or []):
+            return event.model_copy(update={
+                "content": event.content.model_copy(update={"parts": visible_parts}),
+            })
     if unsafe:
         return event.model_copy(update={
             "content": None, "error_code": "REPLY_UNAVAILABLE", "error_message": REPLY_FAILURE,
@@ -161,7 +166,10 @@ class TenantSessionService(BaseSessionService):
                 ):
                     raise RuntimeError("Invalid session revision.")
                 pages.append(_events(events))
-            if since is not None and any(event.timestamp < since for event in pages[-1]):
+            if since is not None and any(
+                not math.isfinite(event.timestamp) or event.timestamp < since
+                for event in pages[-1]
+            ):
                 raise RuntimeError("Invalid session page.")
             remaining -= len(events)
             cursor = row.get("before_version")

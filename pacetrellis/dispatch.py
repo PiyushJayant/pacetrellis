@@ -62,7 +62,8 @@ class DispatchConfig:
         queue = os.getenv("DISPATCH_QUEUE", "")
         account = rf"[a-z][a-z0-9-]{{4,28}}[a-z0-9]@{re.escape(project)}\.iam\.gserviceaccount\.com"
         if not (
-            os.getenv("ENVIRONMENT") == "production"
+            os.getenv("ENVIRONMENT", "").strip() == "production"
+            and os.getenv("COST_PROFILE", "").strip().lower() not in {"staging", "local"}
             and settings.app_mode == "full"
             and settings.auth_mode == "identity_platform"
             and re.fullmatch(_ORIGIN, dispatch_worker_url)
@@ -190,11 +191,16 @@ def _enqueue(cfg: DispatchConfig, jobs: list[Work]) -> int:
                 timeout=5,
                 allow_redirects=False,
             )
-            if response.status_code == 409 and (
-                response.json().get("error", {}).get("status") == "ALREADY_EXISTS"
-            ):
-                duplicates += 1
-            elif response.status_code not in (200, 201):
+            if response.status_code == 409:
+                try:
+                    status = response.json().get("error", {}).get("status")
+                except ValueError:
+                    status = None
+                if status == "ALREADY_EXISTS":
+                    duplicates += 1
+                    continue
+                raise RuntimeError("Queue write unsuccessful")
+            if response.status_code not in (200, 201):
                 raise RuntimeError("Queue write unsuccessful")
     return duplicates
 

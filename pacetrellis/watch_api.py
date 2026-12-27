@@ -40,8 +40,8 @@ async def subscriptions():
 
 
 @router.put("/{source}", response_model=SettingsResult)
-async def configure(source: Source, settings: Subscription):
-    return await _run("watch_put", {"source": source, **settings.model_dump()})
+async def configure(source: Source, subscription: Subscription):
+    return await _run("watch_put", {"source": source, **subscription.model_dump()})
 
 
 @router.delete("/{source}", response_model=SettingsResult)

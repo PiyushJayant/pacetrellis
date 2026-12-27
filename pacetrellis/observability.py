@@ -57,7 +57,7 @@ _LABELS = {
     "security_event": {"authentication_failed", "membership_denied",
                        "membership_verification_failed"},
     "budget_limit": {"calls", "elapsed", "tokens", "cost", "tool_calls", "invalid_read",
-                     "repeated_read", "tenant_quota", "quota_unavailable"},
+                     "repeated_read", "tenant_quota", "quota_unavailable", "invalid_model_config"},
     "dispatch_status": _DISPATCH,
     "analytics_backend": {"federated", "native"},
     "workflow_operation": GOAL_OPERATIONS | STORAGE_OPERATIONS | {

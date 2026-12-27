@@ -185,6 +185,7 @@ def test_transport_binds_realm_and_avoids_credentials_in_urls(monkeypatch):
     session.post.return_value.status_code = 200
     session.post.return_value.json.return_value = {}
     monkeypatch.setattr(identity_provider, "AuthorizedSession", lambda _: session)
+    monkeypatch.setattr(provider, "_session", None)
     session.__enter__.return_value = session
     provider.set_claims("account", {"app_role": "member"})
     assert session.post.call_args.args[0].endswith("/tenants/realm/accounts:update")
@@ -303,6 +304,7 @@ def test_orphan_claims_confer_no_access_and_block_cross_tenant_invite(auth, monk
 @pytest.mark.parametrize("failure_mode", ["lookup_503", "adc_error"])
 def test_provider_outage_denies_protected_routes_and_refresh(monkeypatch, auth, failure_mode):
     client, _ = auth
+    monkeypatch.setattr(provider, "_session", None)
     if failure_mode == "lookup_503":
         resp = MagicMock(status_code=503)
         session = MagicMock()

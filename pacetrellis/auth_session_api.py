@@ -9,7 +9,7 @@ from google.auth.exceptions import GoogleAuthError
 from pydantic import Field, SecretStr, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from pacetrellis.api_types import ApiModel
+from pacetrellis.api_types import ApiModel, RequestTooLargeError, read_bounded_body
 from pacetrellis.config import settings
 from pacetrellis.identity import Principal, _verifier, authorize
 from pacetrellis.identity_provider import BINDING, Tokens, provider
@@ -71,7 +71,11 @@ def _login(form: SignIn) -> tuple[Principal, Tokens]:
         plan = membership_store.invitation("prepare", **fields)
         if not plan.get("tenant_id") or plan.get("role") not in VALID_ROLES:
             raise MembershipUnavailableError("invalid invitation")
-        tenant, role = UUID(plan["tenant_id"]), plan["role"]
+        try:
+            tenant = UUID(plan["tenant_id"])
+        except (ValueError, TypeError):
+            raise MembershipUnavailableError("invalid invitation") from None
+        role = plan["role"]
         principal, tokens = _sync(principal, tokens, tenant, role, form.invitation_id)
         receipt = membership_store.invitation(
             "accept", **fields, tenant_id=str(tenant), role=role,
@@ -82,7 +86,10 @@ def _login(form: SignIn) -> tuple[Principal, Tokens]:
     else:
         # Only a fresh password exchange can resynchronize a changed grant.
         # A refresh, including an old refresh token, cannot rewrite claims.
-        tenant = UUID(principal.claims[settings.identity_tenant_claim])
+        raw_tenant = principal.claims.get(settings.identity_tenant_claim)
+        if not raw_tenant:
+            raise MembershipDeniedError("active tenant claim required")
+        tenant = UUID(raw_tenant)
         grant = membership_store.session_grant(
             tenant_id=tenant, subject_id=principal.subject_id, issuer=principal.issuer,
             external_subject=principal.uid,
@@ -124,19 +131,26 @@ def _exchange(form: SignIn | Refresh):
 async def _session(request: Request, model: type[SignIn] | type[Refresh]):
     if settings.auth_mode != "identity_platform" or not settings.identity_platform_web_api_key:
         raise HTTPException(503, "Sign-in unavailable.")
+    fetch_site = request.headers.get("sec-fetch-site")
+    origin = request.headers.get("origin")
+    expected_origin = f"{request.url.scheme}://{request.url.netloc}" if request.url.netloc else ""
+    cross_origin = (
+        (fetch_site is not None and fetch_site != "same-origin")
+        or (origin is not None and origin != expected_origin)
+    )
     if (
-        request.headers.get("sec-fetch-site", "same-origin") != "same-origin"
-        or request.headers.get("content-type", "").split(";")[0].lower() != "application/json"
+        cross_origin
+        or request.headers.get("content-type", "").split(";")[0].strip().lower()
+        != "application/json"
         or request.url.query
     ):
         raise HTTPException(400, "Expected same-origin JSON.")
     # FastAPI's default validation errors can echo credentials. Parse bounded
     # input here and emit a fixed error even for malformed or unexpected fields.
-    body = bytearray()
-    async for chunk in request.stream():
-        if len(body) + len(chunk) > 16384:
-            raise HTTPException(413, "Request too large.")
-        body.extend(chunk)
+    try:
+        body = await read_bounded_body(request, 16384)
+    except RequestTooLargeError:
+        raise HTTPException(413, "Request too large.") from None
     try:
         form = model.model_validate_json(body)
     except ValidationError:

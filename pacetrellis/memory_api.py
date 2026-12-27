@@ -87,7 +87,7 @@ def relevant_topics(query: str) -> list[str]:
 
 
 async def _command(op: str, payload: dict) -> dict:
-    if settings.auth_mode != "identity_platform":
+    if settings.auth_mode != "identity_platform" or settings.app_mode != "full":
         raise HTTPException(403, "Authentication required.")
     try:
         role = require_identity().role

@@ -27,6 +27,11 @@ def test_suggestions_are_read_only_and_launch_rejects_overrides(monkeypatch):
             "version": 1, "steps": [{"task_id": 1}],
         }
 
+    monkeypatch.setattr(
+        skills_api,
+        "settings",
+        replace(skills_api.settings, auth_mode="identity_platform", app_mode="full"),
+    )
     monkeypatch.setattr(skills_api, "execute", execute)
     client = TestClient(app)
     with identity_scope(actor):

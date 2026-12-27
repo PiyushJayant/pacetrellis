@@ -6,11 +6,11 @@ import uuid
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from pacetrellis.api_types import ApiModel
 from pacetrellis.config import settings
-from pacetrellis.identity import RequestIdentity, derive_subject_id
+from pacetrellis.identity import RequestIdentity, derive_subject_id, require_identity
 from pacetrellis.membership import (
     MembershipConflictError,
     MembershipUnavailableError,
@@ -26,7 +26,7 @@ class ProvisionMemberRequest(ApiModel):
     role: TenantRole = "member"
 
 
-class UpdateMemberRoleRequest(BaseModel):
+class UpdateMemberRoleRequest(ApiModel):
     role: TenantRole
 
 
@@ -36,7 +36,14 @@ def _administrator(request: Request) -> RequestIdentity:
             status_code=403,
             detail="Tenant administration requires authenticated identity mode.",
         )
-    identity: RequestIdentity = request.state.identity
+    identity = getattr(request.state, "identity", None)
+    if identity is None:
+        try:
+            identity = require_identity()
+        except RuntimeError:
+            raise HTTPException(
+                status_code=403, detail="Tenant administration is forbidden."
+            ) from None
     if identity.role not in {"owner", "admin"}:
         raise HTTPException(status_code=403, detail="Tenant administration is forbidden.")
     return identity

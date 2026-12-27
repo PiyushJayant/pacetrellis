@@ -14,7 +14,7 @@ from pacetrellis.runtime_store import StorageUnavailable, execute
 from pacetrellis.workflows import RetryWorkflow, StartWorkflow, WorkflowIds
 
 router = APIRouter(prefix="/api/workflows", tags=["workflows"])
-_ERRORS = {"forbidden": 403, "not_found": 404, "conflict": 409, "invalid": 422}
+_ERRORS = {"not_found": 404, "conflict": 409, "invalid": 422}
 _PRIVATE = {"lease_id", "lease_until", "owner_id", "tenant_id", "subject_id"}
 
 

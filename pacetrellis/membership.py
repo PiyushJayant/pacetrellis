@@ -26,15 +26,6 @@ class MembershipConflictError(RuntimeError):
 
 
 @dataclass(frozen=True)
-class Membership:
-    tenant_id: uuid.UUID
-    subject_id: uuid.UUID
-    external_subject: str
-    role: str
-    status: str = "active"
-
-
-@dataclass(frozen=True)
 class SessionGrant:
     role: str
     claim_id: uuid.UUID | None

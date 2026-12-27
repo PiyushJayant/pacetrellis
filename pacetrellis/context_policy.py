@@ -219,34 +219,32 @@ def compact_specialist_history(callback_context: Any, llm_request: Any) -> LlmRe
     prompt content.
     """
 
+    contents = list(getattr(llm_request, "contents", None) or [])
+    maximum = settings.agent_context_max_events
+    if len(contents) > maximum:
+        start = len(contents) - maximum
+        while start < len(contents) and not _is_safe_user_boundary(contents[start]):
+            start += 1
+        if start == len(contents):
+            llm_request.contents = []
+            return LlmResponse(
+                content=types.Content(role="model", parts=[
+                    types.Part(text="Context limit reached. Please restate the current request.")
+                ]),
+                turn_complete=True,
+            )
+        retained = contents[start:]
+        llm_request.contents = retained
+        LOGGER.info(
+            "specialist context compacted",
+            extra={
+                "context_events_before": len(contents),
+                "context_events_after": len(retained),
+            },
+        )
     blocked = check_model_budget(callback_context, llm_request)
     if blocked is not None:
         return blocked
-    contents = list(getattr(llm_request, "contents", None) or [])
-    maximum = settings.agent_context_max_events
-    if len(contents) <= maximum:
-        return None
-
-    start = len(contents) - maximum
-    while start < len(contents) and not _is_safe_user_boundary(contents[start]):
-        start += 1
-    if start == len(contents):
-        llm_request.contents = []
-        return LlmResponse(
-            content=types.Content(role="model", parts=[
-                types.Part(text="Context limit reached. Please restate the current request.")
-            ]),
-            turn_complete=True,
-        )
-    retained = contents[start:]
-    llm_request.contents = retained
-    LOGGER.info(
-        "specialist context compacted",
-        extra={
-            "context_events_before": len(contents),
-            "context_events_after": len(retained),
-        },
-    )
     return None
 
 

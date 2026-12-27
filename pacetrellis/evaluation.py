@@ -24,7 +24,9 @@ _TOOLS = {
     "calendar_agent": {"create_event", "list_events", "delete_event", "delete_events",
                        "resolve_relative_date", "resolve_relative_datetime"},
     "analytics_agent": {"resolve_reporting_period", "get_pacetrellis_trends"},
-    "pacetrellis_orchestrator": {"search_note_evidence"},
+    "pacetrellis_orchestrator": {
+        "search_note_evidence", "load_memory", "propose_task_plan", "read_goal_review",
+    },
 }
 VALID_AGENTS = set(_TOOLS)
 _ALL_TOOLS = set.union(*_TOOLS.values())
