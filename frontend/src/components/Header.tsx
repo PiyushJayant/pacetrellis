@@ -1,8 +1,23 @@
+import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import type { ConsoleController } from '../state/useConsoleState';
-import { LogOutIcon, RefreshIcon, SettingsIcon, UserIcon } from './Icons';
+import {
+  ChevronDownIcon,
+  LogOutIcon,
+  RefreshIcon,
+  SettingsIcon,
+  UserIcon,
+} from './Icons';
 
 export function Header({ ctrl }: { ctrl: ConsoleController }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+
   const controlDisabled = ctrl.busy || !ctrl.trustedOrigin;
+  const account = ctrl.signedIn ? ctrl.accountRef.current : null;
+  const roleLabel = ctrl.role ? ctrl.role[0].toUpperCase() + ctrl.role.slice(1) : 'Account';
+  const inSettings = ctrl.activeTab === 'settings';
   const refreshLabel =
     ctrl.activeTab === 'goals'
       ? 'Refresh goals and approvals'
@@ -11,8 +26,32 @@ export function Header({ ctrl }: { ctrl: ConsoleController }) {
         : ctrl.activeTab === 'activity'
           ? 'Refresh activity'
           : 'Refresh settings';
-  const roleLabel = ctrl.role ? ctrl.role[0].toUpperCase() + ctrl.role.slice(1) : 'Account';
-  const inSettings = ctrl.activeTab === 'settings';
+
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [ctrl.signedIn, ctrl.resetEpoch]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!containerRef.current?.contains(event.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        flushSync(() => setMenuOpen(false));
+        toggleRef.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menuOpen]);
 
   return (
     <header>
@@ -24,61 +63,103 @@ export function Header({ ctrl }: { ctrl: ConsoleController }) {
         </svg>
         PaceTrellis
       </div>
-      <div id="account" className="row header-controls" hidden={!ctrl.signedIn}>
-        <span id="updated">{ctrl.updatedLabel}</span>
+      <div id="account" className="profile-dropdown" ref={containerRef} hidden={!ctrl.signedIn}>
         <button
-          id="refresh"
+          ref={toggleRef}
+          id="profile-toggle"
           type="button"
-          className="icon-btn"
-          title={refreshLabel}
-          aria-label={refreshLabel}
-          disabled={controlDisabled}
-          onClick={() =>
-            void ctrl.action(async () => {
-              const handler = ctrl.getActiveRefreshHandler();
-              if (handler) {
-                const msg = await handler();
-                return msg || 'Section refreshed.';
-              }
-              ctrl.closeTimeZoneFixes();
-              ctrl.clearCompletedReviews();
-              await ctrl.refresh();
-              return 'Workspace refreshed.';
-            })
-          }
+          className="profile-trigger"
+          aria-haspopup="true"
+          aria-expanded={menuOpen}
+          aria-controls="profile-menu"
+          aria-label={`Account menu (${roleLabel})`}
+          onClick={() => flushSync(() => setMenuOpen((prev) => !prev))}
         >
-          <RefreshIcon />
-          <span className="btn-label-sm">Refresh</span>
-        </button>
-        <button
-          id="tab-settings"
-          type="button"
-          className={inSettings ? 'icon-btn active' : 'icon-btn'}
-          title="Settings"
-          aria-label="Settings"
-          aria-current={inSettings ? 'page' : undefined}
-          disabled={controlDisabled}
-          onClick={() => ctrl.openSection('settings')}
-        >
-          <SettingsIcon />
-          <span className="btn-label-sm">Settings</span>
-        </button>
-        <span className="header-divider" aria-hidden="true" />
-        <span className="profile-chip" title={`Signed in as ${roleLabel}`}>
-          <UserIcon />
+          <span className="profile-avatar" aria-hidden="true">
+            <UserIcon width="16" height="16" />
+          </span>
           <span>{roleLabel}</span>
-        </span>
-        <button
-          id="exit"
-          type="button"
-          className="plain icon-btn"
-          title="Sign out"
-          aria-label="Sign out"
-          onClick={() => ctrl.clear()}
-        >
-          <LogOutIcon />
-          <span className="btn-label-sm">Sign out</span>
+          <ChevronDownIcon className="icon profile-chevron" width="16" height="16" />
         </button>
+        <div
+          id="profile-menu"
+          className="profile-menu"
+          aria-label="Account menu"
+          hidden={!menuOpen}
+        >
+          <div className="profile-meta">
+            <div className="between">
+              <span className="badge">{roleLabel}</span>
+              <span id="updated">{ctrl.updatedLabel}</span>
+            </div>
+            {account && (
+              <dl className="profile-ids">
+                <div>
+                  <dt>Account ID</dt>
+                  <dd className="id-text">{account.subject_id}</dd>
+                </div>
+                <div>
+                  <dt>Workspace ID</dt>
+                  <dd className="id-text">{account.tenant_id}</dd>
+                </div>
+              </dl>
+            )}
+          </div>
+          <div className="profile-menu-divider" aria-hidden="true" />
+          <button
+            id="refresh"
+            type="button"
+            className="profile-item icon-btn"
+            title={refreshLabel}
+            aria-label={refreshLabel}
+            disabled={controlDisabled}
+            onClick={() =>
+              void ctrl.action(async () => {
+                const handler = ctrl.getActiveRefreshHandler();
+                if (handler) {
+                  const msg = await handler();
+                  return msg || 'Section refreshed.';
+                }
+                ctrl.closeTimeZoneFixes();
+                ctrl.clearCompletedReviews();
+                await ctrl.refresh();
+                return 'Workspace refreshed.';
+              })
+            }
+          >
+            <RefreshIcon />
+            <span>Refresh</span>
+          </button>
+          <button
+            id="tab-settings"
+            type="button"
+            className={inSettings ? 'profile-item icon-btn active' : 'profile-item icon-btn'}
+            aria-label="Settings"
+            aria-current={inSettings ? 'page' : undefined}
+            disabled={controlDisabled}
+            onClick={() => {
+              setMenuOpen(false);
+              ctrl.openSection('settings');
+            }}
+          >
+            <SettingsIcon />
+            <span>Settings</span>
+          </button>
+          <div className="profile-menu-divider" aria-hidden="true" />
+          <button
+            id="exit"
+            type="button"
+            className="profile-item profile-item-danger icon-btn"
+            aria-label="Sign out"
+            onClick={() => {
+              setMenuOpen(false);
+              ctrl.clear();
+            }}
+          >
+            <LogOutIcon />
+            <span>Sign out</span>
+          </button>
+        </div>
       </div>
     </header>
   );

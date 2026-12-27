@@ -454,10 +454,12 @@ describe('App session chat lifecycle', () => {
       expect(container.querySelector('#chat-history')?.textContent).toContain('Turn one');
       expect(container.querySelector('#chat-history')?.textContent).toContain('Reply 1');
 
+      fireEvent.click(screen.getByRole('button', { name: 'Account menu (Member)' }));
       fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
       await waitFor(() => {
         expect(container.querySelector('#workspace')).toHaveAttribute('hidden');
       });
+      expect(container.querySelector('#profile-menu')).toHaveAttribute('hidden');
       expect(container.querySelector('#chat-history')).toBeNull();
       expect(container.querySelector('#reply')?.textContent).toBe('');
     } finally {

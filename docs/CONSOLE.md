@@ -33,7 +33,7 @@ describes sign-in, invitations and the separate service and user credentials.
    before retrying. The console retains the key for an unverified operation
    during the session. Keep the same payload and key for that retry.
 
-Workspace navigation uses three primary tabs plus **Settings** in the top-right header:
+Workspace navigation uses three primary tabs plus the top-right **user profile menu**:
 
 - **Goals** — Assistant chat, goal rail, goal details (with lazy **Load tasks**
   via `GET /api/console/goals/{goal_id}/tasks`), workflow runs/templates,
@@ -42,12 +42,13 @@ Workspace navigation uses three primary tabs plus **Settings** in the top-right 
   read-only note viewer backed by `GET /api/console/notes/{note_id}`.
 - **Activity** — Delivered task and calendar notifications with a link to
   notification rules.
-- **Settings** (top-right header) — Sub-sections for **General** (time zone,
-  language, clock format, work hours), **Notifications** (watch subscriptions
-  and quiet hours), **Calendar time zones** (lazy review of unzoned events),
-  **Privacy** (self-service erasure requests), and role-gated **Admin**
-  (members, pending invitations via `GET /api/tenant/invitations`, and tenant
-  erasure requests).
+- **Account menu** (top-right profile dropdown) — Shows role, last-updated
+  time, account ID, workspace ID, **Refresh**, **Settings**, and **Sign out**.
+  **Settings** contains **General** (time zone, language, clock format, work
+  hours), **Notifications** (watch subscriptions and quiet hours), **Calendar
+  time zones** (lazy review of unzoned events), **Privacy** (self-service
+  erasure requests), and role-gated **Admin** (members, pending invitations via
+  `GET /api/tenant/invitations`, and tenant erasure requests).
 
 See [workflow recovery](PERSISTENT_TASKS.md), [consent and scheduling](PERSISTENT_RUNTIME.md)
 and [reporting](REPORTING.md) for the underlying API contracts.

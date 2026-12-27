@@ -711,19 +711,32 @@ describe('App 4-section navigation and role-gated Admin', () => {
       expect(screen.getByRole('tab', { name: 'Goals' })).toBeInTheDocument();
       expect(screen.getByRole('tab', { name: 'Activity' })).toBeInTheDocument();
       expect(screen.queryByRole('tab', { name: 'Settings' })).toBeNull();
-      expect(screen.getByRole('button', { name: 'Settings' })).toBeInTheDocument();
-      expect(screen.getByTitle('Signed in as Member')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Team' })).toBeNull();
 
+      const profileTrigger = screen.getByRole('button', { name: 'Account menu (Member)' });
+      fireEvent.click(profileTrigger);
+      expect(screen.getByText(SUBJECT_ID)).toBeInTheDocument();
+      expect(screen.getByText(TENANT_ID)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Refresh goals and approvals' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
+
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(profileTrigger).toHaveAttribute('aria-expanded', 'false');
+      expect(document.activeElement).toBe(profileTrigger);
+
+      fireEvent.click(profileTrigger);
       fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
       expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
+      expect(profileTrigger).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.queryByRole('button', { name: 'New goal' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Calendar time zones' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Admin' })).toBeNull();
+
+      fireEvent.click(profileTrigger);
       expect(screen.getByRole('button', { name: 'Settings' })).toHaveAttribute(
         'aria-current',
         'page',
       );
-      expect(screen.queryByRole('button', { name: 'New goal' })).toBeNull();
-      expect(screen.getByRole('button', { name: 'Calendar time zones' })).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Admin' })).toBeNull();
     } finally {
       if (origAny) Object.defineProperty(AbortSignal, 'any', origAny);
       else delete (AbortSignal as unknown as Record<string, unknown>).any;

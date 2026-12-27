@@ -39,6 +39,9 @@ const waitForAction = async (id, doc = document) => {
   });
 };
 const click = async id => {
+  if ((id === 'refresh' || id === 'tab-settings' || id === 'exit') && el('profile-menu').hidden) {
+    el('profile-toggle').click();
+  }
   el(id).click();
   await waitForAction(id);
 };
@@ -814,6 +817,7 @@ def test_keyboard_stream_final_text_retry_and_signout_mid_turn(tmp_path):
     el('message').value = 'private follow-up';
     el('send').click();
     await pending;
+    el('profile-toggle').click();
     el('exit').click();
     check(signal.aborted && el('workspace').hidden && !el('message').value
       && !el('reply').textContent, 'could not sign out mid-stream');
@@ -988,6 +992,7 @@ def test_error_focus_and_live_status_announcements(tmp_path):
     check(document.activeElement === el('ids'), 'missing task ID error focus');
     el('create').querySelector('[data-dismiss]').click();
     routes['/api/console/overview'] = new Response('internal detail', {status: 503});
+    if (el('profile-menu').hidden) el('profile-toggle').click();
     el('refresh').focus();
     await click('refresh');
     check(el('notice').classList.contains('error')
