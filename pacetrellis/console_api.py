@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi import Path as ApiPath
 from fastapi.responses import FileResponse
 from pydantic import AwareDatetime, Field, ValidationError
 
@@ -15,6 +16,13 @@ from pacetrellis.runtime_store import StorageUnavailable, execute
 
 router = APIRouter(tags=["console"])
 _ASSETS = Path(__file__).with_name("console")
+_FAVICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">'
+    '<rect width="40" height="40" rx="11" fill="#0c6257"/>'
+    '<path d="M9 20l7 7 15-15" stroke="#e1ffd0" stroke-width="4" fill="none"/>'
+    '<path d="M22 29l9-9" stroke="#a8e7ca" stroke-width="3"/>'
+    "</svg>"
+)
 _HEADERS = {
     "Cache-Control": "no-store",
     "Content-Security-Policy": (
@@ -62,6 +70,25 @@ class TaskPage(ApiModel):
     next_before_id: BrowserId | None
 
 
+class GoalTaskItem(ApiModel):
+    task_id: BrowserId
+    title: str | None = Field(default=None, max_length=180)
+    status: Literal["pending", "in_progress", "done", "missing"]
+
+
+class GoalTasks(ApiModel):
+    goal_id: UUID
+    tasks: list[GoalTaskItem] = Field(max_length=32)
+
+
+class NoteDetail(ApiModel):
+    note_id: BrowserId
+    title: str = Field(max_length=256)
+    content: str = Field(max_length=65536)
+    tags: str = Field(max_length=1024)
+    created_at: AwareDatetime
+
+
 @router.get("/console", include_in_schema=False)
 async def shell():
     return FileResponse(_ASSETS / "index.html", headers=_HEADERS, media_type="text/html")
@@ -75,6 +102,16 @@ async def stylesheet():
 @router.get("/console/console.js", include_in_schema=False)
 async def javascript():
     return FileResponse(_ASSETS / "console.js", headers=_HEADERS, media_type="text/javascript")
+
+
+@router.get("/console/favicon.svg", include_in_schema=False)
+async def favicon():
+    return Response(content=_FAVICON_SVG, media_type="image/svg+xml", headers=_HEADERS)
+
+
+@router.get("/favicon.ico", include_in_schema=False)
+async def favicon_ico():
+    return Response(status_code=204, headers=_HEADERS)
 
 
 def _require_console_member() -> None:
@@ -126,3 +163,48 @@ async def open_tasks(response: Response, query: Annotated[TaskQuery, Query()]):
         raise HTTPException(503, "Task list temporarily unavailable.") from None
     response.headers["Cache-Control"] = "private, no-store"
     return page
+
+
+@router.get("/api/console/goals/{goal_id}/tasks", response_model=GoalTasks)
+async def goal_tasks(goal_id: UUID, response: Response):
+    """Return owner-scoped task names and statuses for one goal in plan order."""
+    _require_console_member()
+    try:
+        raw = await execute("console_goal_tasks", {"goal_id": str(goal_id)})
+        if raw.get("error") == "not_found":
+            raise HTTPException(404, "Goal not found.")
+        if "error" in raw:
+            raise StorageUnavailable()
+        result = GoalTasks.model_validate(raw)
+        if result.goal_id != goal_id:
+            raise StorageUnavailable()
+    except PermissionError:
+        raise HTTPException(403, "Access denied.") from None
+    except (StorageUnavailable, ValidationError):
+        raise HTTPException(503, "Goal tasks temporarily unavailable.") from None
+    response.headers["Cache-Control"] = "private, no-store"
+    return result
+
+
+@router.get("/api/console/notes/{note_id}", response_model=NoteDetail)
+async def note_detail(
+    note_id: Annotated[int, ApiPath(ge=1, le=BROWSER_ID_LIMIT - 1)],
+    response: Response,
+):
+    """Return full owner-scoped note text for read-only viewing."""
+    _require_console_member()
+    try:
+        raw = await execute("console_note_get", {"note_id": note_id})
+        if raw.get("error") == "not_found":
+            raise HTTPException(404, "Note not found.")
+        if "error" in raw:
+            raise StorageUnavailable()
+        result = NoteDetail.model_validate(raw)
+        if result.note_id != note_id:
+            raise StorageUnavailable()
+    except PermissionError:
+        raise HTTPException(403, "Access denied.") from None
+    except (StorageUnavailable, ValidationError):
+        raise HTTPException(503, "Note temporarily unavailable.") from None
+    response.headers["Cache-Control"] = "private, no-store"
+    return result

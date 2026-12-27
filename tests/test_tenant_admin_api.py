@@ -121,3 +121,19 @@ def test_policy_conflict_is_safe(monkeypatch, client_for_role):
     )
     assert response.status_code == 409
     assert "sensitive" not in response.text
+
+
+def test_list_invitations_calls_membership_store(monkeypatch, client_for_role):
+    captured = {}
+
+    def invitation(operation, **kwargs):
+        captured["operation"] = operation
+        captured.update(kwargs)
+        return {"invitations": [{"invitation_id": str(TARGET_ID), "role": "viewer"}]}
+
+    monkeypatch.setattr(tenant_admin_api.membership_store, "invitation", invitation)
+    response = client_for_role(role="owner").get("/api/tenant/invitations")
+    assert response.status_code == 200
+    assert captured["operation"] == "list"
+    assert response.json()["invitations"][0]["role"] == "viewer"
+    assert client_for_role(role="member").get("/api/tenant/invitations").status_code == 403

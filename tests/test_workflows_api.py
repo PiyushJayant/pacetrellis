@@ -145,3 +145,14 @@ def test_unauthorized_and_disabled_mode_denied_before_storage(api, monkeypatch):
     monkeypatch.setattr(workflows, "settings", replace(workflows.settings, auth_mode="disabled"))
     assert client.post(f"{PATH}/advance").status_code == 403
     assert not calls
+
+
+def test_workflow_get_accepts_optional_step_titles_and_rejects_oversized(api):
+    client, _, replies = api
+    titled_steps = [{"task_id": 1, "depends_on": [], "title": "Read Raft paper"}]
+    replies.append({**SNAPSHOT, "steps": titled_steps})
+    ok = client.get(PATH)
+    assert ok.status_code == 200
+    assert ok.json()["steps"][0]["title"] == "Read Raft paper"
+    replies.append({**SNAPSHOT, "steps": [{"task_id": 1, "depends_on": [], "title": "x" * 181}]})
+    assert client.get(PATH).status_code == 503

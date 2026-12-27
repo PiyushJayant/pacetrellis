@@ -358,7 +358,10 @@ async def identity_middleware(request: Request, call_next):
     if (
         settings.auth_mode == "identity_platform" and settings.app_mode == "full"
         and request.method == "GET"
-        and request.scope["path"] in {"/console", "/console/console.css", "/console/console.js"}
+        and request.scope["path"] in {
+            "/console", "/console/console.css", "/console/console.js",
+            "/console/favicon.svg", "/favicon.ico",
+        }
     ):
         return await call_next(request)
 
