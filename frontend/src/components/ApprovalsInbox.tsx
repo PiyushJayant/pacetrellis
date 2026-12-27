@@ -3,6 +3,15 @@ import { formatDate } from '../lib/time';
 import type { Approval } from '../lib/types';
 import { pathId, sameBooking, sameFields, validApproval, validBooking } from '../lib/validators';
 import type { ConsoleController } from '../state/useConsoleState';
+import {
+  AlertTriangleIcon,
+  ArrowRightIcon,
+  CalendarClockIcon,
+  CalendarPlusIcon,
+  CheckIcon,
+  ListChecksIcon,
+  TrashIcon,
+} from './Icons';
 
 function formatTargets(approval: Approval): string {
   if (approval.targets?.length) {
@@ -41,7 +50,9 @@ export function ApprovalsInbox({ ctrl }: { ctrl: ConsoleController }) {
             <button
               key={label}
               type="button"
-              className={approve ? (destructive ? 'danger-solid' : 'primary') : 'plain'}
+              className={
+                approve ? (destructive ? 'danger-solid icon-btn' : 'primary icon-btn') : 'plain'
+              }
               disabled={disabled}
               onClick={() =>
                 ctrl.confirmChange(
@@ -75,7 +86,8 @@ export function ApprovalsInbox({ ctrl }: { ctrl: ConsoleController }) {
                 )
               }
             >
-              {label}
+              {approve && (destructive ? <TrashIcon /> : <CheckIcon />)}
+              <span>{label}</span>
             </button>
           ))}
         </div>
@@ -104,7 +116,10 @@ export function ApprovalsInbox({ ctrl }: { ctrl: ConsoleController }) {
           <>
             {ctrl.bookings.length > 0 && (
               <div className="approval-group" role="group" aria-label="Calendar bookings">
-                <h3 className="approval-group-title">Calendar bookings</h3>
+                <h3 className="approval-group-title inline-icon-text">
+                  <CalendarClockIcon />
+                  <span>Calendar bookings</span>
+                </h3>
                 {ctrl.bookings.map((b) => {
                   const when =
                     formatDate(b.start, b.timezone) +
@@ -136,7 +151,7 @@ export function ApprovalsInbox({ ctrl }: { ctrl: ConsoleController }) {
                             <button
                               key={label}
                               type="button"
-                              className={approve ? 'primary' : 'plain'}
+                              className={approve ? 'primary icon-btn' : 'plain'}
                               disabled={disabled}
                               onClick={() =>
                                 ctrl.confirmChange(
@@ -161,7 +176,8 @@ export function ApprovalsInbox({ ctrl }: { ctrl: ConsoleController }) {
                                 )
                               }
                             >
-                              {label}
+                              {approve && <CalendarPlusIcon />}
+                              <span>{label}</span>
                             </button>
                           );
                         })}
@@ -173,7 +189,10 @@ export function ApprovalsInbox({ ctrl }: { ctrl: ConsoleController }) {
             )}
             {taskUpdates.length > 0 && (
               <div className="approval-group" role="group" aria-label="Task updates">
-                <h3 className="approval-group-title">Task updates</h3>
+                <h3 className="approval-group-title inline-icon-text">
+                  <ListChecksIcon />
+                  <span>Task updates</span>
+                </h3>
                 {taskUpdates.map((a) => renderApprovalCard(a, false))}
               </div>
             )}
@@ -183,7 +202,10 @@ export function ApprovalsInbox({ ctrl }: { ctrl: ConsoleController }) {
                 role="group"
                 aria-label="Destructive deletions"
               >
-                <h3 className="approval-group-title">Destructive deletions</h3>
+                <h3 className="approval-group-title inline-icon-text">
+                  <AlertTriangleIcon />
+                  <span>Destructive deletions</span>
+                </h3>
                 {deletions.map((a) => renderApprovalCard(a, true))}
               </div>
             )}
@@ -193,11 +215,12 @@ export function ApprovalsInbox({ ctrl }: { ctrl: ConsoleController }) {
       <div className="tools">
         <button
           type="button"
-          className="plain link-btn"
+          className="plain link-btn icon-btn"
           disabled={disabled}
           onClick={() => ctrl.openSection('settings', 'calendar')}
         >
-          Fix missing event time zones →
+          <span>Fix missing event time zones</span>
+          <ArrowRightIcon />
         </button>
       </div>
     </aside>

@@ -4,6 +4,7 @@ import type { NoteDetail, SearchMatch, SearchResponse } from '../lib/types';
 import { pathId } from '../lib/validators';
 import { validNoteDetail, validSearchMatch } from '../lib/workspaceValidators';
 import type { ConsoleController } from '../state/useConsoleState';
+import { FileTextIcon, SearchIcon } from './Icons';
 
 export function SearchPanel({ ctrl }: { ctrl: ConsoleController }) {
   const disabled = ctrl.busy || !ctrl.trustedOrigin;
@@ -87,9 +88,10 @@ export function SearchPanel({ ctrl }: { ctrl: ConsoleController }) {
     : [];
 
   return (
-    <section className="panel" aria-labelledby="search-heading">
-      <h2 id="search-heading">Notes</h2>
-      <p>Search your saved notes and open any match to inspect its full content.</p>
+    <section className="panel" aria-label="Notes workspace">
+      <p className="section-lead">
+        Search your saved notes and open any match to inspect its full content.
+      </p>
       <form className="subcard" onSubmit={onSubmit}>
         <label htmlFor="search-query">Search notes</label>
         <div className="inline-controls">
@@ -101,8 +103,9 @@ export function SearchPanel({ ctrl }: { ctrl: ConsoleController }) {
             required
             disabled={disabled}
           />
-          <button type="submit" className="primary" disabled={disabled}>
-            Search
+          <button type="submit" className="primary icon-btn" disabled={disabled}>
+            <SearchIcon />
+            <span>Search</span>
           </button>
         </div>
         <details className="disclosure">
@@ -148,8 +151,14 @@ export function SearchPanel({ ctrl }: { ctrl: ConsoleController }) {
                   <small>
                     Note #{match.note_id} · {formatDate(match.created_at)}
                   </small>
-                  <button type="button" disabled={disabled} onClick={() => openNote(match.note_id)}>
-                    Open note
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    disabled={disabled}
+                    onClick={() => openNote(match.note_id)}
+                  >
+                    <FileTextIcon />
+                    <span>Open note</span>
                   </button>
                 </div>
               </li>

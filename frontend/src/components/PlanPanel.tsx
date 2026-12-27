@@ -5,6 +5,7 @@ import { formatDate, formatTime } from '../lib/time';
 import type { Booking, GoalSummary, StudyPlan } from '../lib/types';
 import { sameBooking, validBooking, validStudyPlan } from '../lib/validators';
 import type { ConsoleController } from '../state/useConsoleState';
+import { ArrowRightIcon } from './Icons';
 
 export function PlanPanel({ ctrl, goal }: { ctrl: ConsoleController; goal: GoalSummary }) {
   const disabled = ctrl.busy || !ctrl.trustedOrigin;
@@ -74,11 +75,12 @@ export function PlanPanel({ ctrl, goal }: { ctrl: ConsoleController; goal: GoalS
             </p>
             <button
               type="button"
-              className="plain link-btn"
+              className="plain link-btn icon-btn"
               disabled={disabled}
               onClick={() => ctrl.openSection('settings', 'general')}
             >
-              Change in Settings →
+              <span>Change in Settings</span>
+              <ArrowRightIcon />
             </button>
           </div>
           {plan.blockers.map((issue, i) => {

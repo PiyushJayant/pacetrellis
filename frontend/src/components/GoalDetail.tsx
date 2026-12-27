@@ -4,6 +4,14 @@ import type { GoalSummary, GoalTaskItem, GoalTasksResponse } from '../lib/types'
 import { pathId, validGoalReceipt } from '../lib/validators';
 import { validGoalTasks } from '../lib/workspaceValidators';
 import type { ConsoleController } from '../state/useConsoleState';
+import {
+  AlertTriangleIcon,
+  ArrowRightIcon,
+  CheckIcon,
+  ListChecksIcon,
+  PauseIcon,
+  PlayIcon,
+} from './Icons';
 import { PlanPanel } from './PlanPanel';
 import { ReviewPanel } from './ReviewPanel';
 import { WorkflowPanel } from './WorkflowPanel';
@@ -95,14 +103,18 @@ export function GoalDetail({
           <progress max={focus.total} value={focus.done_count} aria-label="Completed tasks" />
           {focus.blocker && (
             <div className="warning-row">
-              <p className="warning">{labels[focus.blocker] || 'Check the task list.'}</p>
+              <p className="warning inline-icon-text">
+                <AlertTriangleIcon />
+                <span>{labels[focus.blocker] || 'Check the task list.'}</span>
+              </p>
               <button
                 type="button"
-                className="plain link-btn"
+                className="plain link-btn icon-btn"
                 disabled={disabled}
                 onClick={() => ctrl.openSection('settings', 'calendar')}
               >
-                Manage time zone in Settings →
+                <span>Manage time zone in Settings</span>
+                <ArrowRightIcon />
               </button>
             </div>
           )}
@@ -126,16 +138,19 @@ export function GoalDetail({
               ) : (
                 <button
                   type="button"
+                  className="icon-btn"
                   disabled={disabled}
                   onClick={() => transition(focus, 'complete', 'Verify completion')}
                 >
-                  Verify completion
+                  <CheckIcon />
+                  <span>Verify completion</span>
                 </button>
               ))}
             {['active', 'paused'].includes(focus.state) && (
               <>
                 <button
                   type="button"
+                  className="icon-btn"
                   disabled={disabled}
                   onClick={() =>
                     transition(
@@ -145,7 +160,8 @@ export function GoalDetail({
                     )
                   }
                 >
-                  {focus.state === 'active' ? 'Pause goal' : 'Resume goal'}
+                  {focus.state === 'active' ? <PauseIcon /> : <PlayIcon />}
+                  <span>{focus.state === 'active' ? 'Pause goal' : 'Resume goal'}</span>
                 </button>
                 <button
                   type="button"
@@ -160,7 +176,10 @@ export function GoalDetail({
           </div>
           <div className="tools">
             <div className="between">
-              <h3>Tasks</h3>
+              <h3 className="inline-icon-text">
+                <ListChecksIcon />
+                <span>Tasks</span>
+              </h3>
               <button type="button" disabled={disabled} onClick={() => loadTasks(focus)}>
                 {loadedTasks ? 'Refresh tasks' : 'Load tasks'}
               </button>

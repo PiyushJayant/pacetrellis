@@ -19,6 +19,7 @@ import {
   validTenantMember,
 } from '../lib/workspaceValidators';
 import type { ConsoleController } from '../state/useConsoleState';
+import { TrashIcon, UserPlusIcon } from './Icons';
 
 const ROLES: ReadonlyArray<Role> = ['viewer', 'member', 'admin', 'owner'];
 
@@ -262,8 +263,9 @@ export function TeamPanel({ ctrl }: { ctrl: ConsoleController }) {
               ))}
             </select>
             <div className="row">
-              <button type="submit" className="primary" disabled={disabled}>
-                Issue invitation
+              <button type="submit" className="primary icon-btn" disabled={disabled}>
+                <UserPlusIcon />
+                <span>Issue invitation</span>
               </button>
             </div>
           </form>
@@ -408,11 +410,12 @@ export function TeamPanel({ ctrl }: { ctrl: ConsoleController }) {
                       <div className="row">
                         <button
                           type="button"
-                          className="plain danger"
+                          className="plain danger icon-btn"
                           disabled={disabled}
                           onClick={() => requestMemberErasure(member)}
                         >
-                          Request erasure
+                          <TrashIcon />
+                          <span>Request erasure</span>
                         </button>
                       </div>
                     </li>

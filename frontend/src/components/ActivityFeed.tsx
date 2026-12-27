@@ -4,6 +4,7 @@ import { formatDate } from '../lib/time';
 import type { WatchInboxResponse, WatchNotification } from '../lib/types';
 import { validWatchNotification } from '../lib/workspaceValidators';
 import type { ConsoleController } from '../state/useConsoleState';
+import { ArrowRightIcon } from './Icons';
 
 const KIND_LABELS: Record<WatchNotification['kind'], string> = {
   task_completed: 'Task completed',
@@ -69,19 +70,17 @@ export function ActivityFeed({ ctrl }: { ctrl: ConsoleController }) {
   }, [ctrl.activeTab, ctrl.signedIn, ctrl.trustedOrigin, loaded, loadInbox]);
 
   return (
-    <section className="panel" aria-labelledby="activity-heading">
+    <section className="panel" aria-label="Activity notifications">
       <div className="between">
-        <div>
-          <h2 id="activity-heading">Activity</h2>
-          <p>Review delivered task and calendar notifications.</p>
-        </div>
+        <p className="section-lead">Review delivered task and calendar notifications.</p>
         <button
           type="button"
-          className="plain link-btn"
+          className="plain link-btn icon-btn"
           disabled={disabled}
           onClick={() => ctrl.openSection('settings', 'notifications')}
         >
-          Notification settings →
+          <span>Notification settings</span>
+          <ArrowRightIcon />
         </button>
       </div>
       {error && <p className="warning">{error}</p>}

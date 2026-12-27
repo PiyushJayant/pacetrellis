@@ -4,6 +4,7 @@ import { formatDate } from '../lib/time';
 import type { ErasureRequestRecord, ErasureRequestsResponse } from '../lib/types';
 import { validErasureRecord } from '../lib/workspaceValidators';
 import type { ConsoleController } from '../state/useConsoleState';
+import { TrashIcon } from './Icons';
 
 export function PrivacyPanel({ ctrl }: { ctrl: ConsoleController }) {
   const disabled = ctrl.busy || !ctrl.trustedOrigin;
@@ -101,8 +102,9 @@ export function PrivacyPanel({ ctrl }: { ctrl: ConsoleController }) {
           <h3>Request account erasure</h3>
           <p>Erasure requests are processed asynchronously and cannot be undone once executed.</p>
           <div className="row">
-            <button type="submit" className="danger-solid" disabled={disabled}>
-              Request erasure
+            <button type="submit" className="danger-solid icon-btn" disabled={disabled}>
+              <TrashIcon />
+              <span>Request erasure</span>
             </button>
           </div>
         </form>

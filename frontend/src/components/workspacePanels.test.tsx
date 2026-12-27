@@ -199,7 +199,7 @@ describe('GoalDetail', () => {
       />,
     );
     expect(screen.getByText('Missing task')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Manage time zone in Settings →' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Manage time zone in Settings' }));
     expect(openSection).toHaveBeenCalledWith('settings', 'calendar');
 
     fireEvent.click(screen.getByRole('button', { name: 'Refresh tasks' }));
@@ -306,7 +306,7 @@ describe('ActivityFeed and NotificationSettingsPanel', () => {
     }));
     render(<ActivityFeed ctrl={makeCtrl({ api, activeTab: 'activity', openSection })} />);
     await waitFor(() => expect(screen.getByText('Task completed')).toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: 'Notification settings →' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Notification settings' }));
     expect(openSection).toHaveBeenCalledWith('settings', 'notifications');
   });
 

@@ -284,7 +284,7 @@ describe('ApprovalsInbox', () => {
       expect.any(Function),
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Fix missing event time zones →' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Fix missing event time zones' }));
     expect(openSection).toHaveBeenCalledWith('settings', 'calendar');
   });
 });
