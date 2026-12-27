@@ -116,7 +116,7 @@ class ToolboxMembershipStore(ToolboxStore):
 
     def invitation(
         self,
-        operation: Literal["issue", "prepare", "cancel", "accept"],
+        operation: Literal["issue", "prepare", "cancel", "accept", "list"],
         *,
         tenant_id: str | None = None,
         actor_subject_id: str | None = None,

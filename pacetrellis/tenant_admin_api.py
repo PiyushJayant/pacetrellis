@@ -58,6 +58,17 @@ def _call(action, **parameters):
         ) from error
 
 
+@router.get("/invitations")
+def list_invitations(request: Request):
+    actor = _administrator(request)
+    return _call(
+        membership_store.invitation,
+        operation="list",
+        tenant_id=str(actor.tenant_id),
+        actor_subject_id=str(actor.subject_id),
+    )
+
+
 @router.post("/invitations", status_code=201)
 def invite(payload: ProvisionMemberRequest, request: Request):
     actor = _administrator(request)

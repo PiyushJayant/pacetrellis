@@ -189,6 +189,12 @@ class DeclineApproval(ApiModel):
     confirmation: Literal["DECLINE"]
 
 
+class TargetSummary(ApiModel):
+    id: BrowserId
+    title: str | None = Field(default=None, max_length=180)
+    kind: Literal["task", "note", "event"] | None = None
+
+
 class Approval(ApiModel):
     approval_id: UUID
     operation: str
@@ -196,6 +202,7 @@ class Approval(ApiModel):
     status: str | None = None
     state: Literal["pending", "approved", "declined"]
     expires_at: AwareDatetime
+    targets: list[TargetSummary] | None = Field(default=None, max_length=32)
 
     @model_validator(mode="after")
     def validate_scope(self):
@@ -209,6 +216,8 @@ class Approval(ApiModel):
                 raise ValueError("Unexpected status")
         elif self.status not in TASK_STATES:
             raise ValueError("Invalid status")
+        if self.targets is not None and [t.id for t in self.targets] != self.ids:
+            raise ValueError("Inconsistent target summaries")
         return self
 
 
@@ -250,7 +259,13 @@ async def _command(operation: str, payload: dict) -> dict:
             inbox = ApprovalInbox.model_validate(result)
             if any(entry.state != "pending" for entry in inbox.approvals):
                 raise StorageUnavailable()
-            return inbox.model_dump(mode="json")
+            items = []
+            for entry in inbox.approvals:
+                data = entry.model_dump(mode="json")
+                if entry.targets is None:
+                    data.pop("targets", None)
+                items.append(data)
+            return {"approvals": items}
         row = Approval.model_validate(result)
         if operation == "action_propose":
             if (
@@ -262,7 +277,10 @@ async def _command(operation: str, payload: dict) -> dict:
             expected = "approved" if operation == "action_approve" else "declined"
             if row.state != expected or str(row.approval_id) != payload["approval_id"]:
                 raise StorageUnavailable()
-        return row.model_dump(mode="json")
+        data = row.model_dump(mode="json")
+        if row.targets is None:
+            data.pop("targets", None)
+        return data
     except PermissionError:
         raise HTTPException(403, "Approval access denied.") from None
     except (StorageUnavailable, ValidationError):

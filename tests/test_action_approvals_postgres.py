@@ -45,7 +45,16 @@ def test_exact_approved_targets_no_duplicate_effect_or_model_overrides(db):
         state="pending",
     )
     assert invoke(db, "propose", payload) == proposal
-    assert invoke(db, "list", {}) == {"approvals": [proposal]}
+    listed = invoke(db, "list", {})
+    titles = {tid: scalar(db, "SELECT title FROM tasks WHERE id=%s", (tid,)) for tid in (b, a)}
+    assert listed == {
+        "approvals": [
+            dict(
+                proposal,
+                targets=[{"id": tid, "title": titles[tid], "kind": "task"} for tid in (b, a)],
+            )
+        ]
+    }
     assert invoke(db, "list", {"tenant_id": TENANT}) == {"error": "invalid"}
     approval = decide(proposal)
     for override in ({"status": "pending"}, {"ids": [a]}, {"confirmation": "yes"}, {"key": None}):

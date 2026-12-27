@@ -206,3 +206,28 @@ def test_decline_schemas_are_distinct_with_unchanged_client_requests():
         assert body["additionalProperties"] is False
         assert any(p["name"] == "Idempotency-Key" and p["in"] == "header"
                    for p in operation["parameters"])
+
+
+def test_action_list_validates_optional_target_summaries():
+    from uuid import uuid4
+
+    valid = api.Approval(
+        approval_id=uuid4(),
+        operation="delete_note",
+        ids=[17],
+        status=None,
+        state="pending",
+        expires_at="2030-01-01T10:00:00Z",
+        targets=[api.TargetSummary(id=17, title="Meeting note", kind="note")],
+    )
+    assert valid.targets is not None and valid.targets[0].title == "Meeting note"
+    with pytest.raises(ValueError, match="Inconsistent target summaries"):
+        api.Approval(
+            approval_id=uuid4(),
+            operation="delete_note",
+            ids=[17],
+            status=None,
+            state="pending",
+            expires_at="2030-01-01T10:00:00Z",
+            targets=[api.TargetSummary(id=18, title="Wrong note", kind="note")],
+        )

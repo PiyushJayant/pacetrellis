@@ -70,7 +70,14 @@ async def _invoke(operation: str, payload: dict) -> dict:
         if not isinstance(result["state"], str) or not isinstance(result["steps"], list):
             raise _unavailable()
         if not _PRIVATE.isdisjoint(result) or any(
-            not isinstance(step, dict) or not _PRIVATE.isdisjoint(step) for step in result["steps"]
+            not isinstance(step, dict)
+            or not _PRIVATE.isdisjoint(step)
+            or (
+                "title" in step
+                and step["title"] is not None
+                and (not isinstance(step["title"], str) or len(step["title"]) > 180)
+            )
+            for step in result["steps"]
         ):
             raise _unavailable()
     except (ValueError, TypeError, AttributeError, KeyError):

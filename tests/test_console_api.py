@@ -310,3 +310,59 @@ def test_open_tasks_fails_closed_on_unexpected_storage_results(client, monkeypat
 
     monkeypatch.setattr(console_api, "execute", revoked)
     assert client.get(path, headers=headers).status_code == 403
+
+
+def test_favicon_routes_serve_without_auth(client):
+    svg = client.get("/console/favicon.svg")
+    assert svg.status_code == 200
+    assert svg.headers["content-type"].startswith("image/svg+xml")
+    assert "<svg" in svg.text
+    ico = client.get("/favicon.ico")
+    assert ico.status_code == 204
+
+
+def test_goal_tasks_and_note_detail_enforce_scope_and_validation(client, monkeypatch):
+    from uuid import uuid4
+
+    gid = str(uuid4())
+    headers = {"Authorization": "Bearer valid"}
+    calls = []
+
+    async def execute(op, params):
+        calls.append((op, params))
+        if op == "console_goal_tasks":
+            if params["goal_id"] == gid:
+                return {
+                    "goal_id": gid,
+                    "tasks": [
+                        {"task_id": 10, "title": "First", "status": "done"},
+                        {"task_id": 11, "title": None, "status": "missing"},
+                    ],
+                }
+            return {"error": "not_found"}
+        if op == "console_note_get":
+            if params["note_id"] == 7:
+                return {
+                    "note_id": 7,
+                    "title": "Study note",
+                    "content": "Safe text",
+                    "tags": "sql",
+                    "created_at": "2030-01-01T10:00:00Z",
+                }
+            return {"error": "not_found"}
+        return {"error": "invalid"}
+
+    monkeypatch.setattr(console_api, "execute", execute)
+    tasks_res = client.get(f"/api/console/goals/{gid}/tasks", headers=headers)
+    assert tasks_res.status_code == 200
+    assert tasks_res.json()["tasks"][1] == {"task_id": 11, "title": None, "status": "missing"}
+    assert client.get(f"/api/console/goals/{uuid4()}/tasks", headers=headers).status_code == 404
+    assert client.get("/api/console/goals/not-a-uuid/tasks", headers=headers).status_code == 422
+
+    note_res = client.get("/api/console/notes/7", headers=headers)
+    assert note_res.status_code == 200
+    assert note_res.json()["title"] == "Study note"
+    assert client.get("/api/console/notes/99", headers=headers).status_code == 404
+    assert client.get("/api/console/notes/0", headers=headers).status_code == 422
+    assert calls[0] == ("console_goal_tasks", {"goal_id": gid})
+    assert calls[2] == ("console_note_get", {"note_id": 7})
