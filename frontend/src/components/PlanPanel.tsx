@@ -5,6 +5,7 @@ import { formatDate, formatTime } from '../lib/time';
 import type { Booking, GoalSummary, StudyPlan } from '../lib/types';
 import { sameBooking, validBooking, validStudyPlan } from '../lib/validators';
 import type { ConsoleController } from '../state/useConsoleState';
+import { ArrowRightIcon } from './Icons';
 
 export function PlanPanel({ ctrl, goal }: { ctrl: ConsoleController; goal: GoalSummary }) {
   const disabled = ctrl.busy || !ctrl.trustedOrigin;
@@ -68,9 +69,20 @@ export function PlanPanel({ ctrl, goal }: { ctrl: ConsoleController; goal: GoalS
       </form>
       {plan && (
         <>
-          <p>
-            {plan.timezone} working hours {plan.work_hours}
-          </p>
+          <div className="between">
+            <p>
+              {plan.timezone} working hours {plan.work_hours}
+            </p>
+            <button
+              type="button"
+              className="plain link-btn icon-btn"
+              disabled={disabled}
+              onClick={() => ctrl.openSection('settings', 'general')}
+            >
+              <span>Change in Settings</span>
+              <ArrowRightIcon />
+            </button>
+          </div>
           {plan.blockers.map((issue, i) => {
             const reason =
               issue === 'insufficient_capacity'
@@ -95,7 +107,8 @@ export function PlanPanel({ ctrl, goal }: { ctrl: ConsoleController; goal: GoalS
             {plan.slots.map((slot) => (
               <li key={slot.task_id + '-' + slot.start}>
                 <small>
-                  {formatDate(slot.start, plan.timezone)} – {formatTime(slot.end, plan.timezone)}
+                  {formatDate(slot.start, plan.timezone)} – {formatTime(slot.end, plan.timezone)} (
+                  {plan.timezone})
                 </small>
                 <strong>{slot.title || 'Task ' + slot.task_id}</strong>
                 <button

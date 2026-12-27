@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { readReply } from './sse';
-import { legacyTime, validLegacyZone } from './time';
+import { formatTime, resolveEventTime, setClockPreference, validEventZone } from './time';
 import { parseSelectedTaskIds, validApproval, validBooking, validTime } from './validators';
 import {
+  validGoalTasks,
   validMemoryValue,
+  validNoteDetail,
+  validPendingInvitation,
   validQuietHours,
   validWatchSettings,
   validWorkflowRun,
@@ -33,19 +36,30 @@ describe('validators and time helpers', () => {
   });
 
   it('rejects DST gaps and distinguishes repeated-hour folds', () => {
-    expect(validLegacyZone('America/New_York')).toBe(true);
-    expect(validLegacyZone('Unknown/City')).toBe(false);
-    expect(legacyTime('2030-03-10T02:30:00', 'America/New_York', '-04:00')).toBeUndefined();
-    expect(legacyTime('2030-03-10T02:30:00', 'America/New_York', '-05:00')).toBeUndefined();
-    expect(legacyTime('2030-11-03T01:30:00.123456', 'America/New_York', '-04:00')).toBe(
+    expect(validEventZone('America/New_York')).toBe(true);
+    expect(validEventZone('Unknown/City')).toBe(false);
+    expect(resolveEventTime('2030-03-10T02:30:00', 'America/New_York', '-04:00')).toBeUndefined();
+    expect(resolveEventTime('2030-03-10T02:30:00', 'America/New_York', '-05:00')).toBeUndefined();
+    expect(resolveEventTime('2030-11-03T01:30:00.123456', 'America/New_York', '-04:00')).toBe(
       '2030-11-03T05:30:00.123456Z',
     );
-    expect(legacyTime('2030-11-03T01:30:00.123456', 'America/New_York', '-05:00')).toBe(
+    expect(resolveEventTime('2030-11-03T01:30:00.123456', 'America/New_York', '-05:00')).toBe(
       '2030-11-03T06:30:00.123456Z',
     );
   });
 
-  it('validates booking, approval, and RFC 3339 timestamps', () => {
+  it('respects 12h and 24h clock preference overrides', () => {
+    try {
+      setClockPreference('24h');
+      expect(formatTime('2030-03-04T15:30:00Z', 'UTC')).toContain('15:30');
+      setClockPreference('12h');
+      expect(formatTime('2030-03-04T15:30:00Z', 'UTC')).toMatch(/3:30/);
+    } finally {
+      setClockPreference(null);
+    }
+  });
+
+  it('validates booking, approval with optional targets, and RFC 3339 timestamps', () => {
     expect(validTime('2030-03-04T11:30:00Z')).toBe(true);
     expect(validTime('2030-02-30T11:30:00Z')).toBe(false);
     expect(
@@ -74,10 +88,25 @@ describe('validators and time helpers', () => {
           ids: [1],
           status: null,
           expires_at: '2030-03-04T10:05:00Z',
+          targets: [{ id: 1, title: 'Read chapter 1', kind: 'task' }],
         },
         'pending',
       ),
     ).toBe(true);
+    expect(
+      validApproval(
+        {
+          approval_id: '11111111-1111-4111-8111-111111111111',
+          state: 'pending',
+          operation: 'delete_task',
+          ids: [1],
+          status: null,
+          expires_at: '2030-03-04T10:05:00Z',
+          targets: [{ id: 99, title: 'Wrong id', kind: 'task' }],
+        },
+        'pending',
+      ),
+    ).toBe(false);
   });
 });
 
@@ -125,7 +154,7 @@ describe('workspaceValidators', () => {
     ).toBe(true);
   });
 
-  it('validates typed memory values and workflow run snapshots', () => {
+  it('validates typed memory values, workflow runs with titles, goal tasks, notes, and invitations', () => {
     expect(validMemoryValue('timezone', 'Asia/Kolkata')).toBe(true);
     expect(validMemoryValue('timezone', 'Not/AZone')).toBe(false);
     expect(validMemoryValue('language', 'hi')).toBe(true);
@@ -139,7 +168,35 @@ describe('workspaceValidators', () => {
         goal_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1',
         version: 1,
         state: 'active',
-        steps: [{ task_id: 1, depends_on: [] }],
+        steps: [{ task_id: 1, depends_on: [], title: 'Draft outline' }],
+      }),
+    ).toBe(true);
+    expect(
+      validGoalTasks({
+        goal_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1',
+        tasks: [
+          { task_id: 1, title: 'Read chapter 1', status: 'done' },
+          { task_id: 2, title: null, status: 'missing' },
+        ],
+      }),
+    ).toBe(true);
+    expect(
+      validNoteDetail({
+        note_id: 12,
+        title: 'Raft notes',
+        content: 'Safety invariants',
+        tags: 'systems,consensus',
+        created_at: '2030-01-02T09:00:00Z',
+      }),
+    ).toBe(true);
+    expect(
+      validPendingInvitation({
+        invitation_id: '77777777-7777-4777-8777-777777777777',
+        target: '88888888-8888-4888-8888-888888888888',
+        actor: '11111111-1111-4111-8111-111111111111',
+        role: 'member',
+        created_at: '2030-01-01T10:00:00Z',
+        expires_at: '2030-01-02T10:00:00Z',
       }),
     ).toBe(true);
   });

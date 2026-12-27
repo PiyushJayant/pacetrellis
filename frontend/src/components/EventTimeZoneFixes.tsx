@@ -1,18 +1,18 @@
 import { type FormEvent, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { RequestError } from '../lib/errors';
-import { legacyTime, validLegacyZone } from '../lib/time';
-import type { LegacyEvent, LegacyPage } from '../lib/types';
-import { pathId, validLegacyPage } from '../lib/validators';
+import { resolveEventTime, validEventZone } from '../lib/time';
+import type { UnzonedEvent, UnzonedEventPage } from '../lib/types';
+import { pathId, validUnzonedEventPage } from '../lib/validators';
 import type { ConsoleController } from '../state/useConsoleState';
 
-function LegacyEventForm({ ctrl, entry }: { ctrl: ConsoleController; entry: LegacyEvent }) {
+function EventTimeZoneForm({ ctrl, entry }: { ctrl: ConsoleController; entry: UnzonedEvent }) {
   const [error, setError] = useState('');
   const disabled = ctrl.busy || !ctrl.trustedOrigin;
   const details =
     '#' +
     entry.event_id +
-    ' · version ' +
+    ' · revision ' +
     entry.version +
     ' · ' +
     entry.wall_time.replace('T', ' ') +
@@ -27,10 +27,10 @@ function LegacyEventForm({ ctrl, entry }: { ctrl: ConsoleController; entry: Lega
     const offsetInput = form.elements.namedItem('offset') as HTMLInputElement;
     const timezone = tzInput.value.trim();
     const offset = offsetInput.value.trim();
-    const utc = legacyTime(entry.wall_time, timezone, offset);
+    const utc = resolveEventTime(entry.wall_time, timezone, offset);
     if (!utc) {
       flushSync(() => setError('Check the zone and offset. The local time must exist in that zone.'));
-      (validLegacyZone(timezone) ? offsetInput : tzInput).focus();
+      (validEventZone(timezone) ? offsetInput : tzInput).focus();
       return;
     }
     flushSync(() => setError(''));
@@ -50,7 +50,7 @@ function LegacyEventForm({ ctrl, entry }: { ctrl: ConsoleController; entry: Lega
           },
         );
         ctrl.discardDecisions();
-        ctrl.refs.legacyToggleRef.current?.focus();
+        ctrl.refs.timeZoneToggleRef.current?.focus();
         return 'Event time zone saved. Preview your schedule again to check availability.';
       },
     );
@@ -76,40 +76,52 @@ function LegacyEventForm({ ctrl, entry }: { ctrl: ConsoleController; entry: Lega
   );
 }
 
-export function LegacyEvents({ ctrl }: { ctrl: ConsoleController }) {
+export function EventTimeZoneFixes({ ctrl }: { ctrl: ConsoleController }) {
   const disabled = ctrl.busy || !ctrl.trustedOrigin;
 
-  const loadLegacy = async (beforeId?: number | null) => {
+  const loadEvents = async (beforeId?: number | null) => {
     const path = 'bookings/legacy' + (beforeId ? '?before_id=' + pathId(beforeId) : '');
-    const page = await ctrl.api<LegacyPage>(path);
-    if (!validLegacyPage(page)) {
-      ctrl.closeLegacy();
-      throw new RequestError('Cannot verify these event versions. Refresh to review again.');
+    const page = await ctrl.api<UnzonedEventPage>(path);
+    if (!validUnzonedEventPage(page)) {
+      ctrl.closeTimeZoneFixes();
+      throw new RequestError('Cannot verify these event revisions. Refresh to review again.');
     }
-    ctrl.setLegacy({ open: true, page, beforeId: beforeId ?? null });
-    ctrl.refs.legacyRef.current?.focus();
+    ctrl.setTimeZoneFixes({ open: true, page, beforeId: beforeId ?? null });
+    ctrl.refs.timeZoneFixesRef.current?.focus();
   };
 
-  const page = ctrl.legacy.page;
+  const page = ctrl.timeZoneFixes.page;
 
   return (
-    <div className="tools">
-      <button
-        ref={ctrl.refs.legacyToggleRef}
-        type="button"
-        id="legacy-toggle"
-        aria-controls="legacy"
-        aria-expanded={ctrl.legacy.open}
-        disabled={disabled}
-        onClick={() => {
-          if (!ctrl.legacy.open) void ctrl.action(() => loadLegacy());
-          else ctrl.closeLegacy();
-        }}
+    <section aria-labelledby="calendar-tz-heading">
+      <h2 id="calendar-tz-heading">Calendar time zones</h2>
+      <p>
+        Review calendar events that are missing explicit time zone offsets and assign their original
+        time zone before scheduling study blocks.
+      </p>
+      <div className="row">
+        <button
+          ref={ctrl.refs.timeZoneToggleRef}
+          type="button"
+          id="legacy-toggle"
+          aria-controls="legacy"
+          aria-expanded={ctrl.timeZoneFixes.open}
+          disabled={disabled}
+          onClick={() => {
+            if (!ctrl.timeZoneFixes.open) void ctrl.action(() => loadEvents());
+            else ctrl.closeTimeZoneFixes();
+          }}
+        >
+          {ctrl.timeZoneFixes.open ? 'Hide event times' : 'Review missing time zones'}
+        </button>
+      </div>
+      <div
+        ref={ctrl.refs.timeZoneFixesRef}
+        id="legacy"
+        tabIndex={-1}
+        hidden={!ctrl.timeZoneFixes.open}
       >
-        {ctrl.legacy.open ? 'Hide event times' : 'Review missing time zones'}
-      </button>
-      <div ref={ctrl.refs.legacyRef} id="legacy" tabIndex={-1} hidden={!ctrl.legacy.open}>
-        {ctrl.legacy.open && page && (
+        {ctrl.timeZoneFixes.open && page && (
           <>
             <p>
               {page.events.length
@@ -118,35 +130,37 @@ export function LegacyEvents({ ctrl }: { ctrl: ConsoleController }) {
                 : 'No events on this page.'}
             </p>
             {page.events.map((entry) => (
-              <LegacyEventForm
+              <EventTimeZoneForm
                 key={entry.event_id + ':' + entry.version}
                 ctrl={ctrl}
                 entry={entry}
               />
             ))}
-            {ctrl.legacy.beforeId !== null && (
-              <button
-                type="button"
-                id="legacy-newest"
-                disabled={disabled}
-                onClick={() => void ctrl.action(() => loadLegacy())}
-              >
-                Newest events
-              </button>
-            )}
-            {page.next_before_id !== null && (
-              <button
-                type="button"
-                id="legacy-older"
-                disabled={disabled}
-                onClick={() => void ctrl.action(() => loadLegacy(page.next_before_id))}
-              >
-                Older events
-              </button>
-            )}
+            <div className="row">
+              {ctrl.timeZoneFixes.beforeId !== null && (
+                <button
+                  type="button"
+                  id="legacy-newest"
+                  disabled={disabled}
+                  onClick={() => void ctrl.action(() => loadEvents())}
+                >
+                  Newest events
+                </button>
+              )}
+              {page.next_before_id !== null && (
+                <button
+                  type="button"
+                  id="legacy-older"
+                  disabled={disabled}
+                  onClick={() => void ctrl.action(() => loadEvents(page.next_before_id))}
+                >
+                  Older events
+                </button>
+              )}
+            </div>
           </>
         )}
       </div>
-    </div>
+    </section>
   );
 }

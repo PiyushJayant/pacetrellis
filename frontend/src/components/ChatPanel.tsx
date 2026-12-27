@@ -3,6 +3,7 @@ import { APP_NAME } from '../config';
 import { RequestError } from '../lib/errors';
 import { pathId } from '../lib/validators';
 import type { ConsoleController } from '../state/useConsoleState';
+import { SendIcon } from './Icons';
 
 export function ChatPanel({ ctrl }: { ctrl: ConsoleController }) {
   const formRef = useRef<HTMLFormElement>(null);
@@ -73,11 +74,12 @@ export function ChatPanel({ ctrl }: { ctrl: ConsoleController }) {
         <button
           id="send"
           type="submit"
-          className="primary"
+          className="primary icon-btn"
           aria-keyshortcuts="Control+Enter Meta+Enter"
           disabled={disabled}
         >
-          Send
+          <SendIcon />
+          <span>Send</span>
         </button>
       </div>
       {earlier.length > 0 && (

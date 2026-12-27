@@ -1,34 +1,41 @@
+import { ActivityFeed } from './components/ActivityFeed';
 import { ApprovalsInbox } from './components/ApprovalsInbox';
 import { ChatPanel } from './components/ChatPanel';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { GoalDetail } from './components/GoalDetail';
 import { GoalsRail } from './components/GoalsRail';
 import { Header } from './components/Header';
-import { MemoryPanel } from './components/MemoryPanel';
+import { BellIcon, FileTextIcon, PlusIcon, TargetIcon } from './components/Icons';
 import { NewGoalDialog } from './components/NewGoalDialog';
-import { PrivacyPanel } from './components/PrivacyPanel';
 import { SearchPanel } from './components/SearchPanel';
+import { SettingsPanel } from './components/SettingsPanel';
 import { SignInView } from './components/SignInView';
-import { TeamPanel } from './components/TeamPanel';
-import { WatchPanel } from './components/WatchPanel';
 import type { WorkspaceTab } from './lib/types';
 import { useConsoleState } from './state/useConsoleState';
+
+const PRIMARY_TABS: ReadonlyArray<{
+  id: Exclude<WorkspaceTab, 'settings'>;
+  label: string;
+  Icon: typeof TargetIcon;
+}> = [
+  { id: 'goals', label: 'Goals', Icon: TargetIcon },
+  { id: 'notes', label: 'Notes', Icon: FileTextIcon },
+  { id: 'activity', label: 'Activity', Icon: BellIcon },
+];
+
+const SECTION_HEADINGS: Record<WorkspaceTab, string> = {
+  goals: 'Goals',
+  notes: 'Notes',
+  activity: 'Activity',
+  settings: 'Settings',
+};
 
 export function App() {
   const ctrl = useConsoleState();
   const disabled = ctrl.busy || !ctrl.trustedOrigin;
-  const isAdmin = ctrl.role === 'admin' || ctrl.role === 'owner';
   const filtered = ctrl.goals.filter((g) => ctrl.filter === 'all' || ctrl.filter === g.state);
   const focus = filtered.find((g) => g.goal_id === ctrl.selected) || filtered[0];
-
-  const tabs: ReadonlyArray<{ id: WorkspaceTab; label: string }> = [
-    { id: 'goals', label: 'Goals' },
-    { id: 'activity', label: 'Activity' },
-    { id: 'search', label: 'Search' },
-    { id: 'preferences', label: 'Preferences' },
-    { id: 'privacy', label: 'Privacy' },
-    ...(isAdmin ? [{ id: 'team' as const, label: 'Team' }] : []),
-  ];
+  const activeLabel = SECTION_HEADINGS[ctrl.activeTab];
 
   const openNewGoal = () => {
     ctrl.resetPicker();
@@ -60,31 +67,35 @@ export function App() {
         <section id="workspace" hidden={!ctrl.signedIn} aria-labelledby="heading">
           <div className="between">
             <h1 ref={ctrl.refs.headingRef} id="heading" tabIndex={-1}>
-              Goals
+              {activeLabel}
             </h1>
-            <button
-              id="new"
-              type="button"
-              className="primary"
-              disabled={disabled}
-              onClick={openNewGoal}
-            >
-              + New goal
-            </button>
+            {ctrl.activeTab === 'goals' && (
+              <button
+                id="new"
+                type="button"
+                className="primary icon-btn"
+                disabled={disabled}
+                onClick={openNewGoal}
+              >
+                <PlusIcon />
+                <span>New goal</span>
+              </button>
+            )}
           </div>
           <div className="tabs" role="tablist" aria-label="Workspace sections">
-            {tabs.map((tab) => (
+            {PRIMARY_TABS.map(({ id, label, Icon }) => (
               <button
-                key={tab.id}
-                id={`tab-${tab.id}`}
+                key={id}
+                id={`tab-${id}`}
                 type="button"
                 role="tab"
-                aria-selected={ctrl.activeTab === tab.id}
-                className={ctrl.activeTab === tab.id ? 'tab active' : 'tab'}
+                aria-selected={ctrl.activeTab === id}
+                className={ctrl.activeTab === id ? 'tab active icon-btn' : 'tab icon-btn'}
                 disabled={disabled}
-                onClick={() => ctrl.setActiveTab(tab.id)}
+                onClick={() => ctrl.openSection(id)}
               >
-                {tab.label}
+                <Icon />
+                <span>{label}</span>
               </button>
             ))}
           </div>
@@ -96,23 +107,15 @@ export function App() {
               <ApprovalsInbox ctrl={ctrl} />
             </div>
           </div>
+          <div hidden={ctrl.activeTab !== 'notes'}>
+            <SearchPanel key={`notes-${ctrl.resetEpoch}`} ctrl={ctrl} />
+          </div>
           <div hidden={ctrl.activeTab !== 'activity'}>
-            <WatchPanel key={`watch-${ctrl.resetEpoch}`} ctrl={ctrl} />
+            <ActivityFeed key={`activity-${ctrl.resetEpoch}`} ctrl={ctrl} />
           </div>
-          <div hidden={ctrl.activeTab !== 'search'}>
-            <SearchPanel key={`search-${ctrl.resetEpoch}`} ctrl={ctrl} />
+          <div hidden={ctrl.activeTab !== 'settings'}>
+            <SettingsPanel key={`settings-${ctrl.resetEpoch}`} ctrl={ctrl} />
           </div>
-          <div hidden={ctrl.activeTab !== 'preferences'}>
-            <MemoryPanel key={`memory-${ctrl.resetEpoch}`} ctrl={ctrl} />
-          </div>
-          <div hidden={ctrl.activeTab !== 'privacy'}>
-            <PrivacyPanel key={`privacy-${ctrl.resetEpoch}`} ctrl={ctrl} />
-          </div>
-          {isAdmin && (
-            <div hidden={ctrl.activeTab !== 'team'}>
-              <TeamPanel key={`team-${ctrl.resetEpoch}`} ctrl={ctrl} />
-            </div>
-          )}
         </section>
       </main>
       <NewGoalDialog key={ctrl.resetEpoch} ctrl={ctrl} />

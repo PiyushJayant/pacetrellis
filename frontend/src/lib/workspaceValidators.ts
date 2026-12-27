@@ -1,12 +1,16 @@
 import { validZone } from './time';
 import type {
   ErasureRequestRecord,
+  GoalTasksResponse,
   IssuedInvitation,
   MemoryRecord,
   MemoryTopic,
+  NoteDetail,
+  PendingInvitation,
   Role,
   SearchMatch,
   SkillTemplate,
+  TargetSummary,
   TenantMember,
   WatchNotification,
   WatchSettings,
@@ -134,7 +138,8 @@ export function validWorkflowRun(value: unknown): value is WorkflowRun {
         typeof step === 'object' &&
         validId(step.task_id) &&
         Array.isArray(step.depends_on) &&
-        step.depends_on.every(validId),
+        step.depends_on.every(validId) &&
+        (step.title === undefined || step.title === null || typeof step.title === 'string'),
     )
   );
 }
@@ -157,6 +162,59 @@ export function validIssuedInvitation(value: unknown): value is IssuedInvitation
     validUuid(inv.invitation_id) &&
     validTime(inv.expires_at) &&
     ROLES.includes(inv.role as Role)
+  );
+}
+
+export function validPendingInvitation(value: unknown): value is PendingInvitation {
+  if (!value || typeof value !== 'object') return false;
+  const inv = value as Partial<PendingInvitation>;
+  return (
+    validUuid(inv.invitation_id) &&
+    validUuid(inv.target) &&
+    validUuid(inv.actor) &&
+    ROLES.includes(inv.role as Role) &&
+    validTime(inv.created_at) &&
+    validTime(inv.expires_at)
+  );
+}
+
+export function validTargetSummary(value: unknown): value is TargetSummary {
+  if (!value || typeof value !== 'object') return false;
+  const t = value as Partial<TargetSummary>;
+  return (
+    validId(t.id) &&
+    (t.title === undefined || t.title === null || typeof t.title === 'string') &&
+    (t.kind === undefined || t.kind === null || ['task', 'note', 'event'].includes(String(t.kind)))
+  );
+}
+
+export function validGoalTasks(value: unknown): value is GoalTasksResponse {
+  if (!value || typeof value !== 'object') return false;
+  const g = value as Partial<GoalTasksResponse>;
+  return (
+    validUuid(g.goal_id) &&
+    Array.isArray(g.tasks) &&
+    g.tasks.length <= 32 &&
+    g.tasks.every(
+      (item) =>
+        item &&
+        typeof item === 'object' &&
+        validId(item.task_id) &&
+        (item.title === null || typeof item.title === 'string') &&
+        ['pending', 'in_progress', 'done', 'missing'].includes(String(item.status)),
+    )
+  );
+}
+
+export function validNoteDetail(value: unknown): value is NoteDetail {
+  if (!value || typeof value !== 'object') return false;
+  const n = value as Partial<NoteDetail>;
+  return (
+    validId(n.note_id) &&
+    typeof n.title === 'string' &&
+    typeof n.content === 'string' &&
+    typeof n.tags === 'string' &&
+    validTime(n.created_at)
   );
 }
 

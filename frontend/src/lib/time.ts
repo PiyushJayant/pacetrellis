@@ -1,8 +1,15 @@
+let preferredHour12: boolean | undefined;
+
+export function setClockPreference(format: '12h' | '24h' | null): void {
+  preferredHour12 = format === '12h' ? true : format === '24h' ? false : undefined;
+}
+
 export function formatDate(value: string, timeZone?: string): string {
   return new Date(value).toLocaleString(undefined, {
     dateStyle: 'medium',
     timeStyle: 'short',
     timeZone,
+    ...(preferredHour12 === undefined ? {} : { hour12: preferredHour12 }),
   });
 }
 
@@ -11,6 +18,7 @@ export function formatTime(value: string, timeZone?: string): string {
     hour: 'numeric',
     minute: '2-digit',
     timeZone,
+    ...(preferredHour12 === undefined ? {} : { hour12: preferredHour12 }),
   });
 }
 
@@ -24,15 +32,15 @@ export function validZone(zone: unknown): zone is string {
   }
 }
 
-export function validLegacyZone(zone: string): boolean {
+export function validEventZone(zone: string): boolean {
   return /^(UTC|[A-Za-z_]+\/[A-Za-z_0-9+/-]+)$/.test(zone) && validZone(zone);
 }
 
-export function legacyTime(wall: string, zone: string, offset: string): string | undefined {
+export function resolveEventTime(wall: string, zone: string, offset: string): string | undefined {
   // Round-trip the explicitly chosen instant. Both occurrences of a repeated
   // hour are valid, but a skipped hour cannot round-trip with any offset.
   if (
-    !validLegacyZone(zone) ||
+    !validEventZone(zone) ||
     !/^[+-](?:[01]\d|2[0-3]):[0-5]\d$/.test(offset) ||
     offset === '-00:00'
   ) {

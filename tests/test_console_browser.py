@@ -39,6 +39,9 @@ const waitForAction = async (id, doc = document) => {
   });
 };
 const click = async id => {
+  if ((id === 'refresh' || id === 'tab-settings' || id === 'exit') && el('profile-menu').hidden) {
+    el('profile-toggle').click();
+  }
   el(id).click();
   await waitForAction(id);
 };
@@ -102,6 +105,11 @@ def run_console(tmp_path, scenario, *, two_tabs=False):
         "/connected.js": ("text/javascript", b"opener.postMessage('ready', location.origin);"),
         "/console/console.js": ("text/javascript", (ASSETS / "console.js").read_bytes()),
         "/console/console.css": ("text/css", (ASSETS / "console.css").read_bytes()),
+        "/console/favicon.svg": (
+            "image/svg+xml",
+            b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">'
+            b'<rect width="40" height="40" rx="11" fill="#0c6257"/></svg>',
+        ),
         "/test.js": ("text/javascript", script.encode()),
     }
 
@@ -497,8 +505,13 @@ def test_approval_labels_describe_each_action_without_changing_wire_values(tmp_p
       expires_at: booking.expires_at
     }));
     await signIn();
-    const rows = el('inbox').querySelectorAll('strong');
-    check(actions.every(([, , label], i) => rows[i].textContent === label), 'wrong approval label');
+    const rows = [...el('inbox').querySelectorAll('strong')].map(node => node.textContent);
+    check(rows.length === actions.length
+      && actions.every(([, , label]) => rows.includes(label)), 'wrong approval label');
+    const delGroup = el('inbox').querySelector('[aria-label="Destructive deletions"]');
+    const updGroup = el('inbox').querySelector('[aria-label="Task updates"]');
+    check(delGroup && delGroup.querySelectorAll('section').length === 6
+      && updGroup && updGroup.querySelectorAll('section').length === 2, 'wrong approval groups');
     """)
 
 
@@ -564,13 +577,16 @@ def test_malformed_inbox_and_old_legacy_versions_cannot_authorize_changes(tmp_pa
       return versions.length === 1 ? new Response(null, {status: 409}) :
         {event_id: 7, resolved: true};
     };
+    routes['/api/memories'] = {memories: []};
+    await click('tab-settings');
+    await click('subtab-calendar');
     for (const version of [1, 2]) {
       await click('legacy-toggle');
       const form = el('legacy').querySelector('form');
       form.elements.timezone.value = 'UTC';
       form.elements.offset.value = '+00:00';
       form.requestSubmit();
-      check(el('description').textContent.includes('version ' + version), 'version not shown');
+      check(el('description').textContent.includes('revision ' + version), 'revision not shown');
       await click('agree');
       check(el('legacy').hidden && !el('decision').open && !el('inbox').querySelector('button'),
         'kept stale event controls');
@@ -801,6 +817,7 @@ def test_keyboard_stream_final_text_retry_and_signout_mid_turn(tmp_path):
     el('message').value = 'private follow-up';
     el('send').click();
     await pending;
+    el('profile-toggle').click();
     el('exit').click();
     check(signal.aborted && el('workspace').hidden && !el('message').value
       && !el('reply').textContent, 'could not sign out mid-stream');
@@ -877,7 +894,11 @@ def test_legacy_time_requires_explicit_zone_offset_and_confirmation(tmp_path):
     };
     await signIn();
     await click('refresh');
-    check(!calls.length, 'loaded legacy entries automatically');
+    check(!calls.length, 'loaded event time-zone entries automatically');
+    routes['/api/memories'] = {memories: []};
+    await click('tab-settings');
+    await click('subtab-calendar');
+    check(!calls.length, 'loaded event time-zone entries on tab switch');
     await click('legacy-toggle');
     const list = el('legacy');
     check(calls.join(',') === 'first' && !list.querySelector('img')
@@ -941,7 +962,8 @@ def test_legacy_time_requires_explicit_zone_offset_and_confirmation(tmp_path):
     await click('legacy-toggle');
     check(list.childElementCount && !list.hidden, 'cannot reopen event review');
     await click('exit');
-    check(!list.childElementCount && list.hidden && !el('description').textContent,
+    const clearedList = el('legacy');
+    check(!clearedList.childElementCount && clearedList.hidden && !el('description').textContent,
       'retained calendar data on sign-out');
     """)
 
@@ -970,6 +992,7 @@ def test_error_focus_and_live_status_announcements(tmp_path):
     check(document.activeElement === el('ids'), 'missing task ID error focus');
     el('create').querySelector('[data-dismiss]').click();
     routes['/api/console/overview'] = new Response('internal detail', {status: 503});
+    if (el('profile-menu').hidden) el('profile-toggle').click();
     el('refresh').focus();
     await click('refresh');
     check(el('notice').classList.contains('error')
