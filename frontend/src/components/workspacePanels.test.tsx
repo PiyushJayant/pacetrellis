@@ -984,6 +984,13 @@ describe('Option 1 console flows', () => {
 
     const dialog = container.querySelector('.batch-dialog') as HTMLDialogElement;
     expect(dialog).toHaveAttribute('open');
+    const footer = dialog.querySelector('.dialog-footer');
+    expect(footer).toBeInTheDocument();
+    expect(footer).toContainElement(screen.getByRole('button', { name: 'Add task' }));
+    expect(footer).toContainElement(screen.getByRole('button', { name: 'Add note' }));
+    expect(footer).toContainElement(screen.getByRole('button', { name: 'Close' }));
+    expect(footer).toContainElement(screen.getByRole('button', { name: 'Create batch' }));
+
     fireEvent.change(dialog.querySelector('input[id^="batch-title-"]')!, {
       target: { value: 'Study note' },
     });
@@ -992,6 +999,7 @@ describe('Option 1 console flows', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Add task' }));
     const titles = dialog.querySelectorAll('input[id^="batch-title-"]');
+    expect(titles[1]).toHaveFocus();
     fireEvent.change(titles[1], { target: { value: 'Practice task' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create batch' }));
 

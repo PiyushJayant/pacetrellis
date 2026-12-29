@@ -51,19 +51,29 @@ export function BatchCreateDialog({
   const [rows, setRows] = useState<DraftRow[]>(() => [blankRow(1, defaultKind)]);
   const [error, setError] = useState('');
   const [receipt, setReceipt] = useState<BatchCreationReceipt | null>(null);
+  const [pendingFocusKey, setPendingFocusKey] = useState<number | null>(null);
 
   useEffect(() => {
     setRows([blankRow(1, defaultKind)]);
     setSeq(1);
     setError('');
     setReceipt(null);
+    setPendingFocusKey(null);
   }, [ctrl.resetEpoch, defaultKind]);
+
+  useEffect(() => {
+    if (pendingFocusKey === null) return;
+    const input = document.getElementById(`batch-title-${pendingFocusKey}`);
+    if (input instanceof HTMLInputElement) input.focus();
+    setPendingFocusKey(null);
+  }, [pendingFocusKey, rows.length]);
 
   const resetForm = useCallback(() => {
     setSeq(1);
     setRows([blankRow(1, defaultKind)]);
     setError('');
     setReceipt(null);
+    setPendingFocusKey(null);
   }, [defaultKind]);
 
   const updateRow = (key: number, patch: Partial<DraftRow>) => {
@@ -79,6 +89,7 @@ export function BatchCreateDialog({
     const nextKey = seq + 1;
     setSeq(nextKey);
     setRows((prev) => [...prev, blankRow(nextKey, operation)]);
+    setPendingFocusKey(nextKey);
     setError('');
     setReceipt(null);
   };
@@ -350,22 +361,6 @@ export function BatchCreateDialog({
               </fieldset>
             ))}
           </div>
-          <div className="row">
-            <button
-              type="button"
-              disabled={disabled || rows.length >= 32}
-              onClick={() => addRow('create_task')}
-            >
-              Add task
-            </button>
-            <button
-              type="button"
-              disabled={disabled || rows.length >= 32}
-              onClick={() => addRow('create_note')}
-            >
-              Add note
-            </button>
-          </div>
           {error && (
             <p className="warning" role="alert">
               {error}
@@ -386,20 +381,38 @@ export function BatchCreateDialog({
             </div>
           )}
         </div>
-        <div className="row dialog-footer">
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={() => {
-              resetForm();
-              dialogRef.current?.close();
-            }}
-          >
-            Close
-          </button>
-          <button type="submit" className="primary" disabled={disabled}>
-            Create batch
-          </button>
+        <div className="between dialog-footer batch-footer">
+          <div className="row">
+            <button
+              type="button"
+              disabled={disabled || rows.length >= 32}
+              onClick={() => addRow('create_task')}
+            >
+              Add task
+            </button>
+            <button
+              type="button"
+              disabled={disabled || rows.length >= 32}
+              onClick={() => addRow('create_note')}
+            >
+              Add note
+            </button>
+          </div>
+          <div className="row">
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => {
+                resetForm();
+                dialogRef.current?.close();
+              }}
+            >
+              Close
+            </button>
+            <button type="submit" className="primary" disabled={disabled}>
+              Create batch
+            </button>
+          </div>
         </div>
       </form>
     </dialog>

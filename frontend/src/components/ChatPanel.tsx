@@ -159,8 +159,8 @@ export function ChatPanel({ ctrl }: { ctrl: ConsoleController }) {
               {sessions.map((session) => (
                 <li key={session.id} className="data-item">
                   <div className="between">
-                    <span className="id-text">
-                      <bdi>{session.id.slice(0, 12)}…</bdi>
+                    <span className="id-text" title={session.id}>
+                      <bdi>{session.id}</bdi>
                     </span>
                     <button
                       type="button"
