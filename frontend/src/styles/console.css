@@ -55,6 +55,10 @@ main:has(#welcome:not([hidden])) #notice { max-width: 1000px; margin-inline: aut
 #chat { margin-top: 1rem; border: 1px solid var(--line); border-radius: 18px; padding: .95rem 1.2rem; background: white }
 #chat label { margin-top: 0 }
 #chat textarea { min-height: 58px; padding: .45rem .8rem }
+.chat-actions { gap: .55rem; flex-wrap: nowrap }
+.voice-status { margin: .35rem 0 0; color: var(--teal); font-weight: 500 }
+button.voice-active { background: var(--alert); color: white; border-color: var(--alert) }
+button.voice-active:hover { background: #742210; border-color: #742210 }
 .chat-history { list-style: none; margin: .8rem 0 0; padding: .8rem 0 0; border-top: 1px solid var(--line); display: grid; gap: .75rem; max-height: 36vh; overflow-y: auto }
 .chat-turn { display: grid; gap: .35rem; padding: 0 }
 .chat-prompt { justify-self: start; background: var(--mist); color: var(--ink); border-radius: 10px; padding: .45rem .75rem; margin: 0; font-size: .94rem; white-space: pre-wrap }
@@ -129,7 +133,8 @@ dialog .batch-footer { justify-content: space-between; gap: .6rem }
 @media (max-width: 690px) {
   #welcome, .layout { display: block; margin-top: 1rem }
   #chat { margin-top: 1rem }
-  #chat #send { width: 100% }
+  #chat .chat-actions { width: 100% }
+  #chat #send { flex: 1 1 auto; width: auto }
   .art { height: 140px }
   .art svg { width: 100%; max-width: 380px; transform: translateY(-31%) }
   .rail { border: 0; border-bottom: 1px solid var(--line) }

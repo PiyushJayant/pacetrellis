@@ -99,7 +99,11 @@ Use a synthetic member, a fake identity provider and local browser and API fixtu
   the next request first calls `POST /auth/refresh` and checks tenant and
   subject. A rejected identity or sign-out clears the workspace. An aborted
   request can still have committed.
-- Use **Send** or **Ctrl/⌘ + Enter** to start a turn. The browser creates
+- Use **Send** or **Ctrl/⌘ + Enter** to start a turn. In browsers that support
+  the Web Speech API, **Dictate** fills the message box for review using the
+  browser's speech recognition service (audio may be sent to the browser vendor)
+  and never sends automatically. It is hidden where unsupported, and stops on
+  **Stop**, **Send**, **New chat**, **Resume**, or sign-out. The browser creates
   the chat session under the authenticated user and sends `POST /run_sse`.
   It limits the stream to 120 seconds and 1 MiB, then refreshes the inbox
   after a complete answer. A progress marker after an earlier answer requires

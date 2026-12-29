@@ -122,6 +122,9 @@ def run_console(tmp_path, scenario, *, two_tabs=False):
             self.send_response(200)
             self.send_header("Content-Type", media + "; charset=utf-8")
             self.send_header("Content-Security-Policy", "default-src 'self'; connect-src 'none'")
+            self.send_header(
+                "Permissions-Policy", "camera=(), microphone=(self), geolocation=()",
+            )
             self.send_header("Content-Length", str(len(content)))
             self.end_headers()
             self.wfile.write(content)
@@ -1143,4 +1146,58 @@ def test_recent_chats_batch_create_and_goal_details(tmp_path):
     dialog.querySelector('form').requestSubmit();
     await waitForAction('batch');
     check(dialog.textContent.includes('Note #44'), 'missing batch receipt');
+    """)
+
+
+def test_chat_voice_dictation_fills_draft_without_auto_send(tmp_path):
+    run_console(tmp_path, r"""
+    let started = 0;
+    let stopped = 0;
+    let lastRec = null;
+    window.SpeechRecognition = class FakeSpeech {
+      constructor() {
+        lastRec = this;
+        this.continuous = false;
+        this.interimResults = false;
+        this.maxAlternatives = 0;
+        this.lang = '';
+        this.onresult = null;
+        this.onerror = null;
+        this.onend = null;
+      }
+      start() { started += 1; }
+      stop() { stopped += 1; }
+      abort() { stopped += 1; }
+    };
+    const origFetch = window.fetch;
+    let sseCalled = false;
+    window.fetch = async (url, options = {}) => {
+      if (String(url).includes('/run_sse')) sseCalled = true;
+      return origFetch(url, options);
+    };
+    await signIn();
+    const dictate = el('dictate');
+    check(dictate && dictate.getAttribute('aria-pressed') === 'false', 'missing dictate button');
+    dictate.click();
+    await new Promise(r => setTimeout(r, 0));
+    check(started === 1 && el('dictate').getAttribute('aria-pressed') === 'true', 'not listening');
+
+    lastRec.onresult({
+      resultIndex: 0,
+      results: [{ isFinal: false, length: 1, 0: { transcript: 'check goals' } }],
+    });
+    await new Promise(r => setTimeout(r, 40));
+    check(document.body.textContent.includes('Listening: check goals'), 'missing interim status');
+    check(el('message').value === '', 'interim should not modify textarea');
+
+    lastRec.onresult({
+      resultIndex: 0,
+      results: [{ isFinal: true, length: 1, 0: { transcript: 'check goals today' } }],
+    });
+    check(el('message').value === 'check goals today', 'final transcript missing');
+    check(!sseCalled, 'dictation must not auto-send');
+
+    el('dictate').click();
+    await new Promise(r => setTimeout(r, 0));
+    check(stopped === 1 && el('dictate').getAttribute('aria-pressed') === 'false', 'did not stop');
     """)
