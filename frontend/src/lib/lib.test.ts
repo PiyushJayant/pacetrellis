@@ -3,16 +3,22 @@ import { stubAbortSignalHelpers } from '../test-utils';
 import { type ApiContext, authorized } from './api';
 import { readReply } from './sse';
 import { formatTime, resolveEventTime, setClockPreference, validEventZone, validZone } from './time';
-import { parseSelectedTaskIds, validApproval, validBooking, validTime } from './validators';
+import { createdGoal, parseSelectedTaskIds, validApproval, validBooking, validTime } from './validators';
 import {
+  extractChatTurns,
+  validBatchReceipt,
+  validGoalDetail,
   validGoalTasks,
   validMemoryRecord,
   validMemoryValue,
   validNoteDetail,
   validPendingInvitation,
   validQuietHours,
+  validSessionDetail,
+  validSessionList,
   validWatchNotification,
   validWatchSettings,
+  validWorkflowDraft,
   validWorkflowRun,
 } from './workspaceValidators';
 
@@ -339,5 +345,149 @@ describe('workspaceValidators negative cases and api refresh deduplication', () 
       vi.unstubAllGlobals();
       restore();
     }
+  });
+});
+
+describe('Option 1 validators and helpers', () => {
+  it('validates session lists, session details, and extracts safe chat turns', () => {
+    expect(validSessionList([{ id: 'abc_123', lastUpdateTime: 1893456000 }])).toBe(true);
+    expect(validSessionList([{ id: 'dup' }, { id: 'dup' }])).toBe(false);
+    expect(validSessionList([{ id: 'bad id' }])).toBe(false);
+    expect(validSessionDetail({ id: 'abc_123', events: [] }, 'abc_123')).toBe(true);
+    expect(validSessionDetail({ id: 'other', events: [] }, 'abc_123')).toBe(false);
+    expect(
+      extractChatTurns([
+        { content: { role: 'user', parts: [{ text: 'First?' }] } },
+        { partial: true, content: { role: 'model', parts: [{ text: 'partial' }] } },
+        {
+          content: {
+            role: 'model',
+            parts: [{ thought: true, text: 'hidden' }, { text: 'Answer 1' }],
+          },
+        },
+        { content: { role: 'user', parts: [{ text: 'Unsafe?' }] } },
+        { errorCode: 'REPLY_UNAVAILABLE', errorMessage: 'raw' },
+      ]),
+    ).toEqual([
+      { id: 1, prompt: 'First?', reply: 'Answer 1' },
+      {
+        id: 2,
+        prompt: 'Unsafe?',
+        reply: 'This reply is unavailable. Please try asking again.',
+      },
+    ]);
+  });
+
+  it('validates goal details, batch creation receipts, workflow DAGs, and check interval', () => {
+    const goalId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
+    const baseDetail = {
+      goal_id: goalId,
+      version: 2,
+      outcome: 'Ship feature',
+      source_request: 'Original prompt',
+      state: 'active',
+      deadline: '2030-05-01T10:00:00Z',
+      task_ids: [1, 2],
+      done_ids: [1],
+      done_count: 1,
+      blocker: null,
+      failure_reason: null,
+      check_interval_seconds: 3600,
+      max_checks: 100,
+      checks_used: 3,
+      approval_id: null,
+      approval_task_id: null,
+      approval_expires_at: null,
+      next_action: 'check_tasks',
+      notifications: [
+        { version: 2, kind: 'progress', done_count: 1, created_at: '2030-01-01T10:00:00Z' },
+      ],
+    };
+    expect(validGoalDetail(baseDetail, goalId)).toBe(true);
+    expect(validGoalDetail({ ...baseDetail, checks_used: 101 }, goalId)).toBe(false);
+    expect(validGoalDetail({ ...baseDetail, approval_id: 'bad-uuid' }, goalId)).toBe(false);
+
+    expect(
+      validBatchReceipt(
+        {
+          items: [
+            { operation: 'create_task', id: 1 },
+            { operation: 'create_note', id: 2 },
+          ],
+          replayed: false,
+        },
+        ['create_task', 'create_note'],
+      ),
+    ).toBe(true);
+    expect(
+      validBatchReceipt(
+        {
+          items: [
+            { operation: 'create_note', id: 2 },
+            { operation: 'create_task', id: 1 },
+          ],
+          replayed: false,
+        },
+        ['create_task', 'create_note'],
+      ),
+    ).toBe(false);
+    expect(
+      validBatchReceipt(
+        {
+          items: [
+            { operation: 'create_task', id: 1 },
+            { operation: 'create_task', id: 1 },
+          ],
+          replayed: true,
+        },
+        ['create_task', 'create_task'],
+      ),
+    ).toBe(false);
+
+    expect(
+      validWorkflowDraft([
+        { task_id: 1, depends_on: [] },
+        { task_id: 2, depends_on: [1] },
+        { task_id: 3, depends_on: [1] },
+        { task_id: 4, depends_on: [2, 3] },
+      ]),
+    ).toBeNull();
+    expect(
+      validWorkflowDraft([
+        { task_id: 1, depends_on: [2] },
+        { task_id: 2, depends_on: [1] },
+      ]),
+    ).toMatch(/cycle/i);
+    expect(validWorkflowDraft([{ task_id: 1, depends_on: [9] }])).toMatch(/Dependencies/);
+    expect(
+      validWorkflowDraft([
+        { task_id: 1, depends_on: [] },
+        { task_id: 1, depends_on: [] },
+      ]),
+    ).toMatch(/only once/);
+
+    expect(
+      createdGoal(
+        {
+          goal_id: goalId,
+          version: 1,
+          state: 'active',
+          outcome: 'Ship',
+          source_request: 'Ship',
+          task_ids: [1],
+          max_checks: 50,
+          check_interval_seconds: 900,
+          deadline: '2030-05-01T10:00:00Z',
+        },
+        {
+          outcome: 'Ship',
+          source_request: 'Ship',
+          task_ids: [1],
+          max_checks: 50,
+          check_interval_seconds: 1800,
+          deadline: '2030-05-01T10:00:00Z',
+        },
+      ),
+    ).toBe(false);
   });
 });

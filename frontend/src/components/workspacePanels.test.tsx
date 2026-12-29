@@ -373,6 +373,82 @@ describe('MemoryPanel (General & scheduling)', () => {
       { method: 'DELETE' },
     );
   });
+
+  it('shows provenance, hides Record observation for confirmed records, and supports observations and Confirm', async () => {
+    const confirmChange = vi.fn();
+    const { spy, api } = mockApi(async (_p, body, _k, _v, _s, opts) => {
+      if (opts?.method === 'PUT') {
+        const payload = body as { value: string; confirmation: string };
+        return {
+          memories: [
+            {
+              topic: 'language',
+              value: payload.value,
+              version: 1,
+              kind: 'observation',
+              source: 'user_observations',
+              evidence_days: ['2030-01-01'],
+              updated_at: '2030-01-01T10:00:00Z',
+              expires_at: '2030-02-01T10:00:00Z',
+            },
+          ],
+        };
+      }
+      return {
+        memories: [
+          {
+            topic: 'timezone',
+            value: 'Asia/Kolkata',
+            version: 2,
+            kind: 'inference',
+            source: 'user_observations',
+            evidence_days: ['2030-01-01', '2030-01-02', '2030-01-03'],
+            updated_at: '2030-01-03T10:00:00Z',
+            expires_at: '2030-02-03T10:00:00Z',
+          },
+          {
+            topic: 'time_format',
+            value: '24h',
+            version: 1,
+            kind: 'preference',
+            source: 'user_confirmed',
+            evidence_days: [],
+            updated_at: '2030-01-01T10:00:00Z',
+            expires_at: '2030-02-01T10:00:00Z',
+          },
+        ],
+      };
+    });
+    render(
+      <MemoryPanel
+        ctrl={makeCtrl({
+          api,
+          confirmChange,
+          activeTab: 'settings',
+          settingsTab: 'general',
+        })}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByText(/Observed on 2030-01-01, 2030-01-02, 2030-01-03/)).toBeInTheDocument(),
+    );
+    expect(screen.getByRole('button', { name: 'Confirm time zone' })).toBeInTheDocument();
+    // Only unset language and work_hours allow RECORD_OBSERVATION (not inference/preference).
+    const observeButtons = screen.getAllByRole('button', { name: 'Record observation' });
+    expect(observeButtons).toHaveLength(2);
+
+    fireEvent.click(observeButtons[0]);
+    expect(confirmChange).toHaveBeenCalledOnce();
+    await confirmChange.mock.calls[0][3]();
+    expect(spy).toHaveBeenCalledWith(
+      'memories/language',
+      { value: 'en', version: 0, confirmation: 'RECORD_OBSERVATION', ttl_days: 30 },
+      false,
+      expect.any(Function),
+      200,
+      { method: 'PUT' },
+    );
+  });
 });
 
 describe('PrivacyPanel', () => {
@@ -745,5 +821,203 @@ describe('App 4-section navigation and role-gated Admin', () => {
       restore();
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('Option 1 console flows', () => {
+  it('loads goal details, edits outcome/deadline, proposes task done, and approves MARK_TASK_DONE', async () => {
+    const approvalId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1';
+    const goal = makeGoal({ version: 2, outcome: 'Ship v2', total: 2, done_count: 0 });
+    const detail = {
+      ...goal,
+      source_request: 'Ship it fast',
+      task_ids: [10, 11],
+      done_ids: [],
+      check_interval_seconds: 3600,
+      max_checks: 100,
+      checks_used: 4,
+      failure_reason: 'worker_timeout',
+      approval_id: approvalId,
+      approval_task_id: 10,
+      approval_expires_at: '2099-05-01T10:00:00Z',
+      next_action: 'review_mark_done',
+      notifications: [
+        { version: 2, kind: 'progress' as const, done_count: 0, created_at: '2030-01-01T10:00:00Z' },
+      ],
+    };
+    const setGoalDetail = vi.fn();
+    const confirmChange = vi.fn();
+    const { spy, api } = mockApi(async (path: string, body) => {
+      if (path === `task-goals/${GOAL_ID}`) return detail;
+      if (path === `task-goals/${GOAL_ID}/commands`) {
+        const payload = body as { action: string; outcome?: string; deadline?: string };
+        return {
+          ...detail,
+          version: 3,
+          outcome: payload.outcome ?? goal.outcome,
+          deadline: payload.deadline ?? goal.deadline,
+        };
+      }
+      return {};
+    });
+
+    render(
+      <GoalDetail
+        ctrl={makeCtrl({
+          api,
+          confirmChange,
+          setGoalDetail,
+          goals: [goal],
+          goalDetails: new Map([[GOAL_ID, detail]]),
+          goalTasks: new Map([[GOAL_ID, [{ task_id: 10, title: 'Write docs', status: 'in_progress' }]]]),
+        })}
+        focus={goal}
+      />,
+    );
+    expect(screen.getByText('Ship it fast')).toBeInTheDocument();
+    expect(screen.getByText('Failure: worker timed out')).toBeInTheDocument();
+    expect(screen.getByText('4 of 100 used · Every hour')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mark task done' }));
+    expect(confirmChange).toHaveBeenCalledTimes(1);
+    await confirmChange.mock.calls[0][3]();
+    expect(spy).toHaveBeenCalledWith(
+      `task-goals/${GOAL_ID}/commands`,
+      {
+        action: 'approve',
+        version: 2,
+        task_id: 10,
+        approval_id: approvalId,
+        confirmation: 'MARK_TASK_DONE',
+      },
+      true,
+      expect.any(Function),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh details' }));
+    await waitFor(() => expect(setGoalDetail).toHaveBeenCalledWith(GOAL_ID, detail));
+
+    fireEvent.change(screen.getByLabelText('Outcome'), { target: { value: 'Ship v2 updated' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() =>
+      expect(spy).toHaveBeenCalledWith(
+        `task-goals/${GOAL_ID}/commands`,
+        expect.objectContaining({ action: 'update', version: 2, outcome: 'Ship v2 updated' }),
+        true,
+        expect.any(Function),
+      ),
+    );
+  });
+
+  it('rejects cyclic custom workflow DAGs and submits valid graphs via POST /api/workflows', async () => {
+    const confirmChange = vi.fn();
+    const { spy, api } = mockApi(async () => ({
+      run_id: RUN_ID,
+      goal_id: GOAL_ID,
+      state: 'active',
+      version: 1,
+      steps: [
+        { task_id: 10, depends_on: [] },
+        { task_id: 11, depends_on: [10] },
+      ],
+    }));
+    render(
+      <WorkflowPanel
+        ctrl={makeCtrl({
+          api,
+          confirmChange,
+          goalTasks: new Map([
+            [
+              GOAL_ID,
+              [
+                { task_id: 10, title: 'Step A', status: 'pending' },
+                { task_id: 11, title: 'Step B', status: 'pending' },
+              ],
+            ],
+          ]),
+        })}
+        goal={makeGoal()}
+      />,
+    );
+    const deps10 = screen.getByRole('group', { name: 'Dependencies for task 10' });
+    const deps11 = screen.getByRole('group', { name: 'Dependencies for task 11' });
+    const box10 = deps10.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    const box11 = deps11.querySelector('input[type="checkbox"]') as HTMLInputElement;
+
+    fireEvent.click(box10);
+    fireEvent.click(box11);
+    fireEvent.click(screen.getByRole('button', { name: 'Start custom workflow' }));
+    expect(screen.getByText('Task dependencies contain a cycle.')).toBeInTheDocument();
+    expect(confirmChange).not.toHaveBeenCalled();
+
+    fireEvent.click(box10);
+    fireEvent.click(screen.getByRole('button', { name: 'Start custom workflow' }));
+    expect(confirmChange).toHaveBeenCalledOnce();
+    await confirmChange.mock.calls[0][3]();
+    expect(spy).toHaveBeenCalledWith(
+      'workflows',
+      {
+        goal_id: GOAL_ID,
+        steps: [
+          { task_id: 10, depends_on: [] },
+          { task_id: 11, depends_on: [10] },
+        ],
+        max_parallel: 2,
+        max_attempts: 3,
+      },
+      true,
+      expect.any(Function),
+      201,
+    );
+  });
+
+  it('creates mixed task and note batches and surfaces replayed receipts in SearchPanel', async () => {
+    const { spy, api } = mockApi(async () => ({
+      items: [
+        { operation: 'create_note', id: 21 },
+        { operation: 'create_task', id: 22 },
+      ],
+      replayed: true,
+    }));
+    const { container } = render(<SearchPanel ctrl={makeCtrl({ api })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Create tasks & notes' }));
+
+    const dialog = container.querySelector('.batch-dialog') as HTMLDialogElement;
+    expect(dialog).toHaveAttribute('open');
+    fireEvent.change(dialog.querySelector('input[id^="batch-title-"]')!, {
+      target: { value: 'Study note' },
+    });
+    fireEvent.change(dialog.querySelector('textarea[id^="batch-content-"]')!, {
+      target: { value: 'Notes body' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Add task' }));
+    const titles = dialog.querySelectorAll('input[id^="batch-title-"]');
+    fireEvent.change(titles[1], { target: { value: 'Practice task' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create batch' }));
+
+    await waitFor(() => expect(screen.getByText('Replayed previous receipt.')).toBeInTheDocument());
+    expect(screen.getByText('Note #21')).toBeInTheDocument();
+    expect(screen.getByText('Task #22')).toBeInTheDocument();
+    expect(spy).toHaveBeenCalledWith(
+      'creations',
+      {
+        items: [
+          { operation: 'create_note', args: { title: 'Study note', content: 'Notes body', tags: '' } },
+          {
+            operation: 'create_task',
+            args: {
+              title: 'Practice task',
+              description: '',
+              priority: 'medium',
+              due_date: '',
+              due_at: '',
+            },
+          },
+        ],
+      },
+      true,
+      expect.any(Function),
+      200,
+    );
   });
 });

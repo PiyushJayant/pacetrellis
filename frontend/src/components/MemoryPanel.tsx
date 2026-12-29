@@ -60,13 +60,13 @@ export function MemoryPanel({ ctrl }: { ctrl: ConsoleController }) {
     fallbackError: 'Unable to load preferences.',
   });
 
-  const saveTopic = (
+  const putTopic = (
     topic: MemoryTopic,
     currentVersion: number,
-    event: FormEvent<HTMLFormElement>,
+    confirmation: 'SAVE_MEMORY' | 'RECORD_OBSERVATION',
+    formEl: HTMLFormElement,
   ) => {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const form = new FormData(formEl);
     const value = String(form.get('value') ?? '').trim();
     const ttlDays = Number(form.get('ttl_days') ?? 30);
     if (!validMemoryValue(topic, value)) {
@@ -77,10 +77,10 @@ export function MemoryPanel({ ctrl }: { ctrl: ConsoleController }) {
       ctrl.notice('Retention days must be between 1 and 90.', true);
       return;
     }
-    void ctrl.action(async () => {
+    const run = async () => {
       const res = await ctrl.api<MemoriesResponse>(
         'memories/' + topic,
-        { value, version: currentVersion, confirmation: 'SAVE_MEMORY', ttl_days: ttlDays },
+        { value, version: currentVersion, confirmation, ttl_days: ttlDays },
         false,
         (data) =>
           validMemoryList(data) &&
@@ -94,8 +94,30 @@ export function MemoryPanel({ ctrl }: { ctrl: ConsoleController }) {
       setMemories(next);
       syncSharedPreferences(next);
       setError('');
-      return `Saved ${TOPIC_META[topic].label.toLowerCase()}.`;
-    });
+      ctrl.refs.decisionDialogRef.current?.close();
+      return confirmation === 'RECORD_OBSERVATION'
+        ? `Recorded observation for ${TOPIC_META[topic].label.toLowerCase()}.`
+        : `Saved ${TOPIC_META[topic].label.toLowerCase()}.`;
+    };
+    if (confirmation === 'RECORD_OBSERVATION') {
+      ctrl.confirmChange(
+        `Record observation for ${TOPIC_META[topic].label.toLowerCase()}?`,
+        `Store "${value}" as unconfirmed evidence (3 matching UTC days can suggest a preference).`,
+        'Record observation',
+        run,
+      );
+      return;
+    }
+    void ctrl.action(run);
+  };
+
+  const saveTopic = (
+    topic: MemoryTopic,
+    currentVersion: number,
+    event: FormEvent<HTMLFormElement>,
+  ) => {
+    event.preventDefault();
+    putTopic(topic, currentVersion, 'SAVE_MEMORY', event.currentTarget);
   };
 
   const forgetTopic = (record: MemoryRecord) => {
@@ -142,16 +164,27 @@ export function MemoryPanel({ ctrl }: { ctrl: ConsoleController }) {
           {ALL_MEMORY_TOPICS.map((topic) => {
             const current = memories.find((m) => m.topic === topic);
             const meta = TOPIC_META[topic];
+            const canObserve = !current || current.kind === 'observation';
+            const needsConfirm =
+              current?.kind === 'observation' || current?.kind === 'inference';
             return (
               <form
-                key={`${topic}-${current?.version ?? 0}-${current?.value ?? ''}`}
+                key={`${topic}-${current?.version ?? 0}-${current?.value ?? ''}-${current?.kind ?? 'none'}`}
                 className="subcard"
                 onSubmit={(event) => saveTopic(topic, current?.version ?? 0, event)}
               >
                 <div className="between">
                   <strong>{meta.label}</strong>
-                  <span className={current ? 'badge' : 'badge badge-muted'}>
-                    {current ? `Revision ${current.version}` : 'unset'}
+                  <span
+                    className={
+                      !current
+                        ? 'badge badge-muted'
+                        : needsConfirm
+                          ? 'badge badge-warn'
+                          : 'badge'
+                    }
+                  >
+                    {current ? `${current.kind} · rev ${current.version}` : 'unset'}
                   </span>
                 </div>
                 <small>{meta.hint}</small>
@@ -206,14 +239,37 @@ export function MemoryPanel({ ctrl }: { ctrl: ConsoleController }) {
                 />
                 {current && (
                   <small>
-                    Updated {formatDate(current.updated_at)} · Expires{' '}
+                    Source:{' '}
+                    {current.source === 'user_confirmed'
+                      ? 'confirmed by you'
+                      : 'from observations'}
+                    {current.evidence_days.length > 0
+                      ? ` · Observed on ${current.evidence_days.join(', ')}`
+                      : ''}
+                    {' · '}Updated {formatDate(current.updated_at)} · Expires{' '}
                     {formatDate(current.expires_at)}
                   </small>
                 )}
                 <div className="row">
                   <button type="submit" className="primary" disabled={disabled}>
-                    Save {meta.label.toLowerCase()}
+                    {needsConfirm
+                      ? `Confirm ${meta.label.toLowerCase()}`
+                      : `Save ${meta.label.toLowerCase()}`}
                   </button>
+                  {canObserve && (
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={(event) => {
+                        const formEl = event.currentTarget.form;
+                        if (formEl) {
+                          putTopic(topic, current?.version ?? 0, 'RECORD_OBSERVATION', formEl);
+                        }
+                      }}
+                    >
+                      Record observation
+                    </button>
+                  )}
                   {current && (
                     <button
                       type="button"

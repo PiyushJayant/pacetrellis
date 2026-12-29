@@ -5,6 +5,7 @@ import type { NoteDetail, SearchMatch, SearchResponse } from '../lib/types';
 import { pathId } from '../lib/validators';
 import { validNoteDetail, validSearchMatch } from '../lib/workspaceValidators';
 import type { ConsoleController } from '../state/useConsoleState';
+import { BatchCreateDialog } from './BatchCreateDialog';
 import { FileTextIcon, SearchIcon } from './Icons';
 
 export function SearchPanel({ ctrl }: { ctrl: ConsoleController }) {
@@ -13,6 +14,7 @@ export function SearchPanel({ ctrl }: { ctrl: ConsoleController }) {
   const [selectedNote, setSelectedNote] = useState<NoteDetail | null>(null);
   const lastSearchRef = useRef<{ query: string; limit: number; semantic: boolean } | null>(null);
   const noteDialogRef = useRef<HTMLDialogElement>(null);
+  const batchDialogRef = useRef<HTMLDialogElement>(null);
 
   const runSearch = useCallback(
     async (query: string, limit: number, semantic: boolean) => {
@@ -96,9 +98,18 @@ export function SearchPanel({ ctrl }: { ctrl: ConsoleController }) {
 
   return (
     <section className="panel" aria-label="Notes workspace">
-      <p className="section-lead">
-        Search your saved notes and open any match to inspect its full content.
-      </p>
+      <div className="between">
+        <p className="section-lead">
+          Search your saved notes and open any match to inspect its full content.
+        </p>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => batchDialogRef.current?.showModal()}
+        >
+          Create tasks &amp; notes
+        </button>
+      </div>
       <form className="subcard" onSubmit={onSubmit}>
         <label htmlFor="search-query">Search notes</label>
         <div className="inline-controls">
@@ -215,6 +226,12 @@ export function SearchPanel({ ctrl }: { ctrl: ConsoleController }) {
           </>
         )}
       </dialog>
+      <BatchCreateDialog
+        ctrl={ctrl}
+        dialogRef={batchDialogRef}
+        defaultKind="create_note"
+        heading="Create tasks & notes"
+      />
     </section>
   );
 }

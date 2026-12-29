@@ -131,6 +131,38 @@ describe('ReviewPanel', () => {
       ),
     );
   });
+
+  it('inspects review status read-only via Refresh status without calling /advance', async () => {
+    const goal = makeGoal();
+    const current: Review = {
+      review_id: REVIEW_ID,
+      goal_version: goal.version,
+      state: 'running',
+      recommendation: null,
+      tasks: null,
+      calendar: null,
+    };
+    const api = vi.fn(async () => ({ ...current, state: 'completed', recommendation: 'continue', tasks: { remaining: 1 }, calendar: { deadline_conflicts: 0 } }));
+    render(
+      <ReviewPanel
+        ctrl={makeCtrl({
+          goals: [goal],
+          reviews: new Map([[goal.goal_id, current]]),
+          api: api as unknown as ConsoleController['api'],
+        })}
+        goal={goal}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh status' }));
+    await waitFor(() =>
+      expect(api).toHaveBeenCalledWith(
+        `reviews/${REVIEW_ID}`,
+        undefined,
+        false,
+        expect.any(Function),
+      ),
+    );
+  });
 });
 
 describe('ApprovalsInbox', () => {
@@ -247,6 +279,53 @@ describe('ChatPanel', () => {
     expect(container.querySelector('#chat-history')?.textContent).toContain('Earlier reply');
     expect(container.querySelector('#reply')?.textContent).toBe('');
   });
+
+  it('lazily loads recent chats, resumes turns, and resets with New chat', async () => {
+    const replaceChatSession = vi.fn();
+    const notice = vi.fn();
+    const sessionId = 'session_alpha_1';
+    const authorized = vi.fn(async (path: string) => {
+      if (path.endsWith('/sessions')) {
+        return [{ id: sessionId, lastUpdateTime: 1893456000 }];
+      }
+      return {
+        id: sessionId,
+        events: [
+          { content: { role: 'user', parts: [{ text: 'Saved prompt' }] } },
+          {
+            content: {
+              role: 'model',
+              parts: [{ thought: true, text: 'secret' }, { text: 'Saved reply' }],
+            },
+          },
+        ],
+      };
+    });
+    render(
+      <ChatPanel
+        ctrl={makeCtrl({
+          authorized: authorized as unknown as ConsoleController['authorized'],
+          replaceChatSession,
+          notice,
+          chatHistory: [{ id: 1, prompt: 'Old', reply: 'Reply' }],
+        })}
+      />,
+    );
+    expect(authorized).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Recent chats' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Resume' })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+    await waitFor(() =>
+      expect(replaceChatSession).toHaveBeenCalledWith(sessionId, [
+        { id: 1, prompt: 'Saved prompt', reply: 'Saved reply' },
+      ]),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
+    expect(replaceChatSession).toHaveBeenCalledWith(null, []);
+    expect(notice).toHaveBeenCalledWith('Started a new conversation.');
+  });
 });
 
 describe('NewGoalDialog', () => {
@@ -280,6 +359,44 @@ describe('NewGoalDialog', () => {
     expect(notice).toHaveBeenCalledWith(
       'Enter a goal and up to 32 distinct, positive task IDs.',
       true,
+    );
+  });
+
+  it('submits custom source_request and check_interval_seconds from Advanced options', async () => {
+    const api = vi.fn(async (_p, body) => ({
+      goal_id: GOAL_ID,
+      version: 1,
+      state: 'active',
+      ...(body as object),
+    }));
+    const { container } = render(
+      <NewGoalDialog
+        ctrl={makeCtrl({
+          api: api as unknown as ConsoleController['api'],
+          deadlineZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        })}
+      />,
+    );
+    (container.querySelector('#outcome') as HTMLTextAreaElement).value = 'Learn Rust';
+    (container.querySelector('#ids') as HTMLInputElement).value = '7, 8';
+    (container.querySelector('#deadline') as HTMLInputElement).value = '2030-06-01T10:00';
+    (container.querySelector('#source-request') as HTMLTextAreaElement).value = 'User original ask';
+    (container.querySelector('#check-interval') as HTMLInputElement).value = '1800';
+    fireEvent.submit(container.querySelector('#new-goal') as HTMLFormElement);
+
+    await waitFor(() =>
+      expect(api).toHaveBeenCalledWith(
+        'task-goals',
+        expect.objectContaining({
+          outcome: 'Learn Rust',
+          source_request: 'User original ask',
+          task_ids: [7, 8],
+          check_interval_seconds: 1800,
+        }),
+        true,
+        expect.any(Function),
+        201,
+      ),
     );
   });
 });

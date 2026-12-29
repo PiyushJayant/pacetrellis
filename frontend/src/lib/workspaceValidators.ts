@@ -1,6 +1,10 @@
 import { validZone } from './time';
 import type {
+  BatchCreationReceipt,
+  ChatTurn,
   ErasureRequestRecord,
+  GoalDetailRecord,
+  GoalNotification,
   GoalTasksResponse,
   IssuedInvitation,
   MemoryRecord,
@@ -9,6 +13,9 @@ import type {
   PendingInvitation,
   Role,
   SearchMatch,
+  SessionDetail,
+  SessionEvent,
+  SessionSummary,
   SkillTemplate,
   TenantMember,
   WatchNotification,
@@ -241,3 +248,203 @@ export function validErasureRecord(value: unknown): value is ErasureRequestRecor
     validTime(r.requested_at)
   );
 }
+
+const SESSION_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+
+export function validSessionSummary(value: unknown): value is SessionSummary {
+  if (!value || typeof value !== 'object') return false;
+  const s = value as Partial<SessionSummary>;
+  return (
+    typeof s.id === 'string' &&
+    SESSION_ID_RE.test(s.id) &&
+    (s.lastUpdateTime === undefined ||
+      (typeof s.lastUpdateTime === 'number' && Number.isFinite(s.lastUpdateTime) && s.lastUpdateTime >= 0))
+  );
+}
+
+export function validSessionList(value: unknown): value is SessionSummary[] {
+  if (!Array.isArray(value) || value.length > 100) return false;
+  const seen = new Set<string>();
+  return value.every((entry) => {
+    if (!validSessionSummary(entry) || seen.has(entry.id)) return false;
+    seen.add(entry.id);
+    return true;
+  });
+}
+
+export function validSessionDetail(value: unknown, expectedId: string): value is SessionDetail {
+  if (!validSessionSummary(value) || value.id !== expectedId) return false;
+  const events = (value as SessionDetail).events;
+  return events === undefined || (Array.isArray(events) && events.length <= 256);
+}
+
+export function extractChatTurns(events: ReadonlyArray<SessionEvent> | undefined): ChatTurn[] {
+  if (!events?.length) return [];
+  const turns: ChatTurn[] = [];
+  let pendingPrompt: string | null = null;
+  let seq = 0;
+
+  for (const event of events) {
+    if (!event || typeof event !== 'object' || event.partial) continue;
+    const role = event.content?.role;
+    const parts = Array.isArray(event.content?.parts) ? event.content.parts : [];
+    const text = parts
+      .filter((part) => part && typeof part === 'object' && !part.thought && typeof part.text === 'string')
+      .map((part) => part.text as string)
+      .join('')
+      .trim();
+
+    if (role === 'user') {
+      if (text) pendingPrompt = text;
+      continue;
+    }
+
+    const code = event.errorCode ?? event.error_code;
+    const hasError = Boolean(code || event.errorMessage || event.error_message);
+    if (hasError && pendingPrompt !== null) {
+      turns.push({
+        id: ++seq,
+        prompt: pendingPrompt,
+        reply: 'This reply is unavailable. Please try asking again.',
+      });
+      pendingPrompt = null;
+      continue;
+    }
+
+    if (role === 'model' && text) {
+      if (pendingPrompt !== null) {
+        turns.push({ id: ++seq, prompt: pendingPrompt, reply: text });
+        pendingPrompt = null;
+      } else {
+        turns.push({ id: ++seq, prompt: '', reply: text });
+      }
+    }
+  }
+  return turns;
+}
+
+function validGoalNotification(value: unknown): value is GoalNotification {
+  if (!value || typeof value !== 'object') return false;
+  const n = value as Partial<GoalNotification>;
+  return (
+    validId(n.version) &&
+    ['progress', 'blocked', 'completed', 'failed'].includes(String(n.kind)) &&
+    typeof n.done_count === 'number' &&
+    Number.isSafeInteger(n.done_count) &&
+    n.done_count >= 0 &&
+    validTime(n.created_at)
+  );
+}
+
+export function validGoalDetail(value: unknown, expectedGoalId: string): value is GoalDetailRecord {
+  if (!value || typeof value !== 'object') return false;
+  const g = value as Partial<GoalDetailRecord>;
+  if (
+    g.goal_id !== expectedGoalId ||
+    !validUuid(g.goal_id) ||
+    !validId(g.version) ||
+    typeof g.outcome !== 'string' ||
+    !g.outcome.trim() ||
+    typeof g.source_request !== 'string' ||
+    !['active', 'paused', 'completed', 'cancelled', 'failed'].includes(String(g.state)) ||
+    !validTime(g.deadline) ||
+    !Array.isArray(g.task_ids) ||
+    g.task_ids.length < 1 ||
+    g.task_ids.length > 32 ||
+    !g.task_ids.every(validId) ||
+    !Array.isArray(g.done_ids) ||
+    g.done_ids.length > 32 ||
+    !g.done_ids.every(validId) ||
+    typeof g.done_count !== 'number' ||
+    !Number.isSafeInteger(g.done_count) ||
+    g.done_count < 0 ||
+    typeof g.check_interval_seconds !== 'number' ||
+    !Number.isInteger(g.check_interval_seconds) ||
+    g.check_interval_seconds < 60 ||
+    g.check_interval_seconds > 86400 ||
+    typeof g.max_checks !== 'number' ||
+    !Number.isInteger(g.max_checks) ||
+    g.max_checks < 1 ||
+    g.max_checks > 1000 ||
+    typeof g.checks_used !== 'number' ||
+    !Number.isInteger(g.checks_used) ||
+    g.checks_used < 0 ||
+    g.checks_used > g.max_checks ||
+    !Array.isArray(g.notifications) ||
+    g.notifications.length > 25 ||
+    !g.notifications.every(validGoalNotification)
+  ) {
+    return false;
+  }
+  if (g.approval_id !== null && !validUuid(g.approval_id)) return false;
+  if (g.approval_task_id !== null && !validId(g.approval_task_id)) return false;
+  if (g.approval_expires_at !== null && !validTime(g.approval_expires_at)) return false;
+  if (g.failure_reason !== null && typeof g.failure_reason !== 'string') return false;
+  if (g.blocker !== null && typeof g.blocker !== 'string') return false;
+  return true;
+}
+
+export function validBatchReceipt(
+  value: unknown,
+  expectedOps: ReadonlyArray<'create_task' | 'create_note'>,
+): value is BatchCreationReceipt {
+  if (!value || typeof value !== 'object') return false;
+  const r = value as Partial<BatchCreationReceipt>;
+  if (typeof r.replayed !== 'boolean' || !Array.isArray(r.items)) return false;
+  if (r.items.length !== expectedOps.length) return false;
+  const seen = new Set<string>();
+  return r.items.every((item, idx) => {
+    if (!item || typeof item !== 'object') return false;
+    if (item.operation !== expectedOps[idx] || !validId(item.id)) return false;
+    const key = `${item.operation}:${item.id}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+export function validWorkflowDraft(
+  steps: ReadonlyArray<{ task_id: number; depends_on: ReadonlyArray<number> }>,
+): string | null {
+  if (steps.length < 1 || steps.length > 32) {
+    return 'Include between 1 and 32 workflow steps.';
+  }
+  const ids = new Set<number>();
+  for (const step of steps) {
+    if (!validId(step.task_id) || ids.has(step.task_id)) {
+      return 'Each task may appear only once with a valid ID.';
+    }
+    ids.add(step.task_id);
+  }
+  const inDegree = new Map<number, number>();
+  const children = new Map<number, number[]>();
+  for (const step of steps) {
+    const parents = new Set<number>();
+    for (const parent of step.depends_on) {
+      if (!validId(parent) || !ids.has(parent) || parent === step.task_id || parents.has(parent)) {
+        return 'Dependencies must reference distinct other tasks in this workflow.';
+      }
+      parents.add(parent);
+      const list = children.get(parent) ?? [];
+      list.push(step.task_id);
+      children.set(parent, list);
+    }
+    inDegree.set(step.task_id, parents.size);
+  }
+  const queue: number[] = [];
+  for (const [id, deg] of inDegree) {
+    if (deg === 0) queue.push(id);
+  }
+  let visited = 0;
+  while (queue.length > 0) {
+    const node = queue.shift()!;
+    visited += 1;
+    for (const child of children.get(node) ?? []) {
+      const next = (inDegree.get(child) ?? 0) - 1;
+      inDegree.set(child, next);
+      if (next === 0) queue.push(child);
+    }
+  }
+  return visited === steps.length ? null : 'Task dependencies contain a cycle.';
+}
+

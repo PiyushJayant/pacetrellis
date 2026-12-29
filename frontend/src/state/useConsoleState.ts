@@ -18,6 +18,7 @@ import type {
   ChatTurn,
   ClockFormat,
   Credentials,
+  GoalDetailRecord,
   GoalSummary,
   GoalTaskItem,
   OverviewResponse,
@@ -85,6 +86,9 @@ export function useConsoleState() {
   const [reviews, setReviews] = useState<Map<string, Review>>(() => new Map());
   const [plans, setPlans] = useState<Map<string, StudyPlan>>(() => new Map());
   const [goalTasks, setGoalTasksMap] = useState<Map<string, GoalTaskItem[]>>(() => new Map());
+  const [goalDetails, setGoalDetailsMap] = useState<Map<string, GoalDetailRecord>>(
+    () => new Map(),
+  );
   const [workflowRuns, setWorkflowRuns] = useState<Map<string, WorkflowRun>>(() => new Map());
   const [activeTab, setActiveTabState] = useState<WorkspaceTab>('goals');
   const [settingsTab, setSettingsTabState] = useState<SettingsTab>('general');
@@ -210,6 +214,25 @@ export function useConsoleState() {
     );
   }, []);
 
+  const setGoalDetail = useCallback((goalId: string, detail: GoalDetailRecord) => {
+    flushSync(() =>
+      setGoalDetailsMap((prev) => {
+        const next = new Map(prev);
+        next.set(goalId, detail);
+        return next;
+      }),
+    );
+  }, []);
+
+  const replaceChatSession = useCallback((sessionId: string | null, turns: ChatTurn[]) => {
+    chatIdRef.current = sessionId;
+    chatSeqRef.current = turns.length;
+    flushSync(() => {
+      setChatHistory(turns);
+      setReply(turns.length ? turns[turns.length - 1].reply : '');
+    });
+  }, []);
+
   const registerRefreshHandler = useCallback(
     (key: string, handler: (() => Promise<string | void>) | null) => {
       if (handler) refreshHandlersRef.current.set(key, handler);
@@ -269,6 +292,7 @@ export function useConsoleState() {
         setReviews(new Map());
         setPlans(new Map());
         setGoalTasksMap(new Map());
+        setGoalDetailsMap(new Map());
         setWorkflowRuns(new Map());
         setActiveTabState('goals');
         setSettingsTabState('general');
@@ -466,6 +490,7 @@ export function useConsoleState() {
         setSelected(focus?.goal_id);
         setPlans(new Map());
         setGoalTasksMap(new Map());
+        setGoalDetailsMap(new Map());
         setWorkflowRuns(new Map());
         setUpdatedLabel('Updated ' + formatTime(snapshot.updated_at));
         setRole(accountRef.current?.role ?? null);
@@ -609,6 +634,9 @@ export function useConsoleState() {
     deletePlan,
     goalTasks,
     setGoalTasks,
+    goalDetails,
+    setGoalDetail,
+    replaceChatSession,
     workflowRuns,
     setWorkflowRun: (run: WorkflowRun) =>
       flushSync(() =>

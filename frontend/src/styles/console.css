@@ -204,6 +204,15 @@ dialog .dialog-footer { margin-top: 0 }
 .settings-link:hover { background: var(--mist); color: var(--ink); border-color: transparent }
 .settings-link.active { background: #d9f1e8; color: var(--ink); border-color: transparent; box-shadow: inset 3px 0 var(--teal) }
 .settings-body { min-width: 0 }
+.chat-sessions { margin: .65rem 0; border: 1px solid var(--line); border-radius: 12px; padding: .75rem; background: #fafdfb; max-height: 220px; overflow-y: auto }
+.batch-dialog { width: min(680px, calc(100% - 2rem)) }
+.batch-row { border: 1px solid var(--line); border-radius: 12px; padding: .9rem; margin: 0; background: #fafdfb; min-width: 0 }
+.batch-row legend { font-weight: 600; font-size: .88rem; color: var(--muted); padding: 0 .35rem }
+.dag-deps { display: flex; flex-wrap: wrap; gap: .4rem .9rem; align-items: center; margin-top: .5rem }
+.dag-deps .check-row { margin-top: 0; font-size: .9rem }
+.meta-list { margin: 0; display: grid; gap: .55rem }
+.meta-list dt { font-size: .78rem; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; color: var(--muted) }
+.meta-list dd { margin: .15rem 0 0; overflow-wrap: anywhere }
 @media (max-width: 900px) {
   .panel-grid { grid-template-columns: 1fr }
   .settings-layout { grid-template-columns: 1fr; gap: 1rem }
