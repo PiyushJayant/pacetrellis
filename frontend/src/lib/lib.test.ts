@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { stubAbortSignalHelpers } from '../test-utils';
 import { type ApiContext, authorized } from './api';
+import { appendTranscript, speechErrorMessage } from './speech';
 import { readReply } from './sse';
 import { formatTime, resolveEventTime, setClockPreference, validEventZone, validZone } from './time';
 import { createdGoal, parseSelectedTaskIds, validApproval, validBooking, validTime } from './validators';
@@ -489,5 +490,41 @@ describe('Option 1 validators and helpers', () => {
         },
       ),
     ).toBe(false);
+  });
+});
+
+describe('speech helper', () => {
+  it('appends transcripts cleanly, strips NULs, and reports truncation at maxLength', () => {
+    expect(appendTranscript('', '  hello\0 world  ')).toEqual({
+      value: 'hello world',
+      truncated: false,
+    });
+    expect(appendTranscript('Draft', 'more words')).toEqual({
+      value: 'Draft more words',
+      truncated: false,
+    });
+    expect(appendTranscript('Line 1\n', 'Line 2')).toEqual({
+      value: 'Line 1\nLine 2',
+      truncated: false,
+    });
+    expect(appendTranscript('a'.repeat(8), 'bcde', 10)).toEqual({
+      value: 'aaaaaaaa b',
+      truncated: true,
+    });
+    expect(appendTranscript('Keep me', '   \0  ')).toEqual({
+      value: 'Keep me',
+      truncated: false,
+    });
+  });
+
+  it('maps speech recognition error codes and suppresses intentional abort', () => {
+    expect(speechErrorMessage('aborted')).toBe('');
+    expect(speechErrorMessage('not-allowed')).toMatch(/denied/i);
+    expect(speechErrorMessage('service-not-allowed')).toMatch(/denied/i);
+    expect(speechErrorMessage('audio-capture')).toMatch(/microphone/i);
+    expect(speechErrorMessage('no-speech')).toMatch(/no speech/i);
+    expect(speechErrorMessage('network')).toMatch(/connection/i);
+    expect(speechErrorMessage('language-not-supported')).toMatch(/language/i);
+    expect(speechErrorMessage('something-else')).toMatch(/unexpectedly/i);
   });
 });

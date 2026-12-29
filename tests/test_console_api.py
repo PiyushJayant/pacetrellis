@@ -42,6 +42,10 @@ def test_untrusted_requests_can_only_read_the_static_shell(client):
         policy = result.headers["Content-Security-Policy"]
         assert "frame-ancestors 'none'" in policy and "unsafe-inline" not in policy
         assert "connect-src 'self'" in policy
+        assert (
+            result.headers["Permissions-Policy"]
+            == "camera=(), microphone=(self), geolocation=()"
+        )
         assert "no-store" in result.headers["Cache-Control"]
         assert client.post(path).status_code == 401
     for path in (

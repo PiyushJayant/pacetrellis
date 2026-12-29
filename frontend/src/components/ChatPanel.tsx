@@ -1,6 +1,12 @@
-import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from 'react';
+import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { APP_NAME } from '../config';
 import { RequestError } from '../lib/errors';
+import {
+  type SpeechRecognitionLike,
+  appendTranscript,
+  getSpeechRecognitionConstructor,
+  speechErrorMessage,
+} from '../lib/speech';
 import { formatDate } from '../lib/time';
 import type { SessionDetail, SessionSummary } from '../lib/types';
 import { pathId } from '../lib/validators';
@@ -10,18 +16,117 @@ import {
   validSessionList,
 } from '../lib/workspaceValidators';
 import type { ConsoleController } from '../state/useConsoleState';
-import { SendIcon } from './Icons';
+import { MicIcon, SendIcon, SquareIcon } from './Icons';
+
+const MESSAGE_MAX_LENGTH = 4000;
 
 export function ChatPanel({ ctrl }: { ctrl: ConsoleController }) {
   const formRef = useRef<HTMLFormElement>(null);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const speechCtor = useMemo(() => getSpeechRecognitionConstructor(), []);
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
+  const [listening, setListening] = useState(false);
+  const [interimText, setInterimText] = useState('');
   const disabled = ctrl.busy || !ctrl.trustedOrigin;
+
+  const stopDictation = useCallback((mode: 'stop' | 'abort') => {
+    const active = recognitionRef.current;
+    recognitionRef.current = null;
+    if (active) {
+      active.onresult = null;
+      active.onerror = null;
+      active.onend = null;
+      try {
+        if (mode === 'abort') active.abort();
+        else active.stop();
+      } catch {
+        // Ignore browser state errors when recognition has already ended.
+      }
+    }
+    setListening(false);
+    setInterimText('');
+  }, []);
 
   useEffect(() => {
     setSessionsOpen(false);
     setSessions(null);
-  }, [ctrl.resetEpoch, ctrl.signedIn]);
+    stopDictation('abort');
+  }, [ctrl.resetEpoch, ctrl.signedIn, stopDictation]);
+
+  useEffect(() => {
+    if (ctrl.busy || !ctrl.trustedOrigin) stopDictation('abort');
+  }, [ctrl.busy, ctrl.trustedOrigin, stopDictation]);
+
+  useEffect(() => () => stopDictation('abort'), [stopDictation]);
+
+  const startDictation = () => {
+    const activeCtor = getSpeechRecognitionConstructor();
+    if (!activeCtor || disabled) return;
+    if (recognitionRef.current) {
+      stopDictation('stop');
+      return;
+    }
+    let recognition: SpeechRecognitionLike;
+    try {
+      recognition = new activeCtor();
+    } catch {
+      ctrl.notice('Unable to start voice dictation. Check microphone permissions and try again.', true);
+      return;
+    }
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.maxAlternatives = 1;
+    recognition.lang = navigator.language || document.documentElement.lang || 'en-US';
+    recognition.onresult = (event) => {
+      if (recognitionRef.current !== recognition) return;
+      const finals: string[] = [];
+      const interims: string[] = [];
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        const result = event.results[i];
+        const text = result?.[0]?.transcript ?? '';
+        if (!text) continue;
+        if (result.isFinal) finals.push(text);
+        else interims.push(text);
+      }
+      if (finals.length > 0 && ctrl.refs.messageRef.current) {
+        const messageEl = ctrl.refs.messageRef.current;
+        const appended = appendTranscript(
+          messageEl.value,
+          finals.join(' '),
+          MESSAGE_MAX_LENGTH,
+        );
+        messageEl.value = appended.value;
+        if (appended.truncated) {
+          stopDictation('abort');
+          ctrl.notice('Message reached the 4,000-character limit.', true);
+          return;
+        }
+      }
+      setInterimText(interims.join(' ').replaceAll('\0', '').trim());
+    };
+    recognition.onerror = (event) => {
+      if (recognitionRef.current !== recognition) return;
+      const msg = speechErrorMessage(event.error);
+      stopDictation('abort');
+      if (msg) ctrl.notice(msg, true);
+    };
+    recognition.onend = () => {
+      if (recognitionRef.current !== recognition) return;
+      recognitionRef.current = null;
+      setListening(false);
+      setInterimText('');
+    };
+    recognitionRef.current = recognition;
+    setInterimText('');
+    try {
+      recognition.start();
+      setListening(true);
+    } catch {
+      stopDictation('abort');
+      ctrl.notice('Unable to start voice dictation. Check microphone permissions and try again.', true);
+    }
+  };
 
   const loadSessions = () => {
     const account = ctrl.accountRef.current;
@@ -48,6 +153,7 @@ export function ChatPanel({ ctrl }: { ctrl: ConsoleController }) {
   const resumeSession = (sessionId: string) => {
     const account = ctrl.accountRef.current;
     if (!account) return;
+    stopDictation('abort');
     void ctrl.action(async () => {
       const detail = await ctrl.authorized<SessionDetail>(
         '/apps/' +
@@ -79,6 +185,7 @@ export function ChatPanel({ ctrl }: { ctrl: ConsoleController }) {
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    stopDictation('abort');
     const messageEl = ctrl.refs.messageRef.current;
     const account = ctrl.accountRef.current;
     const text = messageEl?.value.trim() ?? '';
@@ -141,6 +248,7 @@ export function ChatPanel({ ctrl }: { ctrl: ConsoleController }) {
               className="plain"
               disabled={disabled}
               onClick={() => {
+                stopDictation('abort');
                 ctrl.replaceChatSession(null, []);
                 ctrl.notice('Started a new conversation.');
               }}
@@ -186,24 +294,60 @@ export function ChatPanel({ ctrl }: { ctrl: ConsoleController }) {
         ref={ctrl.refs.messageRef}
         id="message"
         rows={2}
-        maxLength={4000}
+        maxLength={MESSAGE_MAX_LENGTH}
         required
         aria-describedby="chat-help"
         disabled={disabled}
         onKeyDown={onKeyDown}
       />
+      {listening && (
+        <small className="voice-status" role="status" aria-live="polite">
+          {interimText ? (
+            <>
+              Listening: <bdi>{interimText}</bdi>
+            </>
+          ) : (
+            'Listening…'
+          )}
+        </small>
+      )}
       <div className="between">
-        <small id="chat-help">Ctrl or ⌘ + Enter to send. Review proposed changes in Approvals.</small>
-        <button
-          id="send"
-          type="submit"
-          className="primary icon-btn"
-          aria-keyshortcuts="Control+Enter Meta+Enter"
-          disabled={disabled}
-        >
-          <SendIcon />
-          <span>Send</span>
-        </button>
+        <small id="chat-help">
+          {speechCtor
+            ? 'Ctrl or ⌘ + Enter to send. Dictate fills this box for review using browser speech recognition. Review proposed changes in Approvals.'
+            : 'Ctrl or ⌘ + Enter to send. Review proposed changes in Approvals.'}
+        </small>
+        <div className="row chat-actions">
+          {speechCtor && (
+            <button
+              type="button"
+              id="dictate"
+              className={listening ? 'voice-active icon-only' : 'icon-only'}
+              aria-label={listening ? 'Stop voice dictation' : 'Dictate message'}
+              aria-pressed={listening}
+              title={
+                listening
+                  ? 'Stop listening'
+                  : 'Dictate into message box (uses browser speech recognition)'
+              }
+              disabled={disabled && !listening}
+              onClick={startDictation}
+            >
+              {listening ? <SquareIcon /> : <MicIcon />}
+            </button>
+          )}
+          <button
+            id="send"
+            type="submit"
+            className="primary icon-only"
+            aria-label="Send"
+            title="Send (Ctrl or ⌘ + Enter)"
+            aria-keyshortcuts="Control+Enter Meta+Enter"
+            disabled={disabled}
+          >
+            <SendIcon />
+          </button>
+        </div>
       </div>
       {earlier.length > 0 && (
         <ol id="chat-history" className="chat-history" aria-label="Conversation history">

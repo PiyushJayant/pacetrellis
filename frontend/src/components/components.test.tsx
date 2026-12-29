@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import type { Booking, GoalSummary, Review } from '../lib/types';
@@ -334,6 +334,124 @@ describe('ChatPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
     expect(replaceChatSession).toHaveBeenCalledWith(null, []);
     expect(notice).toHaveBeenCalledWith('Started a new conversation.');
+  });
+
+  it('hides Dictate when Web Speech API is unavailable', () => {
+    const win = window as unknown as {
+      SpeechRecognition?: unknown;
+      webkitSpeechRecognition?: unknown;
+    };
+    const orig = win.SpeechRecognition;
+    const origWebkit = win.webkitSpeechRecognition;
+    delete win.SpeechRecognition;
+    delete win.webkitSpeechRecognition;
+    try {
+      render(<ChatPanel ctrl={makeCtrl()} />);
+      expect(screen.queryByRole('button', { name: /Dictate|Stop voice/ })).not.toBeInTheDocument();
+    } finally {
+      if (orig !== undefined) win.SpeechRecognition = orig;
+      if (origWebkit !== undefined) win.webkitSpeechRecognition = origWebkit;
+    }
+  });
+
+  it('dictates interim and final text without auto-sending and aborts on send, reset, and error', async () => {
+    const instances: FakeRecognition[] = [];
+    class FakeRecognition {
+      continuous = false;
+      interimResults = false;
+      maxAlternatives = 0;
+      lang = '';
+      onresult: ((e: unknown) => void) | null = null;
+      onerror: ((e: unknown) => void) | null = null;
+      onend: (() => void) | null = null;
+      start = vi.fn();
+      stop = vi.fn();
+      abort = vi.fn();
+      constructor() {
+        instances.push(this);
+      }
+    }
+    const win = window as unknown as { SpeechRecognition?: unknown };
+    const orig = win.SpeechRecognition;
+    win.SpeechRecognition = FakeRecognition;
+    const authorized = vi.fn();
+    const notice = vi.fn();
+    const replaceChatSession = vi.fn();
+    try {
+      const baseCtrl = makeCtrl({
+        authorized: authorized as unknown as ConsoleController['authorized'],
+        notice,
+        replaceChatSession,
+        chatHistory: [{ id: 1, prompt: 'Existing', reply: 'Answer' }],
+      });
+      const { container, rerender } = render(<ChatPanel ctrl={baseCtrl} />);
+      const input = container.querySelector('#message') as HTMLTextAreaElement;
+      input.value = 'Plan';
+
+      fireEvent.click(screen.getByRole('button', { name: 'Dictate message' }));
+      expect(instances).toHaveLength(1);
+      expect(instances[0].start).toHaveBeenCalledOnce();
+      expect(instances[0].continuous).toBe(true);
+      expect(instances[0].interimResults).toBe(true);
+      expect(screen.getByRole('button', { name: 'Stop voice dictation' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+
+      act(() => {
+        instances[0].onresult?.({
+          resultIndex: 0,
+          results: [{ isFinal: false, length: 1, 0: { transcript: 'my week' } }],
+        });
+      });
+      await waitFor(() =>
+        expect(screen.getByRole('status')).toHaveTextContent('Listening: my week'),
+      );
+      expect(input.value).toBe('Plan');
+      expect(authorized).not.toHaveBeenCalled();
+
+      act(() => {
+        instances[0].onresult?.({
+          resultIndex: 0,
+          results: [{ isFinal: true, length: 1, 0: { transcript: 'my study week' } }],
+        });
+      });
+      expect(input.value).toBe('Plan my study week');
+      expect(authorized).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Stop voice dictation' }));
+      expect(instances[0].stop).toHaveBeenCalledOnce();
+      expect(screen.getByRole('button', { name: 'Dictate message' })).toHaveAttribute(
+        'aria-pressed',
+        'false',
+      );
+
+      // Error handling surfaces message and stops listening.
+      fireEvent.click(screen.getByRole('button', { name: 'Dictate message' }));
+      act(() => {
+        instances[1].onerror?.({ error: 'not-allowed' });
+      });
+      expect(instances[1].abort).toHaveBeenCalledOnce();
+      expect(notice).toHaveBeenCalledWith(expect.stringMatching(/denied/i), true);
+
+      // New chat aborts active dictation.
+      fireEvent.click(screen.getByRole('button', { name: 'Dictate message' }));
+      fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
+      expect(instances[2].abort).toHaveBeenCalledOnce();
+
+      // Submitting the form aborts active dictation.
+      fireEvent.click(screen.getByRole('button', { name: 'Dictate message' }));
+      fireEvent.submit(container.querySelector('#chat') as HTMLFormElement);
+      expect(instances[3].abort).toHaveBeenCalledOnce();
+
+      // Sign-out / resetEpoch bump aborts active dictation.
+      fireEvent.click(screen.getByRole('button', { name: 'Dictate message' }));
+      rerender(<ChatPanel ctrl={{ ...baseCtrl, resetEpoch: 1 }} />);
+      await waitFor(() => expect(instances[4].abort).toHaveBeenCalledOnce());
+    } finally {
+      if (orig === undefined) delete win.SpeechRecognition;
+      else win.SpeechRecognition = orig;
+    }
   });
 });
 
