@@ -27,3 +27,10 @@ export const statusLabels: Record<TaskStatusValue, string> = {
   in_progress: 'In progress',
   done: 'Completed',
 };
+
+export function formatFailureReason(reason: string): string {
+  if (reason === 'budget_exhausted') return 'check budget exhausted';
+  if (reason === 'worker_timeout') return 'worker timed out';
+  return reason.replaceAll('_', ' ');
+}
+

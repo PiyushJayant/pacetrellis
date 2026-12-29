@@ -1055,3 +1055,92 @@ def test_profile_dropdown_keyboard_outside_click_and_aria(tmp_path):
     check(document.activeElement === tabs[1] && tabs[1].getAttribute('aria-selected') === 'true',
       'ArrowRight did not switch primary tab');
     """)
+
+
+def test_recent_chats_batch_create_and_goal_details(tmp_path):
+    run_console(tmp_path, """
+    const goal_id = crypto.randomUUID();
+    const approval_id = crypto.randomUUID();
+    const session_id = 'saved_session_1';
+    const goal = {
+      goal_id, run_id: null, version: 2, outcome: 'Finish Option 1',
+      state: 'active', deadline: '2030-05-01T10:00:00Z',
+      done_count: 0, total: 2, blocker: null, checks_left: 98,
+    };
+    const detail = {
+      ...goal,
+      source_request: 'Original user ask',
+      task_ids: [10, 11],
+      done_ids: [],
+      check_interval_seconds: 3600,
+      max_checks: 100,
+      checks_used: 2,
+      failure_reason: null,
+      approval_id,
+      approval_task_id: 10,
+      approval_expires_at: '2099-05-01T10:00:00Z',
+      next_action: 'review_mark_done',
+      notifications: [{
+        version: 2, kind: 'progress', done_count: 0, created_at: '2030-01-01T10:00:00Z',
+      }],
+    };
+    routes['/api/console/overview'].goals = [goal];
+    routes['/apps/pacetrellis/users/' + login.subject_id + '/sessions'] =
+      [{id: session_id, lastUpdateTime: 1893456000}];
+    routes['/apps/pacetrellis/users/' + login.subject_id + '/sessions/' + session_id] = {
+      id: session_id,
+      events: [
+        {content: {role: 'user', parts: [{text: 'Past Q'}]}},
+        {content: {role: 'model', parts: [{text: 'Past A'}]}},
+      ],
+    };
+    routes['/api/task-goals/' + goal_id] = detail;
+    routes['/api/task-goals/' + goal_id + '/commands'] = options => {
+      const body = JSON.parse(options.body);
+      check(body.action === 'approve' && body.confirmation === 'MARK_TASK_DONE'
+        && body.approval_id === approval_id && body.task_id === 10, 'wrong approval body');
+      return {
+        goal_id, version: 3, state: 'active', outcome: goal.outcome, deadline: goal.deadline,
+      };
+    };
+    routes['/api/creations'] = options => {
+      const body = JSON.parse(options.body);
+      check(body.items.length === 1 && body.items[0].operation === 'create_note', 'wrong batch');
+      return {items: [{operation: 'create_note', id: 44}], replayed: false};
+    };
+
+    await signIn();
+    const btn = label => [...document.querySelectorAll('button')]
+      .find(b => b.textContent.trim() === label);
+    btn('Recent chats').click();
+    await waitForAction('recent');
+    btn('Resume').click();
+    await waitForAction('resume');
+    check(el('reply').textContent === 'Past A', 'did not restore chat reply');
+
+    btn('Load details').click();
+    await waitForAction('detail');
+    check(el('detail').textContent.includes('Original user ask'), 'missing source request');
+    btn('Mark task done').click();
+    await click('agree');
+    check(el('notice').textContent.includes('marked done'), 'missing approval notice');
+
+    el('tab-notes').click();
+    await waitForAction('notes');
+    btn('Create tasks & notes').click();
+    const dialog = document.querySelector('.batch-dialog');
+    check(dialog && dialog.open, 'batch dialog did not open');
+    const titleInput = dialog.querySelector('input[id^="batch-title-"]');
+    const contentInput = dialog.querySelector('textarea[id^="batch-content-"]');
+    const setReactVal = (node, value) => {
+      const proto = node.tagName === 'TEXTAREA'
+        ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, 'value').set.call(node, value);
+      node.dispatchEvent(new Event('input', {bubbles: true}));
+    };
+    setReactVal(titleInput, 'Batch note');
+    setReactVal(contentInput, 'Atomic content');
+    dialog.querySelector('form').requestSubmit();
+    await waitForAction('batch');
+    check(dialog.textContent.includes('Note #44'), 'missing batch receipt');
+    """)

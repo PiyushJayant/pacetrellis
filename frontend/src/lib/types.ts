@@ -329,3 +329,92 @@ export interface ErasureRequestRecord {
 export interface ErasureRequestsResponse {
   requests: ErasureRequestRecord[];
 }
+
+export interface SessionSummary {
+  id: string;
+  lastUpdateTime?: number;
+}
+
+export interface SessionEventPart {
+  text?: string;
+  thought?: boolean;
+}
+
+export interface SessionEvent {
+  content?: {
+    role?: string;
+    parts?: SessionEventPart[];
+  };
+  partial?: boolean;
+  errorCode?: string;
+  error_code?: string;
+  errorMessage?: string;
+  error_message?: string;
+}
+
+export interface SessionDetail extends SessionSummary {
+  events?: SessionEvent[];
+}
+
+export interface GoalNotification {
+  version: number;
+  kind: 'progress' | 'blocked' | 'completed' | 'failed';
+  done_count: number;
+  created_at: string;
+}
+
+export interface GoalDetailRecord {
+  goal_id: string;
+  run_id?: string | null;
+  version: number;
+  outcome: string;
+  source_request: string;
+  state: GoalState;
+  deadline: string;
+  task_ids: number[];
+  done_ids: number[];
+  done_count: number;
+  blocker: string | null;
+  failure_reason: string | null;
+  check_interval_seconds: number;
+  max_checks: number;
+  checks_used: number;
+  approval_id: string | null;
+  approval_task_id: number | null;
+  approval_expires_at: string | null;
+  next_action: string | null;
+  notifications: GoalNotification[];
+}
+
+export interface CreateTaskItem {
+  operation: 'create_task';
+  args: {
+    title: string;
+    description: string;
+    priority: 'low' | 'medium' | 'high';
+    due_date: string;
+    due_at: string;
+  };
+}
+
+export interface CreateNoteItem {
+  operation: 'create_note';
+  args: {
+    title: string;
+    content: string;
+    tags: string;
+  };
+}
+
+export type CreateBatchItem = CreateTaskItem | CreateNoteItem;
+
+export interface BatchCreationResultItem {
+  operation: 'create_task' | 'create_note';
+  id: number;
+}
+
+export interface BatchCreationReceipt {
+  items: BatchCreationResultItem[];
+  replayed: boolean;
+}
+

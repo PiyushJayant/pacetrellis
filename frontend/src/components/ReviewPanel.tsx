@@ -85,6 +85,26 @@ export function ReviewPanel({ ctrl, goal }: { ctrl: ConsoleController; goal: Goa
         >
           {pending ? 'Check review' : 'Run review'}
         </button>
+        {current && (
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() =>
+              void ctrl.action(async () => {
+                const result = await ctrl.api<Review>(
+                  'reviews/' + pathId(current.review_id),
+                  undefined,
+                  false,
+                  (res) => validReview(res, current.review_id),
+                );
+                ctrl.setReview(goal.goal_id, result);
+                return 'Review ' + result.state + '.';
+              })
+            }
+          >
+            Refresh status
+          </button>
+        )}
         {pending && current && (
           <button
             type="button"

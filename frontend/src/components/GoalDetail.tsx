@@ -1,8 +1,16 @@
-import { labels } from '../lib/labels';
-import { formatDate } from '../lib/time';
-import type { GoalSummary, GoalTaskItem, GoalTasksResponse, WorkflowRun } from '../lib/types';
+import { type FormEvent, useState } from 'react';
+import { formatFailureReason, labels } from '../lib/labels';
+import { formatDate, validateLocalDeadline } from '../lib/time';
+import type {
+  GoalDetailRecord,
+  GoalReceipt,
+  GoalSummary,
+  GoalTaskItem,
+  GoalTasksResponse,
+  WorkflowRun,
+} from '../lib/types';
 import { pathId, validGoalReceipt } from '../lib/validators';
-import { validGoalTasks, validWorkflowRun } from '../lib/workspaceValidators';
+import { validGoalDetail, validGoalTasks, validWorkflowRun } from '../lib/workspaceValidators';
 import type { ConsoleController } from '../state/useConsoleState';
 import {
   AlertTriangleIcon,
@@ -23,6 +31,25 @@ const TASK_BADGE: Record<GoalTaskItem['status'], { label: string; className: str
   missing: { label: 'Missing task', className: 'badge badge-danger' },
 };
 
+function formatInterval(seconds: number): string {
+  if (seconds % 3600 === 0) {
+    const hrs = seconds / 3600;
+    return hrs === 1 ? 'Every hour' : `Every ${hrs} hours`;
+  }
+  if (seconds % 60 === 0) {
+    const mins = seconds / 60;
+    return mins === 1 ? 'Every minute' : `Every ${mins} min`;
+  }
+  return `Every ${seconds}s`;
+}
+
+function localInputValue(iso: string): string {
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 export function GoalDetail({
   ctrl,
   focus,
@@ -31,8 +58,20 @@ export function GoalDetail({
   focus: GoalSummary | undefined;
 }) {
   const disabled = ctrl.busy || !ctrl.trustedOrigin;
+  const [editError, setEditError] = useState('');
   const loadedTasks = focus ? ctrl.goalTasks.get(focus.goal_id) : undefined;
+  const loadedDetail = focus ? ctrl.goalDetails.get(focus.goal_id) : undefined;
+  const currentDetail =
+    focus && loadedDetail && loadedDetail.goal_id === focus.goal_id ? loadedDetail : undefined;
   const isClosed = focus ? ['completed', 'cancelled'].includes(focus.state) : false;
+
+  const hasActiveApproval = Boolean(
+    currentDetail &&
+      currentDetail.approval_id &&
+      currentDetail.approval_task_id &&
+      currentDetail.approval_expires_at &&
+      Date.parse(currentDetail.approval_expires_at) > Date.now(),
+  );
 
   const transition = (
     goal: GoalSummary,
@@ -56,8 +95,26 @@ export function GoalDetail({
       );
       ctrl.refs.decisionDialogRef.current?.close();
       ctrl.deleteReview(goal.goal_id);
-      await ctrl.refresh();
+      await ctrl.refresh(goal.goal_id);
       return 'Goal updated.';
+    });
+  };
+
+  const fetchDetail = async (goalId: string) => {
+    const detail = await ctrl.api<GoalDetailRecord>(
+      'task-goals/' + pathId(goalId),
+      undefined,
+      false,
+      (res) => validGoalDetail(res, goalId),
+    );
+    ctrl.setGoalDetail(goalId, detail);
+    return detail;
+  };
+
+  const loadDetail = (goal: GoalSummary) => {
+    void ctrl.action(async () => {
+      await fetchDetail(goal.goal_id);
+      return 'Goal details loaded.';
     });
   };
 
@@ -73,6 +130,99 @@ export function GoalDetail({
       return response.tasks.length
         ? `Loaded ${response.tasks.length} task${response.tasks.length === 1 ? '' : 's'}.`
         : 'No tasks linked to this goal.';
+    });
+  };
+
+  const proposeTaskDone = (goal: GoalSummary, task: GoalTaskItem) => {
+    const version = currentDetail?.version ?? goal.version;
+    ctrl.confirmChange(
+      'Propose task completion?',
+      `Request completion review for ${task.title ? `"${task.title}"` : `Task #${task.task_id}`} in "${goal.outcome}".`,
+      'Propose done',
+      async () => {
+        const result = await ctrl.api<GoalDetailRecord>(
+          'task-goals/' + pathId(goal.goal_id) + '/commands',
+          { action: 'propose', version, task_id: task.task_id },
+          true,
+          (res) => validGoalReceipt(res, goal, goal.state, version + 1),
+        );
+        ctrl.refs.decisionDialogRef.current?.close();
+        await ctrl.refresh(goal.goal_id);
+        if (validGoalDetail(result, goal.goal_id)) {
+          ctrl.setGoalDetail(goal.goal_id, result);
+        } else {
+          await fetchDetail(goal.goal_id);
+        }
+        return 'Task completion proposal created.';
+      },
+    );
+  };
+
+  const approveTaskDone = (goal: GoalSummary, detail: GoalDetailRecord) => {
+    if (!detail.approval_id || !detail.approval_task_id) return;
+    const approvalId = detail.approval_id;
+    const taskId = detail.approval_task_id;
+    ctrl.confirmChange(
+      'Confirm task completion?',
+      `Mark Task #${taskId} done for "${goal.outcome}".`,
+      'Mark task done',
+      async () => {
+        await ctrl.api<GoalReceipt>(
+          'task-goals/' + pathId(goal.goal_id) + '/commands',
+          {
+            action: 'approve',
+            version: detail.version,
+            task_id: taskId,
+            approval_id: approvalId,
+            confirmation: 'MARK_TASK_DONE',
+          },
+          true,
+          (res) => validGoalReceipt(res, goal, goal.state, detail.version + 1),
+        );
+        ctrl.refs.decisionDialogRef.current?.close();
+        ctrl.deleteReview(goal.goal_id);
+        await ctrl.refresh(goal.goal_id);
+        return `Task #${taskId} marked done.`;
+      },
+    );
+  };
+
+  const submitUpdate = (goal: GoalSummary, event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setEditError('');
+    const form = new FormData(event.currentTarget);
+    const outcome = String(form.get('outcome') ?? '').trim();
+    const rawDeadline = String(form.get('deadline') ?? '').trim();
+    if (!outcome || outcome.length > 500 || outcome.includes('\0')) {
+      setEditError('Enter a goal outcome between 1 and 500 characters.');
+      return;
+    }
+    const checked = validateLocalDeadline(rawDeadline);
+    if (!checked.ok) {
+      setEditError(
+        checked.reason === 'missing'
+          ? 'Choose a deadline that exists in your browser time zone.'
+          : 'That time occurs twice in your browser time zone. Choose a different deadline.',
+      );
+      return;
+    }
+    const version = currentDetail?.version ?? goal.version;
+    void ctrl.action(async () => {
+      await ctrl.api<GoalReceipt>(
+        'task-goals/' + pathId(goal.goal_id) + '/commands',
+        { action: 'update', version, outcome, deadline: checked.iso },
+        true,
+        (res) =>
+          validGoalReceipt(
+            res,
+            { outcome, deadline: checked.iso },
+            goal.state,
+            version + 1,
+          ),
+      );
+      ctrl.deleteReview(goal.goal_id);
+      await ctrl.refresh(goal.goal_id);
+      return 'Goal updated.';
     });
   };
 
@@ -197,6 +347,127 @@ export function GoalDetail({
           </div>
           <div className="tools">
             <div className="between">
+              <h3>Goal details</h3>
+              <button type="button" disabled={disabled} onClick={() => loadDetail(focus)}>
+                {currentDetail ? 'Refresh details' : 'Load details'}
+              </button>
+            </div>
+            {!currentDetail ? (
+              <p>Inspect source request, check schedule, failure reason, and goal history.</p>
+            ) : (
+              <div className="panel-stack">
+                <dl className="meta-list">
+                  <div>
+                    <dt>Source request</dt>
+                    <dd>
+                      <bdi>{currentDetail.source_request}</bdi>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Check budget</dt>
+                    <dd>
+                      {currentDetail.checks_used} of {currentDetail.max_checks} used ·{' '}
+                      {formatInterval(currentDetail.check_interval_seconds)}
+                    </dd>
+                  </div>
+                </dl>
+                {currentDetail.failure_reason && (
+                  <p className="warning">
+                    Failure: {formatFailureReason(currentDetail.failure_reason)}
+                  </p>
+                )}
+                {hasActiveApproval && currentDetail.approval_task_id && (
+                  <div className="subcard">
+                    <div className="between">
+                      <strong>Pending completion: Task #{currentDetail.approval_task_id}</strong>
+                      <button
+                        type="button"
+                        className="primary"
+                        disabled={disabled}
+                        onClick={() => approveTaskDone(focus, currentDetail)}
+                      >
+                        Mark task done
+                      </button>
+                    </div>
+                    {currentDetail.approval_expires_at && (
+                      <small>Expires {formatDate(currentDetail.approval_expires_at)}</small>
+                    )}
+                  </div>
+                )}
+                {currentDetail.notifications.length > 0 && (
+                  <div>
+                    <h4>Recent goal notices</h4>
+                    <ul className="data-list" aria-label="Goal notifications">
+                      {currentDetail.notifications.map((notice) => (
+                        <li key={notice.version} className="data-item">
+                          <div className="between">
+                            <span
+                              className={
+                                notice.kind === 'failed'
+                                  ? 'badge badge-danger'
+                                  : notice.kind === 'blocked'
+                                    ? 'badge badge-warn'
+                                    : 'badge'
+                              }
+                            >
+                              {notice.kind}
+                            </span>
+                            <small>{formatDate(notice.created_at)}</small>
+                          </div>
+                          <small>
+                            Revision {notice.version} · {notice.done_count} done
+                          </small>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {['active', 'paused'].includes(focus.state) && (
+                  <details className="disclosure">
+                    <summary>Edit goal</summary>
+                    <form
+                      key={`${focus.goal_id}:${currentDetail.version}`}
+                      onSubmit={(event) => submitUpdate(focus, event)}
+                    >
+                      <label htmlFor={`edit-outcome-${focus.goal_id}`}>Outcome</label>
+                      <textarea
+                        id={`edit-outcome-${focus.goal_id}`}
+                        name="outcome"
+                        rows={2}
+                        maxLength={500}
+                        defaultValue={currentDetail.outcome}
+                        required
+                        disabled={disabled}
+                      />
+                      <label htmlFor={`edit-deadline-${focus.goal_id}`}>
+                        Deadline ({ctrl.deadlineZone || 'local zone'})
+                      </label>
+                      <input
+                        id={`edit-deadline-${focus.goal_id}`}
+                        name="deadline"
+                        type="datetime-local"
+                        defaultValue={localInputValue(currentDetail.deadline)}
+                        required
+                        disabled={disabled}
+                      />
+                      {editError && (
+                        <p className="warning" role="alert">
+                          {editError}
+                        </p>
+                      )}
+                      <div className="row">
+                        <button type="submit" className="primary" disabled={disabled}>
+                          Save changes
+                        </button>
+                      </div>
+                    </form>
+                  </details>
+                )}
+              </div>
+            )}
+          </div>
+          <div className="tools">
+            <div className="between">
               <h3 className="inline-icon-text">
                 <ListChecksIcon />
                 <span>Tasks</span>
@@ -213,6 +484,11 @@ export function GoalDetail({
               <ul className="data-list" aria-label="Goal tasks">
                 {loadedTasks.map((task) => {
                   const badge = TASK_BADGE[task.status];
+                  const canPropose =
+                    focus.state === 'active' &&
+                    task.status !== 'done' &&
+                    task.status !== 'missing' &&
+                    !hasActiveApproval;
                   return (
                     <li key={task.task_id} className="data-item">
                       <div className="between">
@@ -225,7 +501,19 @@ export function GoalDetail({
                         </strong>
                         <span className={badge.className}>{badge.label}</span>
                       </div>
-                      <small>Task #{task.task_id}</small>
+                      <div className="between">
+                        <small>Task #{task.task_id}</small>
+                        {canPropose && (
+                          <button
+                            type="button"
+                            className="plain"
+                            disabled={disabled}
+                            onClick={() => proposeTaskDone(focus, task)}
+                          >
+                            Propose done
+                          </button>
+                        )}
+                      </div>
                     </li>
                   );
                 })}
@@ -244,3 +532,4 @@ export function GoalDetail({
     </article>
   );
 }
+

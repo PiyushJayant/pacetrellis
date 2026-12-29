@@ -57,9 +57,24 @@ export function validGoalReceipt(
 
 export function createdGoal(
   result: unknown,
-  body: { outcome: string; source_request: string; task_ids: number[]; max_checks: number; deadline: string },
+  body: {
+    outcome: string;
+    source_request: string;
+    task_ids: number[];
+    max_checks: number;
+    check_interval_seconds?: number;
+    deadline: string;
+  },
 ): result is GoalReceipt {
   if (!validGoalReceipt(result, body, 'active', 1)) return false;
+  const interval = (result as { check_interval_seconds?: unknown }).check_interval_seconds;
+  if (
+    body.check_interval_seconds !== undefined &&
+    interval !== undefined &&
+    interval !== body.check_interval_seconds
+  ) {
+    return false;
+  }
   return (
     result.source_request === body.source_request &&
     result.max_checks === body.max_checks &&
