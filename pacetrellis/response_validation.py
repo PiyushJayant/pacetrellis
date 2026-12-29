@@ -18,11 +18,11 @@ FORBIDDEN_VISIBLE_PATTERNS = {
     ),
     "synthetic context wrapper": re.compile(r"(?m)^\s*For context:\s*$", re.IGNORECASE),
     "empty labelled field": re.compile(
-        r"(?m)^\s*(?:Tags|Title|Task|Description|Date|Time|Content preview):\s*$",
+        r"(?m)^\s*(?:Tags|Title|Task|Description|Date|Time|Content preview|Preview):\s*$",
         re.IGNORECASE,
     ),
     "placeholder labelled value": re.compile(
-        r"(?mi)^\s*(?:Tags|Title|Task|Description|Date|Time|Content preview):"
+        r"(?mi)^\s*(?:Tags|Title|Task|Description|Date|Time|Content preview|Preview):"
         r"\s*(?:None|null)\s*$"
     ),
     "raw UTC timestamp": re.compile(

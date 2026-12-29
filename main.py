@@ -62,6 +62,9 @@ app = get_fast_api_app(
 # Debug, evaluation, builder, and live-development transports are not production
 # application APIs. Remove them entirely when end-user authentication is active.
 if settings.auth_mode == "identity_platform":
+    app.openapi_url = None
+    app.docs_url = None
+    app.redoc_url = None
     blocked_fragments = (
         "/debug/",
         "/dev/",
@@ -69,6 +72,11 @@ if settings.auth_mode == "identity_platform":
         "/eval",
         "/metrics-info",
         "/run_live",
+        "/app-info",
+        "/list-apps",
+        "/docs",
+        "/redoc",
+        "/openapi.json",
     )
     app.router.routes = [
         route
@@ -77,15 +85,16 @@ if settings.auth_mode == "identity_platform":
             fragment in getattr(route, "path", "")
             for fragment in blocked_fragments
         )
+        and not getattr(route, "path", "").endswith("/graph")
     ]
 app.middleware("http")(chat_output_middleware)
 app.middleware("http")(identity_middleware)
 # Outermost so denied requests also have a correlation ID and latency.
 app.middleware("http")(request_observability_middleware)
 logger.info("ADK FastAPI app created successfully")
-app.include_router(tenant_admin_router)
-app.include_router(privacy_router)
 if settings.auth_mode == "identity_platform" and settings.app_mode == "full":
+    app.include_router(tenant_admin_router)
+    app.include_router(privacy_router)
     app.include_router(task_goals_router)
     app.include_router(workflow_router)
     app.include_router(memory_router)

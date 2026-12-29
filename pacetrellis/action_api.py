@@ -101,9 +101,13 @@ class _BatchReceipt(ApiModel):
 async def create_batch(batch: CreateBatch, key: OperationKey):
     """One ordered, atomic command for explicit user input, outside model tool calls."""
     try:
+        try:
+            actor = require_identity()
+        except RuntimeError:
+            raise PermissionError from None
         if (
             settings.auth_mode != "identity_platform" or settings.app_mode != "full"
-            or require_identity().role not in {"owner", "admin", "member"}
+            or actor.role not in {"owner", "admin", "member"}
         ):
             raise PermissionError
         items = batch.model_dump(mode="json")["items"]

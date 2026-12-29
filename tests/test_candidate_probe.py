@@ -31,6 +31,10 @@ GOAL = {
 APPROVAL = {
     "approval_id": "44444444-4444-4444-8444-444444444444", "operation": "update_tasks_status",
     "ids": [7, 9], "state": "pending", "status": "done", "expires_at": "2027-01-01T00:05:00Z",
+    "targets": [
+        {"id": 7, "title": "First task", "kind": "task"},
+        {"id": 9, "title": None, "kind": None},
+    ],
 }
 WATCH = {
     "source": "task", "muted": True, "timezone": "UTC",
@@ -47,12 +51,40 @@ PAYLOADS = {
 
 @pytest.mark.parametrize("value,accepted", [(2**53 - 1, True), (2**53, False), (True, False)])
 def test_browser_identifiers_and_versions_round_trip(value, accepted):
-    assert probe._approval(dict(APPROVAL, ids=[value])) is accepted
+    assert probe._approval(
+        dict(APPROVAL, ids=[value], targets=[{"id": value, "title": "Task", "kind": "task"}])
+    ) is accepted
     assert probe._goal(dict(GOAL, version=value)) is accepted
     assert probe._tasks([dict(TASK, task_id=value)], None) is accepted
     for field in ("task_id", "version"):
         study = {**BOOKING["study"], field: value}
         assert probe._booking(dict(BOOKING, study=study)) is accepted
+
+
+@pytest.mark.parametrize(
+    "targets,accepted",
+    [
+        (None, True),
+        ([{"id": 9, "title": "b", "kind": "task"}, {"id": 7, "title": "a", "kind": "task"}], False),
+        (
+            [{"id": 7, "title": "x" * 181, "kind": "task"}, {"id": 9, "title": None, "kind": None}],
+            False,
+        ),
+        ([{"id": 7, "title": "a", "kind": "bad"}, {"id": 9, "title": None, "kind": None}], False),
+        ([{"id": 7, "title": "a", "kind": "task"}], False),
+        (
+            [
+                {"id": 7, "title": "a", "kind": "task", "extra": 1},
+                {"id": 9, "title": None, "kind": None},
+            ],
+            False,
+        ),
+    ],
+)
+def test_approval_targets_contract(targets, accepted):
+    assert probe._approval(dict(APPROVAL, targets=targets)) is accepted
+    base = {k: v for k, v in APPROVAL.items() if k != "targets"}
+    assert probe._approval(base) is True
 
 
 @pytest.fixture

@@ -19,7 +19,7 @@ from pacetrellis.runtime_store import StorageUnavailable, execute
 
 router = APIRouter(prefix="/api/reviews", tags=["reviews"])
 _ADVANCE_SECONDS = 20  # Leave headroom inside the database's 30-second lease.
-_ERRORS = {"invalid": 422, "not_found": 404, "forbidden": 403, "conflict": 409, "expired": 409}
+_ERRORS = {"invalid": 422, "not_found": 404, "conflict": 409, "expired": 409}
 Count = Annotated[int, Field(strict=True, ge=0, lt=2**63)]
 
 

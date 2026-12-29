@@ -16,6 +16,18 @@ export default tseslint.config(
           selector: 'JSXAttribute[name.name="dangerouslySetInnerHTML"]',
           message: 'Use React text rendering instead of dangerouslySetInnerHTML.',
         },
+        {
+          selector: 'JSXAttribute[name.name="style"]',
+          message: 'Use CSS classes instead of inline style props to comply with CSP.',
+        },
+        {
+          selector: 'AssignmentExpression[left.property.name="innerHTML"]',
+          message: 'Use React text rendering instead of innerHTML.',
+        },
+        {
+          selector: 'AssignmentExpression[left.property.name="outerHTML"]',
+          message: 'Use React text rendering instead of outerHTML.',
+        },
       ],
     },
   },

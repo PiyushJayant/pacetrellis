@@ -134,6 +134,33 @@ def test_list_invitations_calls_membership_store(monkeypatch, client_for_role):
     monkeypatch.setattr(tenant_admin_api.membership_store, "invitation", invitation)
     response = client_for_role(role="owner").get("/api/tenant/invitations")
     assert response.status_code == 200
-    assert captured["operation"] == "list"
+    assert captured == {
+        "operation": "list",
+        "actor_subject_id": str(ACTOR_ID),
+        "tenant_id": str(TENANT_ID),
+    }
     assert response.json()["invitations"][0]["role"] == "viewer"
+    assert client_for_role(role="admin").get("/api/tenant/invitations").status_code == 200
     assert client_for_role(role="member").get("/api/tenant/invitations").status_code == 403
+    assert client_for_role(role="viewer").get("/api/tenant/invitations").status_code == 403
+
+    def conflict(*_args, **_kwargs):
+        raise tenant_admin_api.MembershipConflictError("conflict")
+
+    monkeypatch.setattr(tenant_admin_api.membership_store, "invitation", conflict)
+    assert client_for_role(role="owner").get("/api/tenant/invitations").status_code == 409
+
+    def unavailable(*_args, **_kwargs):
+        raise tenant_admin_api.MembershipUnavailableError("down")
+
+    monkeypatch.setattr(tenant_admin_api.membership_store, "invitation", unavailable)
+    outage = client_for_role(role="owner").get("/api/tenant/invitations")
+    assert outage.status_code == 503
+    assert outage.headers.get("retry-after") == "5"
+
+    monkeypatch.setattr(
+        tenant_admin_api,
+        "settings",
+        replace(tenant_admin_api.settings, auth_mode="disabled"),
+    )
+    assert client_for_role(role="owner").get("/api/tenant/invitations").status_code == 403

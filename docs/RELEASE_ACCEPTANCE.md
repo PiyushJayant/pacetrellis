@@ -65,20 +65,23 @@ Independent offline diagnostics can continue.
    and `promotion_eligible=false` on staging. Follow the
    [offline advisory checks](../SECURITY.md#dependency-and-release-controls)
    for every installed package. Reject missing, skipped or mismatched inputs.
-6. **Review the repository.** Check Bash syntax and ShellCheck, console
-   JavaScript syntax, Markdown links and YAML for builds, workflows and both
-   Toolboxes. Scan source and reachable Git objects for secrets. Inspect
-   [CI](../.github/workflows/ci.yml) as source. The required `test` job
-   must validate the browser, database identity, test completeness,
-   dependency graph, image contents and Python imports.
+6. **Review the repository.** Check Bash syntax and ShellCheck, Node 22
+   `frontend/` checks (`npm ci`, lint, typecheck, test, high-severity runtime
+   audit, deterministic build), console JavaScript syntax, Markdown links and
+   YAML for builds, workflows and both Toolboxes. Scan source and reachable Git
+   objects for secrets. Inspect [CI](../.github/workflows/ci.yml) as source.
+   The required `test` job must validate the browser, database identity, test
+   completeness, dependency graph, frontend console, image contents and Python
+   imports.
 7. **Inspect all four Linux images.** Follow the
    [offline image instructions](../README.md#offline-image-checks).
    Verify the independently reviewed amd64 bases, Toolbox index and Linux
    wheel hashes. Compare [payloads](../setup/image_contract.py), startup
-   commands, agent layout, separate Toolbox manifests, nonroot users,
-   migration files and [build](../.dockerignore) and [upload](../.gcloudignore)
-   exclusions. Require `pip check` and imports in both Python images. Match
-   the migration manifest to source without running migrations.
+   commands, agent layout, separate Toolbox manifests, nonroot users on both
+   Toolbox images, migration files and [build](../.dockerignore) and
+   [upload](../.gcloudignore) exclusions. Require `pip check` and imports in
+   both Python images. Match the migration manifest to source without running
+   migrations.
 8. **Clean up.** Stop and remove only verified run-owned processes,
    containers, databases, roles, profiles, image aliases, test data,
    virtual environments and temporary directories. Confirm absence after
@@ -93,7 +96,7 @@ records who reviewed the evidence.
 
 | Phase | Area and review responsibility | Required offline outcome |
 |---|---|---|
-| 0 | [Release baseline and schema](../setup/migration_runner.py) · release engineering and DBA | [Reviewed SQL prefixes](../tests/migration_fixtures.py) match the ordered template names and checksums. The [job](../setup/migrate.py) verifies raw templates before connecting and the applied prefix under lock before creating roles. Reject drift, missing versions and nonconsecutive additions. Compare clean installation with [populated upgrades](../tests/test_upgrade_postgres.py) from 0022 and 0034, plus 0038 when extended. Preserve grants, existing clients, approvals, sessions and queued work. Replay changes nothing. |
+| 0 | [Release baseline and schema](../setup/migration_runner.py) · release engineering and DBA | [Reviewed SQL prefixes](../tests/migration_fixtures.py) match the ordered template names and checksums through `0038`, followed consecutively by `0039` and `0040`. The [job](../setup/migrate.py) verifies raw templates before connecting and the applied prefix under lock before creating roles. Reject drift, missing versions and nonconsecutive additions. Compare clean installation with [populated upgrades](../tests/test_upgrade_postgres.py) from 0022, 0034 and 0038 through the latest migration. Preserve grants, existing clients, approvals, sessions and queued work. Replay changes nothing. |
 | 1 | [Identity](IDENTITY.md) · identity engineering and database security | Separate browser, invoker and user credentials. Verify proxy stripping, fixed audience, health fallback only on 404, registration hooks and ingress controls. Test owner, peer, viewer, other tenant, revoked user, provider outage, claim rotation, [interrupted invitation](../tests/test_invitation_postgres.py) and last-owner protection. Compare SQL and IAM with least privilege, including lookup versus claim updates. |
 | 2 | [Model behavior](EVALUATION.md) and [quotas](QUOTAS.md) · AI engineering and QA | Run all labeled cases with controlled outcomes. Check routing, tool order, clarification, refusal, note evidence, embedded instructions, malformed results and interrupted streams. Require a safe final response and no forbidden effects. Verify per-turn limits, contested admission, cancellations, late settlement, duplicates, rollover and ambiguous outcomes. |
 | 3 | [Workflows and private dispatch](PERSISTENT_TASKS.md) · backend engineering and SRE | Test ordered and parallel goals, manual checks, budgets, cancellation, deadlines, expired leases, duplicate delivery, crash recovery, consent and quiet hours. Rehearse [worker isolation](PERSISTENT_TASKS.md#private-dispatch) and drain with paused triggers. Require a single logical result and no duplicate notification, model call or approval authority in the worker. |

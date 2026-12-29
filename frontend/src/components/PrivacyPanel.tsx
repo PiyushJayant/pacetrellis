@@ -1,19 +1,21 @@
-import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
-import { RequestError, SessionClosed } from '../lib/errors';
+import { type FormEvent, useCallback, useState } from 'react';
 import { formatDate } from '../lib/time';
 import type { ErasureRequestRecord, ErasureRequestsResponse } from '../lib/types';
 import { validErasureRecord } from '../lib/workspaceValidators';
 import type { ConsoleController } from '../state/useConsoleState';
+import { usePanelLoader } from '../state/usePanelLoader';
 import { TrashIcon } from './Icons';
+
+function erasureBadgeClass(status: string): string {
+  if (status === 'failed') return 'badge badge-danger';
+  if (status === 'pending' || status === 'processing') return 'badge badge-warn';
+  return 'badge';
+}
 
 export function PrivacyPanel({ ctrl }: { ctrl: ConsoleController }) {
   const disabled = ctrl.busy || !ctrl.trustedOrigin;
   const selfId = ctrl.accountRef.current?.subject_id;
-  const [loaded, setLoaded] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
   const [requests, setRequests] = useState<ErasureRequestRecord[]>([]);
-  const startedRef = useRef(false);
 
   const loadRequests = useCallback(async () => {
     const res = await ctrl.api<ErasureRequestsResponse>(
@@ -28,43 +30,19 @@ export function PrivacyPanel({ ctrl }: { ctrl: ConsoleController }) {
     );
     const own = selfId ? res.requests.filter((req) => req.subject_id === selfId) : res.requests;
     setRequests(own);
-    setError('');
-    setLoaded(true);
-    return 'Privacy requests refreshed.';
   }, [ctrl, selfId]);
 
-  useEffect(() => {
-    ctrl.registerRefreshHandler('settings:privacy', loadRequests);
-    return () => ctrl.registerRefreshHandler('settings:privacy', null);
-  }, [ctrl, loadRequests]);
-
-  useEffect(() => {
-    if (
-      ctrl.activeTab !== 'settings' ||
-      ctrl.settingsTab !== 'privacy' ||
-      !ctrl.signedIn ||
-      !ctrl.trustedOrigin ||
-      loaded ||
-      startedRef.current
-    ) {
-      return;
-    }
-    startedRef.current = true;
-    let active = true;
-    setLoading(true);
-    setError('');
-    loadRequests()
-      .catch((err) => {
-        if (!active || err instanceof SessionClosed) return;
-        setError(err instanceof RequestError ? err.message : 'Unable to load erasure requests.');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [ctrl.activeTab, ctrl.settingsTab, ctrl.signedIn, ctrl.trustedOrigin, loaded, loadRequests]);
+  const { loaded, loading, error, setError, reload } = usePanelLoader(ctrl, {
+    active:
+      ctrl.activeTab === 'settings' &&
+      ctrl.settingsTab === 'privacy' &&
+      ctrl.signedIn &&
+      ctrl.trustedOrigin,
+    handlerKey: 'settings:privacy',
+    load: loadRequests,
+    refreshMessage: 'Privacy requests refreshed.',
+    fallbackError: 'Unable to load erasure requests.',
+  });
 
   const submitErasure = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -84,7 +62,6 @@ export function PrivacyPanel({ ctrl }: { ctrl: ConsoleController }) {
           created,
           ...prev.filter((item) => item.request_id !== created.request_id),
         ]);
-        setLoaded(true);
         setError('');
         ctrl.refs.decisionDialogRef.current?.close();
         return 'Erasure request queued.';
@@ -96,7 +73,14 @@ export function PrivacyPanel({ ctrl }: { ctrl: ConsoleController }) {
     <section aria-labelledby="privacy-heading">
       <h2 id="privacy-heading">Privacy &amp; erasure</h2>
       <p>Submit and track confirmation-gated data erasure requests for your own account.</p>
-      {error && <p className="warning">{error}</p>}
+      {error && (
+        <div className="warning-row">
+          <p className="warning">{error}</p>
+          <button type="button" disabled={disabled} onClick={reload}>
+            Retry
+          </button>
+        </div>
+      )}
       <div className="panel-grid">
         <form className="subcard" onSubmit={submitErasure}>
           <h3>Request account erasure</h3>
@@ -110,6 +94,7 @@ export function PrivacyPanel({ ctrl }: { ctrl: ConsoleController }) {
         </form>
         <div>
           <h3>Your erasure requests</h3>
+          <small>Showing recent requests from the latest 100 workspace records.</small>
           {loading && !loaded ? (
             <p>Loading requests…</p>
           ) : !loaded ? (
@@ -122,24 +107,16 @@ export function PrivacyPanel({ ctrl }: { ctrl: ConsoleController }) {
                 <li key={req.request_id} className="data-item">
                   <div className="between">
                     <strong className="id-text">{req.request_id}</strong>
-                    <span
-                      className={
-                        req.status === 'failed'
-                          ? 'badge badge-danger'
-                          : req.status === 'pending'
-                            ? 'badge badge-warn'
-                            : 'badge'
-                      }
-                    >
-                      {req.status}
-                    </span>
+                    <span className={erasureBadgeClass(req.status)}>{req.status}</span>
                   </div>
                   <small>
                     Requested {formatDate(req.requested_at)}
                     {req.completed_at ? ` · Completed ${formatDate(req.completed_at)}` : ''}
                   </small>
                   {req.failure_code && (
-                    <small className="warning">Failure: {req.failure_code}</small>
+                    <small className="warning">
+                      Failure: {req.failure_code.replaceAll('_', ' ')}
+                    </small>
                   )}
                 </li>
               ))}

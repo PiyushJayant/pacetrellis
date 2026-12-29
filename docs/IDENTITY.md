@@ -26,7 +26,7 @@ must review the following route and demonstrate that direct access is denied.
 |---|---|
 | Browser → trusted same-origin proxy | Use the external HTTPS load balancer with a serverless NEG and rate limits for sign-in, refresh and API traffic. Allow no anonymous Cloud Run invoker. |
 | Proxy → private assistant | Strip client-supplied `X-Serverless-Authorization`. Inject a short-lived service identity token for the canonical service URL on a fixed upstream. Preserve the user's `Authorization` header. Refuse redirects and keep invoker tokens out of JavaScript. |
-| Console and health checks | `GET /console`, `/console/console.css`, `/console/console.js`, `/health`, `/healthz` and `/readyz` need no application bearer. |
+| Console and health checks | `GET /console`, `/console/console.css`, `/console/console.js`, `/console/favicon.svg`, `/favicon.ico`, `/health`, `/healthz` and `/readyz` need no application bearer. |
 | Account exchange | The browser supplies the credentials listed under [session lifecycle](#session-lifecycle). Only the server uses the restricted Identity Platform web key. |
 | Authenticated API and chat | Send the end-user ID token in `Authorization: Bearer …`. The server verifies the provider and live membership before accepting the tenant scope. |
 | Service calls | The assistant invokes its private Toolbox with a separate service token. [Candidate probes](../setup/candidate_probe.py) and [smoke checks](../setup/smoke_test.py) keep service and user tokens separate. Never include either in arguments, redirects, logs or evidence. |
@@ -129,9 +129,12 @@ grant exists.
 The [membership adapter](../pacetrellis/membership.py) translates
 `actor_subject_id` and `target_subject_id` to the existing SQL payload keys
 `actor` and `target`. The invitation commands are `issue`, `prepare`,
-`accept` and `cancel`.
+`accept`, `cancel` and `list`.
 
-Invitations expire after 24 hours. Issuing another for the same subject and
+Invitations expire after 24 hours. Active owners and admins may read pending
+invitations via `GET /api/tenant/invitations` (capped at 200 rows; owners see
+all tenant pending invitations while admins see only invitations they issued).
+Issuing another for the same subject and
 tenant replaces the previous invitation. The issuing admin or an owner may
 cancel it with `DELETE /api/tenant/invitations/{invitation_id}`. Changed grants
 invalidate pending invitations. An interrupted provider update can leave signed

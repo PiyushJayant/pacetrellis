@@ -229,3 +229,180 @@ def test_migration_0039_console_enrichment_and_invitation_listing():
         ):
             assert scalar(db, f"SELECT has_function_privilege('pacetrellis_app','{fn}','execute')")
             assert not scalar(db, f"SELECT has_function_privilege('public','{fn}','execute')")
+
+
+def test_migration_0040_audit_fixes_and_0039_edge_cases():
+    with operational_database() as db:
+        cursor = db.cursor()
+        # 1. workflow_start, workflow_retry, skill_launch include enriched step titles,
+        #    and workflow_retry increments workflow_runs.version exactly once.
+        long_title = "T" * 200
+        t1 = task(db, title=long_title)
+        t2 = task(db, title="Second step")
+        req = definition(db, {t1: [], t2: [t1]}, attempts=1)
+        started = workflow(db, "start", req)
+        assert [s["title"] for s in started["steps"]] == ["T" * 180, "Second step"]
+        cursor.execute(
+            "UPDATE workflow_runs SET state='failed', failure_reason='worker_timeout', "
+            "version=version+1 WHERE run_id=%s RETURNING version",
+            (started["run_id"],),
+        )
+        failed_version = cursor.fetchone()[0]
+        cursor.execute(
+            "UPDATE task_goals SET state='paused', next_check_at=NULL, version=version+1 "
+            "WHERE goal_id=%s",
+            (req["goal_id"],),
+        )
+        db.commit()
+        retried = workflow(
+            db, "retry", {"run_id": started["run_id"], "version": failed_version, "key": key()}
+        )
+        assert retried["state"] == "active"
+        assert retried["version"] == failed_version + 1
+        assert [s["title"] for s in retried["steps"]] == ["T" * 180, "Second step"]
+
+        # Deleted task omits title key on workflow_get
+        cursor.execute("DELETE FROM tasks WHERE id=%s", (t2,))
+        db.commit()
+        fetched = workflow(db, "get", {"run_id": started["run_id"]})
+        assert fetched["steps"][0]["title"] == "T" * 180
+        assert "title" not in fetched["steps"][1]
+
+        # skill_launch returns enriched step titles
+        st1 = task(db, title="Alpha")
+        st2 = task(db, title="Beta")
+        skill_goal = call(db, "create", dict(plan(st1, st2), key=key()))["goal_id"]
+        cursor.execute("SET LOCAL ROLE pacetrellis_app")
+        skill_payload = {
+            "goal_id": skill_goal, "skill": "learning-sequence/v1", "key": key(),
+        }
+        launched = scalar(
+            db,
+            "SELECT public.skill_command(%s,%s,'skill_launch',%s::jsonb)",
+            (TENANT, OWNER, json.dumps(skill_payload)),
+        )
+        db.commit()
+        assert [s["title"] for s in launched["steps"]] == ["Alpha", "Beta"]
+
+        # 2. Invalid JSON/UUID payloads return invalid / SQLSTATE 22023 instead of 22P02.
+        cursor.execute("SET LOCAL ROLE pacetrellis_app")
+        bad_skill = {"goal_id": "not-a-uuid", "skill": "learning-sequence/v1", "key": key()}
+        assert scalar(
+            db, "SELECT public.skill_command(%s,%s,'skill_launch',%s::jsonb)",
+            (TENANT, OWNER, json.dumps(bad_skill)),
+        ) == {"error": "invalid"}
+        assert scalar(
+            db, "SELECT public.skill_command(%s,%s,'skill_launch','[]'::jsonb)", (TENANT, OWNER)
+        ) == {"error": "invalid"}
+        db.commit()
+
+        for bad_payload in (
+            "[]",
+            json.dumps({"tenant_id": "bad-uuid", "actor": OWNER}),
+            json.dumps({"tenant_id": TENANT, "actor": OWNER, "extra": 1}),
+        ):
+            cursor.execute("SET LOCAL ROLE pacetrellis_app")
+            with pytest.raises(Exception) as exc:
+                cursor.execute("SELECT public.invitation_command('list',%s::jsonb)", (bad_payload,))
+            assert exc.value.args[0]["C"] == "22023"
+            db.rollback()
+
+        # Expired invitation excluded from list
+        expired_inv = scalar(
+            db,
+            "SELECT public.invitation_command('issue',%s::jsonb)",
+            (json.dumps({"tenant_id": TENANT, "actor": OWNER, "target": key(), "role": "member"}),),
+        )["invitation_id"]
+        cursor.execute(
+            "UPDATE membership_invitations SET created_at=now()-interval '2 days', "
+            "expires_at=now()-interval '1 day' WHERE invitation_id=%s",
+            (expired_inv,),
+        )
+        db.commit()
+        cursor.execute("SET LOCAL ROLE pacetrellis_app")
+        listed_invs = scalar(
+            db,
+            "SELECT public.invitation_command('list',%s::jsonb)",
+            (json.dumps({"tenant_id": TENANT, "actor": OWNER}),),
+        )["invitations"]
+        db.commit()
+        assert all(item["invitation_id"] != expired_inv for item in listed_invs)
+
+        # 3. console_goal_tasks / console_note_get invalid inputs & truncation
+        assert overview(db, op="console_goal_tasks", goal_id="bad") == {"error": "invalid"}
+        assert overview(db, op="console_note_get", note_id=0) == {"error": "invalid"}
+        assert overview(db, op="console_note_get", note_id="7") == {"error": "invalid"}
+        assert overview(db, op="console_note_get", note_id=1, extra=True) == {"error": "invalid"}
+
+        # 4. action_list delete_event target & deleted-target fallback
+        cursor.execute(
+            "INSERT INTO events(tenant_id,created_by_subject_id,title,date,time,starts_at,"
+            "event_timezone,duration_minutes,description) VALUES(%s,%s,%s,CURRENT_DATE+1,"
+            "TIME '10:00',((CURRENT_DATE+1)+TIME '10:00') AT TIME ZONE 'UTC','UTC',30,'d') "
+            "RETURNING id",
+            (TENANT, OWNER, "E" * 200),
+        )
+        event_id = cursor.fetchone()[0]
+        db.commit()
+        cursor.execute("SET LOCAL ROLE pacetrellis_app")
+        scalar(
+            db, "SELECT public.action_command(%s,%s,'action_propose',%s::jsonb)",
+            (TENANT, OWNER, json.dumps({"operation": "delete_event", "ids": [event_id]})),
+        )
+        event_list = scalar(
+            db, "SELECT public.action_command(%s,%s,'action_list','{}'::jsonb)", (TENANT, OWNER)
+        )["approvals"]
+        db.commit()
+        assert event_list[0]["targets"] == [{"id": event_id, "title": "E" * 180, "kind": "event"}]
+        cursor.execute("DELETE FROM events WHERE id=%s", (event_id,))
+        db.commit()
+        cursor.execute("SET LOCAL ROLE pacetrellis_app")
+        deleted_list = scalar(
+            db, "SELECT public.action_command(%s,%s,'action_list','{}'::jsonb)", (TENANT, OWNER)
+        )["approvals"]
+        db.commit()
+        assert deleted_list[0]["targets"] == [{"id": event_id, "title": None, "kind": None}]
+
+        # 5. NULL-bypass rejected in apply_activity_export_tokens & 1-arg export overload revoked.
+        for bad_batch in (
+            [{"event_id": 1, "tenant_token": None, "subject_token": "a" * 64}],
+            [{"event_id": 1, "tenant_token": "a" * 64}],
+            "not-an-array",
+        ):
+            with pytest.raises(Exception) as exc:
+                cursor.execute(
+                    "SELECT public.apply_activity_export_tokens(%s::jsonb)",
+                    (json.dumps(bad_batch),),
+                )
+            assert exc.value.args[0]["C"] == "22023"
+            db.rollback()
+        assert not scalar(
+            db,
+            "SELECT has_function_privilege('pacetrellis_privacy',"
+            "'public.list_pending_analytics_export(integer)','execute')",
+        )
+        assert not scalar(
+            db,
+            "SELECT has_function_privilege('pacetrellis_privacy',"
+            "'public.apply_activity_subject_tokens(jsonb)','execute')",
+        )
+        assert not scalar(
+            db,
+            "SELECT has_function_privilege('pacetrellis_app',"
+            "'public.workflow_enriched_snapshot(uuid,uuid,workflow_runs)','execute')",
+        )
+
+        # 6. Index hygiene checks
+        assert scalar(
+            db, "SELECT to_regclass('public.dispatch_jobs_finished_at_idx') IS NOT NULL"
+        )
+        assert scalar(
+            db, "SELECT to_regclass('public.task_goals_terminal_updated_at_idx') IS NOT NULL"
+        )
+        assert scalar(
+            db, "SELECT to_regclass('public.membership_invitations_tenant_expiry_idx') IS NOT NULL"
+        )
+        assert scalar(
+            db, "SELECT to_regclass('public.activity_events_tenant_occurred_at_idx') IS NULL"
+        )
+

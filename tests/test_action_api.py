@@ -208,26 +208,34 @@ def test_decline_schemas_are_distinct_with_unchanged_client_requests():
                    for p in operation["parameters"])
 
 
-def test_action_list_validates_optional_target_summaries():
-    from uuid import uuid4
+def test_action_list_validates_optional_target_summaries(service):
+    client, store = service
+    with_targets = {
+        **PENDING,
+        "targets": [{"id": 9, "title": "Meeting note", "kind": "task"}],
+    }
+    store.return_value = {"approvals": [with_targets, PENDING]}
+    listed = client.get(BASE)
+    assert listed.status_code == 200
+    body = listed.json()["approvals"]
+    assert body[0]["targets"] == [{"id": 9, "title": "Meeting note", "kind": "task"}]
+    assert "targets" not in body[1]
 
-    valid = api.Approval(
-        approval_id=uuid4(),
-        operation="delete_note",
-        ids=[17],
-        status=None,
-        state="pending",
-        expires_at="2030-01-01T10:00:00Z",
-        targets=[api.TargetSummary(id=17, title="Meeting note", kind="note")],
-    )
-    assert valid.targets is not None and valid.targets[0].title == "Meeting note"
-    with pytest.raises(ValueError, match="Inconsistent target summaries"):
-        api.Approval(
-            approval_id=uuid4(),
-            operation="delete_note",
-            ids=[17],
-            status=None,
-            state="pending",
-            expires_at="2030-01-01T10:00:00Z",
-            targets=[api.TargetSummary(id=18, title="Wrong note", kind="note")],
-        )
+    bad_targets = [
+        {"id": 18, "title": "Wrong id", "kind": "task"},
+        {"id": 9, "title": "x" * 181, "kind": "task"},
+        {"id": 9, "title": "Bad kind", "kind": "goal"},
+    ]
+    for target in bad_targets:
+        with pytest.raises(ValueError):
+            api.Approval(
+                approval_id=uuid4(),
+                operation="delete_task",
+                ids=[9],
+                status=None,
+                state="pending",
+                expires_at="2030-01-01T10:00:00Z",
+                targets=[api.TargetSummary(**target)],
+            )
+    assert api.TargetSummary(id=9, title=None, kind=None).title is None
+    assert api.TargetSummary(id=9, title="x" * 180, kind="note").kind == "note"

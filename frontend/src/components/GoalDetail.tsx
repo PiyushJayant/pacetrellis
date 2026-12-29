@@ -1,8 +1,8 @@
 import { labels } from '../lib/labels';
 import { formatDate } from '../lib/time';
-import type { GoalSummary, GoalTaskItem, GoalTasksResponse } from '../lib/types';
+import type { GoalSummary, GoalTaskItem, GoalTasksResponse, WorkflowRun } from '../lib/types';
 import { pathId, validGoalReceipt } from '../lib/validators';
-import { validGoalTasks } from '../lib/workspaceValidators';
+import { validGoalTasks, validWorkflowRun } from '../lib/workspaceValidators';
 import type { ConsoleController } from '../state/useConsoleState';
 import {
   AlertTriangleIcon,
@@ -107,15 +107,17 @@ export function GoalDetail({
                 <AlertTriangleIcon />
                 <span>{labels[focus.blocker] || 'Check the task list.'}</span>
               </p>
-              <button
-                type="button"
-                className="plain link-btn icon-btn"
-                disabled={disabled}
-                onClick={() => ctrl.openSection('settings', 'calendar')}
-              >
-                <span>Manage time zone in Settings</span>
-                <ArrowRightIcon />
-              </button>
+              {focus.blocker === 'missing_task' && (
+                <button
+                  type="button"
+                  className="plain link-btn icon-btn"
+                  disabled={disabled}
+                  onClick={() => loadTasks(focus)}
+                >
+                  <span>Inspect tasks</span>
+                  <ArrowRightIcon />
+                </button>
+              )}
             </div>
           )}
           <div className="row">
@@ -127,8 +129,15 @@ export function GoalDetail({
                   disabled={disabled}
                   onClick={() =>
                     void ctrl.action(async () => {
-                      await ctrl.api('workflows/' + pathId(focus.run_id!) + '/advance', {});
-                      await ctrl.refresh();
+                      const runId = focus.run_id!;
+                      const advanced = await ctrl.api<WorkflowRun>(
+                        'workflows/' + pathId(runId) + '/advance',
+                        {},
+                        false,
+                        (res) => validWorkflowRun(res) && res.run_id === runId,
+                      );
+                      await ctrl.refresh(focus.goal_id);
+                      ctrl.setWorkflowRun(advanced);
                       return 'Workflow checked.';
                     })
                   }
@@ -151,7 +160,19 @@ export function GoalDetail({
                 <button
                   type="button"
                   className="icon-btn"
-                  disabled={disabled}
+                  disabled={
+                    disabled ||
+                    (focus.state === 'paused' &&
+                      Boolean(focus.run_id) &&
+                      ctrl.workflowRuns.get(focus.run_id!)?.state === 'failed')
+                  }
+                  title={
+                    focus.state === 'paused' &&
+                    Boolean(focus.run_id) &&
+                    ctrl.workflowRuns.get(focus.run_id!)?.state === 'failed'
+                      ? 'Retry the failed workflow below to resume this goal.'
+                      : undefined
+                  }
                   onClick={() =>
                     transition(
                       focus,

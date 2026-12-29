@@ -20,6 +20,7 @@ from pacetrellis.runtime_tracing import runtime_span
 
 _LOG = logging.getLogger(__name__)
 _lock = threading.Lock()
+_client: ToolboxSyncClient | None = None
 _tools: dict[str, Any] = {}
 _SERVICES = {
     "console": "console_command",
@@ -49,18 +50,17 @@ class StorageUnavailable(RuntimeError):
 
 
 def _tool(name: str):
+    global _client
     with _lock:
         if name not in _tools:
-            auth = RefreshingGoogleAuthHeaders(audience=settings.toolbox_audience)
-            client = ToolboxSyncClient(
-                settings.toolbox_url, client_headers={"Authorization": auth.authorization}
-            )
-            try:
-                _tools[name] = client.load_tool(name)
-            except Exception:
-                client.close()
-                raise
-            atexit.register(client.close)
+            if _client is None:
+                auth = RefreshingGoogleAuthHeaders(audience=settings.toolbox_audience)
+                client = ToolboxSyncClient(
+                    settings.toolbox_url, client_headers={"Authorization": auth.authorization}
+                )
+                atexit.register(client.close)
+                _client = client
+            _tools[name] = _client.load_tool(name)
         return _tools[name]
 
 
@@ -92,6 +92,9 @@ async def execute(operation: str, payload: dict) -> dict:
         try:
             with runtime_span("toolbox." + operation):
                 result = await run_in_threadpool(_invoke, name, operation, payload)
+        except PermissionError:
+            status = 403
+            raise
         except Exception:
             raise StorageUnavailable("Private storage is temporarily unavailable") from None
         if result.get("error") == "forbidden":

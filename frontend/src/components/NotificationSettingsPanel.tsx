@@ -1,9 +1,9 @@
-import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
-import { RequestError, SessionClosed } from '../lib/errors';
+import { type FormEvent, useCallback, useState } from 'react';
 import { validZone } from '../lib/time';
 import type { WatchSettings, WatchSettingsResponse, WatchSource } from '../lib/types';
 import { validQuietHours, validWatchSettings } from '../lib/workspaceValidators';
 import type { ConsoleController } from '../state/useConsoleState';
+import { usePanelLoader } from '../state/usePanelLoader';
 
 const SOURCES: ReadonlyArray<{ source: WatchSource; label: string }> = [
   { source: 'task', label: 'Task updates' },
@@ -14,11 +14,7 @@ export function NotificationSettingsPanel({ ctrl }: { ctrl: ConsoleController })
   const disabled = ctrl.busy || !ctrl.trustedOrigin;
   const fallbackZone =
     ctrl.preferredTimeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-  const [loaded, setLoaded] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
   const [subscriptions, setSubscriptions] = useState<WatchSettings[]>([]);
-  const startedRef = useRef(false);
 
   const loadSettings = useCallback(async () => {
     const settingsRes = await ctrl.api<WatchSettingsResponse>(
@@ -32,45 +28,19 @@ export function NotificationSettingsPanel({ ctrl }: { ctrl: ConsoleController })
         (res as WatchSettingsResponse).subscriptions.every(validWatchSettings),
     );
     setSubscriptions(settingsRes.subscriptions);
-    setError('');
-    setLoaded(true);
-    return 'Notification settings refreshed.';
   }, [ctrl]);
 
-  useEffect(() => {
-    ctrl.registerRefreshHandler('settings:notifications', loadSettings);
-    return () => ctrl.registerRefreshHandler('settings:notifications', null);
-  }, [ctrl, loadSettings]);
-
-  useEffect(() => {
-    if (
-      ctrl.activeTab !== 'settings' ||
-      ctrl.settingsTab !== 'notifications' ||
-      !ctrl.signedIn ||
-      !ctrl.trustedOrigin ||
-      loaded ||
-      startedRef.current
-    ) {
-      return;
-    }
-    startedRef.current = true;
-    let active = true;
-    setLoading(true);
-    setError('');
-    loadSettings()
-      .catch((err) => {
-        if (!active || err instanceof SessionClosed) return;
-        setError(
-          err instanceof RequestError ? err.message : 'Unable to load notification settings.',
-        );
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [ctrl.activeTab, ctrl.settingsTab, ctrl.signedIn, ctrl.trustedOrigin, loaded, loadSettings]);
+  const { loaded, loading, error, setError, reload } = usePanelLoader(ctrl, {
+    active:
+      ctrl.activeTab === 'settings' &&
+      ctrl.settingsTab === 'notifications' &&
+      ctrl.signedIn &&
+      ctrl.trustedOrigin,
+    handlerKey: 'settings:notifications',
+    load: loadSettings,
+    refreshMessage: 'Notification settings refreshed.',
+    fallbackError: 'Unable to load notification settings.',
+  });
 
   const saveSource = (source: WatchSource, event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -107,7 +77,6 @@ export function NotificationSettingsPanel({ ctrl }: { ctrl: ConsoleController })
         { method: 'PUT' },
       );
       setSubscriptions(updated.subscriptions);
-      setLoaded(true);
       setError('');
       return `Saved ${source} watch settings.`;
     });
@@ -132,7 +101,6 @@ export function NotificationSettingsPanel({ ctrl }: { ctrl: ConsoleController })
           { method: 'DELETE' },
         );
         setSubscriptions(updated.subscriptions);
-        setLoaded(true);
         setError('');
         ctrl.refs.decisionDialogRef.current?.close();
         return `Removed ${source} watch.`;
@@ -144,16 +112,25 @@ export function NotificationSettingsPanel({ ctrl }: { ctrl: ConsoleController })
     <section aria-labelledby="notifications-heading">
       <h2 id="notifications-heading">Notifications</h2>
       <p>Manage watch subscriptions, quiet hours, and delivery time zones.</p>
-      {error && <p className="warning">{error}</p>}
+      {error && (
+        <div className="warning-row">
+          <p className="warning">{error}</p>
+          <button type="button" disabled={disabled} onClick={reload}>
+            Retry
+          </button>
+        </div>
+      )}
       {loading && !loaded ? (
         <p>Loading notification settings…</p>
+      ) : !loaded ? (
+        <p>Load notification settings before editing subscriptions.</p>
       ) : (
         <div className="panel-grid">
           {SOURCES.map(({ source, label }) => {
             const current = subscriptions.find((s) => s.source === source);
             const formKey = current
               ? `${source}-${current.timezone}-${current.muted}-${current.quiet_start ?? ''}-${current.quiet_end ?? ''}`
-              : `${source}-${loaded ? 'none' : 'init'}-${fallbackZone}`;
+              : `${source}-none-${fallbackZone}`;
             return (
               <form
                 key={formKey}
@@ -164,16 +141,14 @@ export function NotificationSettingsPanel({ ctrl }: { ctrl: ConsoleController })
                   <strong>{label}</strong>
                   <span
                     className={
-                      !loaded
-                        ? 'badge badge-muted'
-                        : current
-                          ? current.muted
-                            ? 'badge badge-warn'
-                            : 'badge'
-                          : 'badge badge-muted'
+                      current
+                        ? current.muted
+                          ? 'badge badge-warn'
+                          : 'badge'
+                        : 'badge badge-muted'
                     }
                   >
-                    {!loaded ? 'loading' : current ? (current.muted ? 'muted' : 'active') : 'off'}
+                    {current ? (current.muted ? 'muted' : 'active') : 'off'}
                   </span>
                 </div>
                 <label htmlFor={`watch-zone-${source}`}>Time zone</label>
@@ -191,7 +166,8 @@ export function NotificationSettingsPanel({ ctrl }: { ctrl: ConsoleController })
                     <input
                       id={`watch-start-${source}`}
                       name="quiet_start"
-                      placeholder="22:00"
+                      maxLength={5}
+                      placeholder="21:00"
                       defaultValue={current?.quiet_start ?? ''}
                       disabled={disabled}
                     />
@@ -201,6 +177,7 @@ export function NotificationSettingsPanel({ ctrl }: { ctrl: ConsoleController })
                     <input
                       id={`watch-end-${source}`}
                       name="quiet_end"
+                      maxLength={5}
                       placeholder="07:00"
                       defaultValue={current?.quiet_end ?? ''}
                       disabled={disabled}
@@ -215,11 +192,11 @@ export function NotificationSettingsPanel({ ctrl }: { ctrl: ConsoleController })
                     defaultChecked={current?.muted ?? false}
                     disabled={disabled}
                   />
-                  Mute deliveries for {source}
+                  Mute notifications
                 </label>
                 <div className="row">
                   <button type="submit" className="primary" disabled={disabled}>
-                    Save watch
+                    Save {source} watch
                   </button>
                   {current && (
                     <button

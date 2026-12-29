@@ -23,7 +23,7 @@ export function formatTime(value: string, timeZone?: string): string {
 }
 
 export function validZone(zone: unknown): zone is string {
-  if (typeof zone !== 'string' || !zone || zone.length > 64) return false;
+  if (typeof zone !== 'string' || !zone || zone.length > 80) return false;
   try {
     new Intl.DateTimeFormat(undefined, { timeZone: zone });
     return true;
@@ -33,7 +33,7 @@ export function validZone(zone: unknown): zone is string {
 }
 
 export function validEventZone(zone: string): boolean {
-  return /^(UTC|[A-Za-z_]+\/[A-Za-z_0-9+/-]+)$/.test(zone) && validZone(zone);
+  return zone.length <= 64 && /^(UTC|[A-Za-z_]+\/[A-Za-z_0-9+/-]+)$/.test(zone) && validZone(zone);
 }
 
 export function resolveEventTime(wall: string, zone: string, offset: string): string | undefined {

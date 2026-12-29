@@ -20,7 +20,15 @@ STAGING_TOKEN = "staging.id.token"
 STAGING_INVOKER = "staging.invoker.token"
 PAYLOADS = {
     "/api/console/overview": {"goals": [], "updated_at": "2026-12-20T00:00:00Z"},
-    "/api/approvals": {"approvals": []},
+    "/api/approvals": {"approvals": [{
+        "approval_id": "44444444-4444-4444-8444-444444444444",
+        "operation": "delete_note",
+        "ids": [7],
+        "state": "pending",
+        "status": None,
+        "expires_at": "2027-01-01T00:05:00Z",
+        "targets": [{"id": 7, "title": "Study notes", "kind": "note"}],
+    }]},
     "/api/watches": {"subscriptions": [{
         "source": "task", "muted": True, "timezone": "UTC", "quiet_start": None, "quiet_end": None,
     }]},

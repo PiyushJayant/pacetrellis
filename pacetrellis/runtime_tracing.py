@@ -18,7 +18,8 @@ STORAGE_OPERATIONS = frozenset("""
     session_delete session_get
     artifact_load artifact_save artifact_delete artifact_keys artifact_versions
     create_task create_note create_batch action_propose action_list action_approve action_decline
-    quota_reserve quota_settle console_overview console_tasks context_search
+    quota_reserve quota_settle console_overview console_tasks console_goal_tasks
+    console_note_get context_search
     memory_search memory_save memory_export memory_delete learning_inputs
     learning_booking_legacy learning_booking_resolve learning_booking_list
     learning_booking_propose learning_booking_approve learning_booking_decline

@@ -44,7 +44,8 @@ def payload(image: str, root: Path) -> dict[str, bytes]:
         files = {
             f"agents/{path.relative_to(root).as_posix()}": path
             for path in (root / "pacetrellis").rglob("*")
-            if path.suffix in {".py", ".css", ".html", ".js"} and path.is_file()
+            if path.suffix in {".py", ".css", ".html", ".js", ".svg", ".png", ".woff2"}
+            and path.is_file()
         }
         if "agents/pacetrellis/agent.py" not in files:
             raise ValueError("missing assistant source")

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import atexit
 import json
 import re
+import threading
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
@@ -43,6 +45,21 @@ def _response(response, *, login: bool = False) -> dict[str, Any]:
 
 class IdentityPlatform:
     """Exchange credentials separately from account lookup and claim writes."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._session: AuthorizedSession | None = None
+
+    def _get_session(self) -> AuthorizedSession:
+        with self._lock:
+            if self._session is None:
+                credentials, _ = google.auth.default(
+                    scopes=["https://www.googleapis.com/auth/cloud-platform"]
+                )
+                session = AuthorizedSession(credentials)
+                atexit.register(session.close)
+                self._session = session
+            return self._session
 
     def _exchange(self, url: str, **payload: Any) -> Tokens:
         if not settings.identity_platform_web_api_key:
@@ -84,14 +101,11 @@ class IdentityPlatform:
         if settings.identity_platform_tenant_id:
             path += "/tenants/" + quote(settings.identity_platform_tenant_id, safe="")
         try:
-            credentials, _ = google.auth.default(
-                scopes=["https://www.googleapis.com/auth/cloud-platform"]
-            )
-            with AuthorizedSession(credentials) as session:
-                return _response(session.post(
-                    f"{path}/accounts:{action}", json=payload, timeout=(3, 8),
-                    allow_redirects=False,
-                ))
+            session = self._get_session()
+            return _response(session.post(
+                f"{path}/accounts:{action}", json=payload, timeout=(3, 8),
+                allow_redirects=False,
+            ))
         except (GoogleAuthError, requests.RequestException):
             raise MembershipUnavailableError("account unavailable") from None
 
@@ -118,7 +132,7 @@ class IdentityPlatform:
                 or not settings.identity_platform_web_api_key):
             raise MembershipUnavailableError("claim updates unavailable")
         encoded = json.dumps(claims, separators=(",", ":"), allow_nan=False)
-        if len(encoded) > 1000:
+        if len(encoded.encode("utf-8")) > 1000:
             raise ValueError("provider claims too large")
         self._admin("update", localId=uid, customAttributes=encoded)
 

@@ -89,7 +89,7 @@ export function useConsoleState() {
   const [activeTab, setActiveTabState] = useState<WorkspaceTab>('goals');
   const [settingsTab, setSettingsTabState] = useState<SettingsTab>('general');
   const [preferredTimeZone, setPreferredTimeZoneState] = useState<string | null>(null);
-  const [clockFormat, setClockFormatState] = useState<ClockFormat | null>(null);
+  const [, setClockFormatState] = useState<ClockFormat | null>(null);
   const [role, setRole] = useState<Role | null>(null);
   const [timeZoneFixes, setTimeZoneFixes] = useState<TimeZoneFixesState>({
     open: false,
@@ -111,6 +111,7 @@ export function useConsoleState() {
   const chatIdRef = useRef<string | null>(null);
   const busyRef = useRef(false);
   const selectedRef = useRef<string | undefined>(undefined);
+  const goalsRef = useRef<GoalSummary[]>([]);
   const filterRef = useRef('all');
   const signedInRef = useRef(false);
   const bookingsRef = useRef<Booking[]>([]);
@@ -234,6 +235,7 @@ export function useConsoleState() {
       chatIdRef.current = null;
       signedInRef.current = false;
       selectedRef.current = undefined;
+      goalsRef.current = [];
       filterRef.current = 'all';
       bookingsRef.current = [];
       decisionRef.current = null;
@@ -453,6 +455,7 @@ export function useConsoleState() {
       );
       const focus = filtered.find((g) => g.goal_id === preferred) || filtered[0];
       selectedRef.current = focus?.goal_id;
+      goalsRef.current = snapshot.goals;
       bookingsRef.current = proposals.bookings;
       signedInRef.current = true;
       flushSync(() => {
@@ -462,6 +465,8 @@ export function useConsoleState() {
         setInboxCleared(false);
         setSelected(focus?.goal_id);
         setPlans(new Map());
+        setGoalTasksMap(new Map());
+        setWorkflowRuns(new Map());
         setUpdatedLabel('Updated ' + formatTime(snapshot.updated_at));
         setRole(accountRef.current?.role ?? null);
         setSignedIn(true);
@@ -529,15 +534,12 @@ export function useConsoleState() {
   const applyFilter = useCallback(
     (nextFilter: string) => {
       filterRef.current = nextFilter;
+      const list = goalsRef.current.filter((g) => nextFilter === 'all' || nextFilter === g.state);
+      const focus = list.find((g) => g.goal_id === selectedRef.current) || list[0];
+      selectedRef.current = focus?.goal_id;
       flushSync(() => {
         setFilter(nextFilter);
-        setGoals((current) => {
-          const list = current.filter((g) => nextFilter === 'all' || nextFilter === g.state);
-          const focus = list.find((g) => g.goal_id === selectedRef.current) || list[0];
-          selectedRef.current = focus?.goal_id;
-          setSelected(focus?.goal_id);
-          return current;
-        });
+        setSelected(focus?.goal_id);
       });
     },
     [],
@@ -622,7 +624,6 @@ export function useConsoleState() {
     setSettingsTab,
     preferredTimeZone,
     setPreferredTimeZone,
-    clockFormat,
     setClockFormat,
     registerRefreshHandler,
     getActiveRefreshHandler,

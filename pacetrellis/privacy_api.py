@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Request, status
 
 from pacetrellis.api_types import ApiModel
 from pacetrellis.config import settings
-from pacetrellis.identity import RequestIdentity
+from pacetrellis.identity import RequestIdentity, require_identity
 from pacetrellis.privacy import (
     PrivacyConflictError,
     PrivacyUnavailableError,
@@ -26,7 +26,15 @@ class ErasureRequest(ApiModel):
 def _identity(request: Request) -> RequestIdentity:
     if settings.auth_mode != "identity_platform":
         raise HTTPException(403, "Privacy requests require authenticated identity mode.")
-    return request.state.identity
+    identity = getattr(request.state, "identity", None)
+    if identity is None:
+        try:
+            identity = require_identity()
+        except RuntimeError:
+            raise HTTPException(
+                403, "Privacy requests require authenticated identity mode."
+            ) from None
+    return identity
 
 
 def _translate(operation, **parameters):

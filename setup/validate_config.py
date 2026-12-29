@@ -21,7 +21,7 @@ from pacetrellis.config_values import (
 )
 from pacetrellis.resource_names import validate_inventory
 from setup.cloud_guard import validate_staging_profile
-from setup.env_values import identity_settings, probe_max_read_latency_ms
+from setup.env_values import bounded_integer, identity_settings, probe_max_read_latency_ms
 from setup.monitoring_contract import from_environment
 
 
@@ -56,6 +56,13 @@ def validate() -> str:
     note_embedding_spec(os.environ["EMBEDDING_MODEL"], os.environ["EMBEDDING_DIMENSIONS"])
     model_pricing(os.environ)
     model_temperature(os.environ["MODEL_TEMPERATURE"])
+    for name in (
+        "ROUTER_THINKING_BUDGET", "SPECIALIST_THINKING_BUDGET", "ANALYTICS_THINKING_BUDGET",
+        "AUTH_CLOCK_SKEW_SECONDS",
+    ):
+        bounded_integer(name, 0, 1_000_000)
+    bounded_integer("ANALYTICS_RETRY_ATTEMPTS", 1, 100)
+    bounded_integer("PRIVACY_RETENTION_DAYS", 1, 3650)
     pseudonymization_key(os.environ["PSEUDONYMIZATION_KEY"])
     for name in ("DEFAULT_TIMEZONE", "LIFECYCLE_TIMEZONE", "PRIVACY_TIMEZONE"):
         timezone_name(name, os.environ[name])

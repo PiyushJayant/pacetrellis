@@ -319,18 +319,30 @@ def test_favicon_routes_serve_without_auth(client):
     assert "<svg" in svg.text
     ico = client.get("/favicon.ico")
     assert ico.status_code == 204
+    assert client.post("/console/favicon.svg").status_code == 401
+    assert client.post("/favicon.ico").status_code == 401
 
 
 def test_goal_tasks_and_note_detail_enforce_scope_and_validation(client, monkeypatch):
     from uuid import uuid4
 
     gid = str(uuid4())
+    other_gid = str(uuid4())
     headers = {"Authorization": "Bearer valid"}
     calls = []
+    mode = {"tasks": "ok", "note": "ok"}
 
     async def execute(op, params):
         calls.append((op, params))
         if op == "console_goal_tasks":
+            if mode["tasks"] == "forbidden":
+                raise PermissionError("denied")
+            if mode["tasks"] == "mismatch":
+                return {"goal_id": other_gid, "tasks": []}
+            if mode["tasks"] == "bad":
+                return {"goal_id": gid, "tasks": [{"task_id": 0, "title": "x", "status": "bad"}]}
+            if mode["tasks"] == "conflict":
+                return {"error": "conflict"}
             if params["goal_id"] == gid:
                 return {
                     "goal_id": gid,
@@ -341,6 +353,20 @@ def test_goal_tasks_and_note_detail_enforce_scope_and_validation(client, monkeyp
                 }
             return {"error": "not_found"}
         if op == "console_note_get":
+            if mode["note"] == "forbidden":
+                raise PermissionError("denied")
+            if mode["note"] == "mismatch":
+                return {
+                    "note_id": 8, "title": "Wrong", "content": "x", "tags": "",
+                    "created_at": "2030-01-01T10:00:00Z",
+                }
+            if mode["note"] == "bad":
+                return {
+                    "note_id": 7, "title": "x" * 257, "content": "x", "tags": "",
+                    "created_at": "2030-01-01T10:00:00Z",
+                }
+            if mode["note"] == "error":
+                return {"error": "unavailable"}
             if params["note_id"] == 7:
                 return {
                     "note_id": 7,
@@ -355,14 +381,30 @@ def test_goal_tasks_and_note_detail_enforce_scope_and_validation(client, monkeyp
     monkeypatch.setattr(console_api, "execute", execute)
     tasks_res = client.get(f"/api/console/goals/{gid}/tasks", headers=headers)
     assert tasks_res.status_code == 200
+    assert "no-store" in tasks_res.headers.get("cache-control", "")
     assert tasks_res.json()["tasks"][1] == {"task_id": 11, "title": None, "status": "missing"}
     assert client.get(f"/api/console/goals/{uuid4()}/tasks", headers=headers).status_code == 404
     assert client.get("/api/console/goals/not-a-uuid/tasks", headers=headers).status_code == 422
 
     note_res = client.get("/api/console/notes/7", headers=headers)
     assert note_res.status_code == 200
+    assert "no-store" in note_res.headers.get("cache-control", "")
     assert note_res.json()["title"] == "Study note"
     assert client.get("/api/console/notes/99", headers=headers).status_code == 404
     assert client.get("/api/console/notes/0", headers=headers).status_code == 422
+    assert client.get(f"/api/console/notes/{2**53}", headers=headers).status_code == 422
     assert calls[0] == ("console_goal_tasks", {"goal_id": gid})
     assert calls[2] == ("console_note_get", {"note_id": 7})
+
+    for bad_mode, expected in (
+        ("forbidden", 403), ("mismatch", 503), ("bad", 503), ("conflict", 503),
+    ):
+        mode["tasks"] = bad_mode
+        res = client.get(f"/api/console/goals/{gid}/tasks", headers=headers)
+        assert res.status_code == expected
+    mode["tasks"] = "ok"
+    for bad_mode, expected in (
+        ("forbidden", 403), ("mismatch", 503), ("bad", 503), ("error", 503),
+    ):
+        mode["note"] = bad_mode
+        assert client.get("/api/console/notes/7", headers=headers).status_code == expected

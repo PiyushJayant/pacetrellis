@@ -4,6 +4,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import ValidationError
 
 from pacetrellis.api_types import OperationKey
+from pacetrellis.config import settings
 from pacetrellis.identity import require_identity
 from pacetrellis.runtime_store import StorageUnavailable, execute
 from pacetrellis.skills import TEMPLATES, Launch
@@ -13,8 +14,15 @@ router = APIRouter(prefix="/api/skills", tags=["skills"])
 
 
 def _check_access() -> None:
-    if require_identity().role not in {"member", "admin", "owner"}:
-        raise HTTPException(403, "Task workflow access required.")
+    try:
+        if (
+            settings.auth_mode != "identity_platform"
+            or settings.app_mode != "full"
+            or require_identity().role not in {"member", "admin", "owner"}
+        ):
+            raise PermissionError
+    except (PermissionError, RuntimeError):
+        raise HTTPException(403, "Task workflow access required.") from None
 
 
 @router.get("")

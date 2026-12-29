@@ -67,7 +67,7 @@ decision retry.
 
 | Endpoint | Request and effect |
 |---|---|
-| `GET /api/approvals` | Inspect pending specialist proposals for task status changes or deletion of tasks, notes and calendar events. A separate booking decision is required for calendar creation. Authenticated task and note creation uses receipts. The workflow's goal command approval is separate. |
+| `GET /api/approvals` | Inspect pending specialist proposals for task status changes or deletion of tasks, notes and calendar events. Pending entries include optional `targets` summaries (`id`, `title`, `kind`) aligned with `ids`. A separate booking decision is required for calendar creation. Authenticated task and note creation uses receipts. The workflow's goal command approval is separate. |
 | `POST /api/approvals/{approval_id}/approve` or `/decline` | Supply a UUID `Idempotency-Key` and the corresponding `{"confirmation":"APPROVE"}` or `{"confirmation":"DECLINE"}`. A five-minute proposal binds exact target versions. An edited target invalidates approval. A chat reply cannot execute a proposal. |
 | `GET /api/bookings` | Inspect pending calendar proposals. Check the title, start, duration, time zone and associated study task before deciding. |
 | `POST /api/bookings/{booking_id}/approve` or `/decline` | Use a fresh UUID `Idempotency-Key` with `{"confirmation":"BOOK_EVENT"}` or `{"confirmation":"DECLINE"}`. A successful booking has a positive event ID. A decline leaves the ID empty. |
@@ -110,7 +110,7 @@ preserves the original wall time and checks the event's current version.
 
 | Endpoint | Request and effect |
 |---|---|
-| `GET /api/bookings/legacy` | Select **Review missing time zones** in the Approvals sidebar to load your unzoned events. Older pages use `before_id`. Opening the workspace does not request this list. |
+| `GET /api/bookings/legacy` | Open **Settings → Calendar time zones** (linked from Approvals as **Fix missing event time zones**) to load your unzoned events. Older pages use `before_id`. Opening the workspace does not request this list. |
 | `POST /api/bookings/legacy/{event_id}/resolve` | Enter the original IANA zone and explicit UTC offset. Review the event version, wall time, offset and UTC instant. For repeated hours, the offset selects the occurrence. Leave an unknown zone or nonexistent time unresolved. The console sends the displayed `version`, `timezone`, `start` and `confirmation` set to `CONFIRM_TIMEZONE`. If the version changed, reopen the event and review the new details. Preview schedules again after resolving an event. |
 
 ## Memory and watches

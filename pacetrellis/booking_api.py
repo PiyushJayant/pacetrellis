@@ -97,7 +97,9 @@ class ResolveTime(ApiModel):
     start: str = Field(
         pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:[0-5]\d)$"
     )
-    timezone: str = Field(min_length=1, max_length=64)
+    timezone: str = Field(
+        min_length=1, max_length=64, pattern=r"^(UTC|[A-Za-z_]+/[A-Za-z_0-9+/-]+)$"
+    )
 
     @model_validator(mode="after")
     def check_wall(self):
@@ -181,13 +183,12 @@ async def _command(verb: str, payload: dict) -> dict:
 
 
 def _chat_slot(args: dict) -> dict:
+    from pacetrellis.date_tools import resolve_unique_local_datetime
+
     event = _ChatEvent.model_validate(args)
     zone = ZoneInfo(settings.default_timezone)
     local = datetime.fromisoformat(f"{event.date}T{event.time}")
-    first = local.replace(tzinfo=zone, fold=0)
-    # Local wall times in a gap or fold have no unique instant.
-    if first.utcoffset() != local.replace(tzinfo=zone, fold=1).utcoffset():
-        raise ValueError("Ambiguous or nonexistent time")
+    first = resolve_unique_local_datetime(local.date(), local.time(), zone)
     return {
         "title": event.title.strip(), "description": event.description,
         "start": first.astimezone(UTC).isoformat(), "timezone": zone.key,

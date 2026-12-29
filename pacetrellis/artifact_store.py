@@ -37,12 +37,22 @@ def _scope(app_name: str, user_id: str, session_id: str | None, filename: str) -
     return {"filename": filename, "session_id": session_id}
 
 
+def _contains_nul(value: Any) -> bool:
+    if isinstance(value, str):
+        return "\x00" in value
+    if isinstance(value, dict):
+        return any(_contains_nul(k) or _contains_nul(v) for k, v in value.items())
+    if isinstance(value, list):
+        return any(_contains_nul(item) for item in value)
+    return False
+
+
 def _bounded(value: dict, limit: int) -> None:
     try:
         encoded = json.dumps(value, ensure_ascii=False, allow_nan=False).encode()
     except (UnicodeError, ValueError, TypeError, RecursionError) as exc:
         raise InputValidationError("Invalid artifact encoding.") from exc
-    if len(encoded) > limit or b"\\u0000" in encoded:
+    if len(encoded) > limit or _contains_nul(value):
         raise InputValidationError("Artifact exceeds limits or contains a null character.")
 
 

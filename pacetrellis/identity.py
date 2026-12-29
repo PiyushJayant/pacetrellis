@@ -24,6 +24,7 @@ from google.auth.exceptions import GoogleAuthError
 from google.oauth2 import id_token
 from starlette.concurrency import run_in_threadpool
 
+from pacetrellis.api_types import RequestTooLargeError, read_bounded_body
 from pacetrellis.config import settings
 from pacetrellis.identity_provider import BINDING, provider
 from pacetrellis.membership import (
@@ -108,7 +109,7 @@ class Principal:
             subject_id=self.subject_id, external_subject=self.uid, issuer=self.issuer,
             role="member", claimed_role=role, authenticated_at=self.authenticated_at,
             claim_id=_uuid_claim(self.claims[BINDING], BINDING)
-            if BINDING in self.claims else None,
+            if self.claims.get(BINDING) is not None else None,
         )
 
 
@@ -301,10 +302,11 @@ async def _adk_input_allowed(request: Request, identity: RequestIdentity) -> boo
         return False
     if request.method == "PATCH" and (session or (user_match and path.endswith("/memory"))):
         return False
-    run = path in {"/run", "/run_sse"}
+    run = path in {"/run", "/run_sse"} and request.method == "POST"
     if not run and not (session and request.method == "POST"):
         return True
-    body = await request.body()
+    body = await read_bounded_body(request, 1_048_576)
+    request._body = body
     if session and not body:
         return True
     try:
@@ -421,10 +423,15 @@ async def identity_middleware(request: Request, call_next):
     context_token = _current_identity.set(identity)
     try:
         request.state.identity = identity
-        if settings.auth_mode == "identity_platform" and not await _adk_input_allowed(
-            request, identity
-        ):
-            return _forbidden("The requested application, user scope or input is not authorized.")
+        if settings.auth_mode == "identity_platform":
+            try:
+                allowed = await _adk_input_allowed(request, identity)
+            except RequestTooLargeError:
+                return JSONResponse({"detail": "Request too large."}, status_code=413)
+            if not allowed:
+                return _forbidden(
+                    "The requested application, user scope or input is not authorized."
+                )
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         return response

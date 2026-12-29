@@ -75,7 +75,7 @@ case "${ACTION}" in
       echo "DR_OPERATION_ACK=DELETE_RESTORE_APPROVED is required." >&2; exit 1;
     }
     gcloud alloydb clusters delete "${DR_RESTORE_CLUSTER}" \
-      --region="${REGION}" --project="${PROJECT_ID}" --quiet
+      --region="${REGION}" --project="${PROJECT_ID}" --force --quiet
     echo "[OK] Deleted isolated DR restore cluster ${DR_RESTORE_CLUSTER}."
     ;;
   *)

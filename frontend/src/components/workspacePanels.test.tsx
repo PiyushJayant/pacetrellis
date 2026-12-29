@@ -1,11 +1,21 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { createRef } from 'react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
-import type { GoalSummary, WorkflowRun } from '../lib/types';
-import type { ConsoleController } from '../state/useConsoleState';
+import type { WorkflowRun } from '../lib/types';
+import {
+  TEST_GOAL_ID as GOAL_ID,
+  TEST_OTHER_SUBJECT_ID as OTHER_SUBJECT_ID,
+  TEST_SUBJECT_ID as SUBJECT_ID,
+  TEST_TENANT_ID as TENANT_ID,
+  installDialogPolyfill,
+  makeCtrl,
+  makeGoal,
+  mockApi,
+  stubAbortSignalHelpers,
+} from '../test-utils';
 import { ActivityFeed } from './ActivityFeed';
+import { EventTimeZoneFixes } from './EventTimeZoneFixes';
 import { GoalDetail } from './GoalDetail';
 import { MemoryPanel } from './MemoryPanel';
 import { NotificationSettingsPanel } from './NotificationSettingsPanel';
@@ -14,157 +24,11 @@ import { SearchPanel } from './SearchPanel';
 import { TeamPanel } from './TeamPanel';
 import { WorkflowPanel } from './WorkflowPanel';
 
-beforeAll(() => {
-  if (!HTMLDialogElement.prototype.showModal) {
-    HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) {
-      this.setAttribute('open', '');
-    };
-  }
-  if (!HTMLDialogElement.prototype.close) {
-    HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) {
-      this.removeAttribute('open');
-      this.dispatchEvent(new Event('close'));
-    };
-  }
-});
+beforeAll(installDialogPolyfill);
 
-const SUBJECT_ID = '11111111-1111-4111-8111-111111111111';
-const OTHER_SUBJECT_ID = '33333333-3333-4333-8333-333333333333';
-const TENANT_ID = '22222222-2222-4222-8222-222222222222';
-const GOAL_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
 const RUN_ID = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd1';
 const INV_ID = '77777777-7777-4777-8777-777777777777';
 const REQ_ID = '66666666-6666-4666-8666-666666666666';
-
-type ApiArgs = [
-  path: string,
-  body?: unknown,
-  keyed?: boolean,
-  verify?: (result: unknown) => boolean,
-  status?: number,
-  options?: { method?: string; handle403?: (detail: unknown) => string | undefined },
-];
-
-function mockApi(fn: (...args: ApiArgs) => Promise<unknown>) {
-  const spy = vi.fn<(...args: ApiArgs) => Promise<unknown>>(fn);
-  return { spy, api: spy as unknown as ConsoleController['api'] };
-}
-
-function makeGoal(overrides: Partial<GoalSummary> = {}): GoalSummary {
-  return {
-    goal_id: GOAL_ID,
-    run_id: null,
-    version: 1,
-    outcome: 'Ship quarterly milestone',
-    state: 'active',
-    deadline: '2030-01-10T12:00:00Z',
-    done_count: 1,
-    total: 3,
-    blocker: null,
-    checks_left: 90,
-    ...overrides,
-  };
-}
-
-function makeCtrl(overrides: Partial<ConsoleController> = {}): ConsoleController {
-  return {
-    trustedOrigin: true,
-    accountRef: {
-      current: {
-        subject_id: SUBJECT_ID,
-        tenant_id: TENANT_ID,
-        role: 'member',
-        id_token: 'tok',
-        refresh_token: 'ref',
-        expires_in: 3600,
-        until: Date.now() + 3600_000,
-      },
-    },
-    chatIdRef: { current: null },
-    busyRef: { current: false },
-    bookingsRef: { current: [] },
-    focusAfterActionRef: { current: null },
-    signedIn: true,
-    busy: false,
-    goals: [makeGoal()],
-    selected: GOAL_ID,
-    setSelectedSync: vi.fn(),
-    filter: 'all',
-    applyFilter: vi.fn(),
-    approvals: [],
-    bookings: [],
-    inboxCleared: false,
-    updatedLabel: 'Updated 2:00 PM',
-    reply: '',
-    setReply: vi.fn(),
-    chatHistory: [],
-    appendChatTurn: vi.fn(),
-    noticeText: '',
-    noticeError: false,
-    createAlert: '',
-    setCreateAlert: vi.fn(),
-    deadlineZone: 'UTC',
-    setDeadlineZone: vi.fn(),
-    confirmState: { title: '', description: '', label: '', alert: '' },
-    reviews: new Map(),
-    setReview: vi.fn(),
-    deleteReview: vi.fn(),
-    clearCompletedReviews: vi.fn(),
-    plans: new Map(),
-    setPlan: vi.fn(),
-    deletePlan: vi.fn(),
-    goalTasks: new Map(),
-    setGoalTasks: vi.fn(),
-    workflowRuns: new Map(),
-    setWorkflowRun: vi.fn(),
-    activeTab: 'goals',
-    settingsTab: 'general',
-    openSection: vi.fn(),
-    setSettingsTab: vi.fn(),
-    preferredTimeZone: null,
-    setPreferredTimeZone: vi.fn(),
-    clockFormat: null,
-    setClockFormat: vi.fn(),
-    registerRefreshHandler: vi.fn(),
-    getActiveRefreshHandler: vi.fn(() => undefined),
-    role: 'member',
-    timeZoneFixes: { open: false, page: null, beforeId: null },
-    setTimeZoneFixes: vi.fn(),
-    picker: { open: false, beforeId: null, nextBeforeId: null, tasks: [] },
-    setPicker: vi.fn(),
-    resetEpoch: 0,
-    notice: vi.fn(),
-    clear: vi.fn(),
-    action: vi.fn(async (run) => {
-      await run();
-    }),
-    authenticate: vi.fn(async () => {}),
-    authorized: vi.fn(async () => ({})),
-    api: vi.fn(async () => ({})),
-    discardDecisions: vi.fn(),
-    submitDecision: vi.fn(async () => ({})),
-    refresh: vi.fn(async () => {}),
-    confirmChange: vi.fn(),
-    closeTimeZoneFixes: vi.fn(),
-    resetPicker: vi.fn(),
-    refs: {
-      mainRef: createRef<HTMLElement>(),
-      emailRef: createRef<HTMLInputElement>(),
-      headingRef: createRef<HTMLHeadingElement>(),
-      detailRef: createRef<HTMLElement>(),
-      inboxRef: createRef<HTMLDivElement>(),
-      messageRef: createRef<HTMLTextAreaElement>(),
-      timeZoneFixesRef: createRef<HTMLDivElement>(),
-      timeZoneToggleRef: createRef<HTMLButtonElement>(),
-      filterSelectRef: createRef<HTMLSelectElement>(),
-      createDialogRef: createRef<HTMLDialogElement>(),
-      decisionDialogRef: createRef<HTMLDialogElement>(),
-      taskListRef: createRef<HTMLDivElement>(),
-      idsRef: createRef<HTMLInputElement>(),
-    },
-    ...overrides,
-  } as ConsoleController;
-}
 
 describe('GoalDetail', () => {
   it('hides checks left on completed goals, links blockers to Settings, and loads tasks lazily', async () => {
@@ -199,8 +63,8 @@ describe('GoalDetail', () => {
       />,
     );
     expect(screen.getByText('Missing task')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Manage time zone in Settings' }));
-    expect(openSection).toHaveBeenCalledWith('settings', 'calendar');
+    fireEvent.click(screen.getByRole('button', { name: 'Inspect tasks' }));
+    await waitFor(() => expect(setGoalTasks).toHaveBeenCalledTimes(1));
 
     fireEvent.click(screen.getByRole('button', { name: 'Refresh tasks' }));
     await waitFor(() =>
@@ -257,7 +121,7 @@ describe('WorkflowPanel', () => {
       version: 3,
       batches_used: 2,
       retries: 1,
-      failure_reason: 'max_attempts',
+      failure_reason: 'worker_timeout',
       steps: [
         { task_id: 10, depends_on: [], title: 'Outline', state: 'completed', attempts: 1 },
         { task_id: 11, depends_on: [10], title: 'Benchmark', state: 'failed', attempts: 3 },
@@ -272,7 +136,7 @@ describe('WorkflowPanel', () => {
       />,
     );
 
-    expect(screen.getByText('Failure: max_attempts')).toBeInTheDocument();
+    expect(screen.getByText('Failure: worker timed out')).toBeInTheDocument();
     expect(screen.getByText('Benchmark').closest('strong')?.textContent).toBe(
       'Benchmark · Task #11',
     );
@@ -296,6 +160,7 @@ describe('ActivityFeed and NotificationSettingsPanel', () => {
       notifications: [
         {
           activity_event_id: 4,
+          event_id: 4,
           entity_id: 99,
           kind: 'task_completed',
           source: 'task',
@@ -308,6 +173,22 @@ describe('ActivityFeed and NotificationSettingsPanel', () => {
     await waitFor(() => expect(screen.getByText('Task completed')).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Notification settings' }));
     expect(openSection).toHaveBeenCalledWith('settings', 'notifications');
+  });
+
+  it('retries failed auto-load panels via the inline Retry button', async () => {
+    let attempts = 0;
+    const { api } = mockApi(async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error('Network down');
+      return { notifications: [] };
+    });
+    render(<ActivityFeed ctrl={makeCtrl({ api, activeTab: 'activity' })} />);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(attempts).toBe(2));
+    await waitFor(() =>
+      expect(screen.getByText(/No delivered notifications yet/i)).toBeInTheDocument(),
+    );
   });
 
   it('auto-loads watch subscriptions, defaults to preferred timezone, validates quiet hours, and saves via PUT', async () => {
@@ -344,7 +225,7 @@ describe('ActivityFeed and NotificationSettingsPanel', () => {
       selector: '#watch-start-calendar',
     });
     fireEvent.change(startInput, { target: { value: '23:00' } });
-    fireEvent.click(screen.getAllByRole('button', { name: 'Save watch' })[1]);
+    fireEvent.click(screen.getByRole('button', { name: 'Save calendar watch' }));
     expect(notice).toHaveBeenCalledWith(
       'Set two different HH:MM quiet-hour boundaries or leave both empty.',
       true,
@@ -354,7 +235,7 @@ describe('ActivityFeed and NotificationSettingsPanel', () => {
       selector: '#watch-end-calendar',
     });
     fireEvent.change(endInput, { target: { value: '06:00' } });
-    fireEvent.click(screen.getAllByRole('button', { name: 'Save watch' })[1]);
+    fireEvent.click(screen.getByRole('button', { name: 'Save calendar watch' }));
     await waitFor(() =>
       expect(spy).toHaveBeenCalledWith(
         'watches/calendar',
@@ -468,7 +349,7 @@ describe('MemoryPanel (General & scheduling)', () => {
     await waitFor(() => expect(setPreferredTimeZone).toHaveBeenCalledWith('Asia/Kolkata'));
     expect(setClockFormat).toHaveBeenCalledWith('24h');
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[1]);
+    fireEvent.click(screen.getByRole('button', { name: 'Save language' }));
     await waitFor(() =>
       expect(spy).toHaveBeenCalledWith(
         'memories/language',
@@ -631,8 +512,8 @@ describe('TeamPanel (Admin)', () => {
     expect(revokeButtons[0]).toBeDisabled();
     expect(revokeButtons[1]).not.toBeDisabled();
 
-    fireEvent.change(screen.getByLabelText('Member email or ID'), {
-      target: { value: 'bob@example.test' },
+    fireEvent.change(screen.getByLabelText('Identity Platform user ID (UID)'), {
+      target: { value: 'firebase-uid-bob' },
     });
     expect(screen.getByText(INV_ID)).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole('button', { name: 'Cancel' })[0]);
@@ -641,7 +522,7 @@ describe('TeamPanel (Admin)', () => {
       `tenant/invitations/${INV_ID}`,
       undefined,
       false,
-      undefined,
+      expect.any(Function),
       200,
       { method: 'DELETE' },
     );
@@ -654,6 +535,138 @@ describe('TeamPanel (Admin)', () => {
       false,
       expect.any(Function),
       202,
+    );
+  });
+
+  it('submits invitations, updates roles, revokes members, and cancels by invitation ID', async () => {
+    const newInviteId = '99999999-9999-4999-8999-999999999999';
+    const members = [
+      {
+        subject_id: OTHER_SUBJECT_ID,
+        external_subject: 'alice@example.test',
+        role: 'member' as const,
+        status: 'active',
+        created_at: '2030-01-01T10:00:00Z',
+        updated_at: '2030-01-01T10:00:00Z',
+      },
+    ];
+    const { spy, api } = mockApi(async (path: string, body, _k, _v, _s, opts) => {
+      if (path === 'tenant/members' && !opts?.method) return { members };
+      if (path === 'tenant/invitations' && !body) return { invitations: [] };
+      if (path === 'privacy/erasure-requests' && !body) return { requests: [] };
+      if (path === 'tenant/invitations' && body) {
+        return {
+          invitation_id: newInviteId,
+          role: 'viewer',
+          expires_at: '2030-01-02T10:00:00Z',
+        };
+      }
+      if (opts?.method === 'PATCH') {
+        return { subject_id: OTHER_SUBJECT_ID, role: 'viewer', status: 'active' };
+      }
+      if (opts?.method === 'DELETE' && path.endsWith('/revoke')) {
+        return { subject_id: OTHER_SUBJECT_ID, status: 'revoked' };
+      }
+      if (opts?.method === 'DELETE') return { status: 'cancelled' };
+      return { status: 'ok' };
+    });
+    const confirmChange = vi.fn();
+    render(
+      <TeamPanel
+        ctrl={makeCtrl({
+          api,
+          confirmChange,
+          role: 'owner',
+          activeTab: 'settings',
+          settingsTab: 'admin',
+        })}
+      />,
+    );
+    await waitFor(() => expect(screen.getAllByText('alice@example.test').length).toBeGreaterThan(0));
+
+    fireEvent.change(screen.getByLabelText('Identity Platform user ID (UID)'), {
+      target: { value: 'firebase-uid-bob' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Issue invitation' }));
+    await waitFor(() =>
+      expect(spy).toHaveBeenCalledWith(
+        'tenant/invitations',
+        { external_subject: 'firebase-uid-bob', role: 'member' },
+        false,
+        expect.any(Function),
+        201,
+      ),
+    );
+    await waitFor(() => expect(screen.getByText(newInviteId)).toBeInTheDocument());
+
+    fireEvent.change(screen.getByLabelText('Invitation UUID'), { target: { value: INV_ID } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(confirmChange).toHaveBeenCalledTimes(1);
+    await confirmChange.mock.calls[0][3]();
+    expect(spy).toHaveBeenCalledWith(
+      `tenant/invitations/${INV_ID}`,
+      undefined,
+      false,
+      expect.any(Function),
+      200,
+      { method: 'DELETE' },
+    );
+
+    fireEvent.change(screen.getByLabelText('Role for alice@example.test'), {
+      target: { value: 'viewer' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Update role' }));
+    await confirmChange.mock.calls[1][3]();
+    expect(spy).toHaveBeenCalledWith(
+      `tenant/members/${OTHER_SUBJECT_ID}`,
+      { role: 'viewer' },
+      false,
+      expect.any(Function),
+      200,
+      { method: 'PATCH' },
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke' }));
+    await confirmChange.mock.calls[2][3]();
+    expect(spy).toHaveBeenCalledWith(
+      `tenant/members/${OTHER_SUBJECT_ID}?confirm=true`,
+      undefined,
+      false,
+      expect.any(Function),
+      200,
+      { method: 'DELETE' },
+    );
+  });
+});
+
+describe('EventTimeZoneFixes', () => {
+  it('registers a settings:calendar refresh handler and lazily loads unzoned events', async () => {
+    const registerRefreshHandler = vi.fn();
+    const setTimeZoneFixes = vi.fn();
+    const { spy, api } = mockApi(async () => ({
+      events: [
+        {
+          event_id: 5,
+          version: 1,
+          title: 'Legacy standup',
+          wall_time: '2030-03-04T09:00:00',
+          duration_minutes: 30,
+        },
+      ],
+      next_before_id: null,
+    }));
+    render(
+      <EventTimeZoneFixes
+        ctrl={makeCtrl({ api, registerRefreshHandler, setTimeZoneFixes })}
+      />,
+    );
+    expect(registerRefreshHandler).toHaveBeenCalledWith('settings:calendar', expect.any(Function));
+    expect(spy).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Review missing time zones' }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith('bookings/legacy'));
+    await waitFor(() =>
+      expect(setTimeZoneFixes).toHaveBeenCalledWith(expect.objectContaining({ open: true })),
     );
   });
 });
@@ -687,18 +700,7 @@ describe('App 4-section navigation and role-gated Admin', () => {
       return new Response('{}', { status: 404 });
     });
 
-    const origAny = Object.getOwnPropertyDescriptor(AbortSignal, 'any');
-    const origTimeout = Object.getOwnPropertyDescriptor(AbortSignal, 'timeout');
-    Object.defineProperty(AbortSignal, 'any', {
-      configurable: true,
-      writable: true,
-      value: (signals: AbortSignal[]) => signals[0],
-    });
-    Object.defineProperty(AbortSignal, 'timeout', {
-      configurable: true,
-      writable: true,
-      value: () => new AbortController().signal,
-    });
+    const restore = stubAbortSignalHelpers();
     vi.stubGlobal('fetch', stubFetch);
     try {
       render(<App />);
@@ -717,15 +719,17 @@ describe('App 4-section navigation and role-gated Admin', () => {
       fireEvent.click(profileTrigger);
       expect(screen.getByText(SUBJECT_ID)).toBeInTheDocument();
       expect(screen.getByText(TENANT_ID)).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Refresh goals and approvals' })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
+      expect(
+        screen.getByRole('menuitem', { name: 'Refresh goals and approvals' }),
+      ).toBeInTheDocument();
+      expect(screen.getByRole('menuitem', { name: 'Sign out' })).toBeInTheDocument();
 
       fireEvent.keyDown(document, { key: 'Escape' });
       expect(profileTrigger).toHaveAttribute('aria-expanded', 'false');
       expect(document.activeElement).toBe(profileTrigger);
 
       fireEvent.click(profileTrigger);
-      fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Settings' }));
       expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
       expect(profileTrigger).toHaveAttribute('aria-expanded', 'false');
       expect(screen.queryByRole('button', { name: 'New goal' })).toBeNull();
@@ -733,15 +737,12 @@ describe('App 4-section navigation and role-gated Admin', () => {
       expect(screen.queryByRole('button', { name: 'Admin' })).toBeNull();
 
       fireEvent.click(profileTrigger);
-      expect(screen.getByRole('button', { name: 'Settings' })).toHaveAttribute(
+      expect(screen.getByRole('menuitem', { name: 'Settings' })).toHaveAttribute(
         'aria-current',
         'page',
       );
     } finally {
-      if (origAny) Object.defineProperty(AbortSignal, 'any', origAny);
-      else delete (AbortSignal as unknown as Record<string, unknown>).any;
-      if (origTimeout) Object.defineProperty(AbortSignal, 'timeout', origTimeout);
-      else delete (AbortSignal as unknown as Record<string, unknown>).timeout;
+      restore();
       vi.unstubAllGlobals();
     }
   });

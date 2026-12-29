@@ -7,6 +7,7 @@ import json
 import threading
 import time
 from collections.abc import Mapping
+from datetime import UTC
 
 import google.auth
 import google.auth.transport.requests
@@ -49,7 +50,13 @@ class RefreshingGoogleAuthHeaders:
         self._credentials.refresh(self._request)
         self._token = self._credentials.token
         expiry = getattr(self._credentials, "expiry", None)
-        self._expires_at = expiry.timestamp() if expiry else time.time() + 300
+        if expiry is None:
+            self._expires_at = time.time() + 300
+        elif expiry.tzinfo is None:
+            # google-auth stores Credentials.expiry as naive UTC.
+            self._expires_at = expiry.replace(tzinfo=UTC).timestamp()
+        else:
+            self._expires_at = expiry.timestamp()
 
     def token(self) -> str:
         with self._lock:

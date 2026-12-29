@@ -135,7 +135,7 @@ def _decode(raw: str, operation: str, payload: dict) -> dict:
             return {"idle": True}
         return {key: str(UUID(result[key])) for key in ("goal_id", "lease_id")}
     goal_id = str(UUID(result["goal_id"]))
-    internal = {"lease_id", "lease_until", "last_checkpoint", "tenant_id", "owner_id"}
+    internal = {"lease_id", "lease_until", "last_checkpoint", "tenant_id", "owner_id", "subject_id"}
     if goal_id != payload.get("goal_id", goal_id) or not internal.isdisjoint(result):
         raise ValueError("Unexpected task goal")
     # Keep legacy keys on the wire and give readers explicit ID and time fields.

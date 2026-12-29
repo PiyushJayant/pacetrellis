@@ -1,5 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
-import { RequestError, SessionClosed } from '../lib/errors';
+import { type FormEvent, useCallback, useState } from 'react';
 import { formatDate } from '../lib/time';
 import type {
   ErasureRequestRecord,
@@ -19,22 +18,29 @@ import {
   validTenantMember,
 } from '../lib/workspaceValidators';
 import type { ConsoleController } from '../state/useConsoleState';
+import { usePanelLoader } from '../state/usePanelLoader';
 import { TrashIcon, UserPlusIcon } from './Icons';
 
-const ROLES: ReadonlyArray<Role> = ['viewer', 'member', 'admin', 'owner'];
+const ALL_ROLES: ReadonlyArray<Role> = ['viewer', 'member', 'admin', 'owner'];
+const ADMIN_ASSIGNABLE_ROLES: ReadonlyArray<Role> = ['viewer', 'member'];
+
+function erasureBadgeClass(status: string): string {
+  if (status === 'failed') return 'badge badge-danger';
+  if (status === 'pending' || status === 'processing') return 'badge badge-warn';
+  return 'badge';
+}
 
 export function TeamPanel({ ctrl }: { ctrl: ConsoleController }) {
   const disabled = ctrl.busy || !ctrl.trustedOrigin;
   const selfId = ctrl.accountRef.current?.subject_id;
-  const [loaded, setLoaded] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const isOwner = ctrl.role === 'owner';
+  const assignableRoles = isOwner ? ALL_ROLES : ADMIN_ASSIGNABLE_ROLES;
+
   const [members, setMembers] = useState<TenantMember[]>([]);
   const [invitations, setInvitations] = useState<PendingInvitation[]>([]);
   const [issued, setIssued] = useState<IssuedInvitation[]>([]);
   const [erasureRequests, setErasureRequests] = useState<ErasureRequestRecord[]>([]);
   const [pendingRoles, setPendingRoles] = useState<Record<string, Role>>({});
-  const startedRef = useRef(false);
 
   const loadAdminData = useCallback(async () => {
     const [membersRes, invitationsRes, erasureRes] = await Promise.all([
@@ -71,45 +77,23 @@ export function TeamPanel({ ctrl }: { ctrl: ConsoleController }) {
     ]);
     setMembers(membersRes.members);
     setInvitations(invitationsRes.invitations);
+    const activeIds = new Set(invitationsRes.invitations.map((item) => item.invitation_id));
+    setIssued((prev) => prev.filter((item) => !activeIds.has(item.invitation_id)));
     setErasureRequests(erasureRes.requests);
     setPendingRoles({});
-    setError('');
-    setLoaded(true);
-    return 'Admin data refreshed.';
   }, [ctrl]);
 
-  useEffect(() => {
-    ctrl.registerRefreshHandler('settings:admin', loadAdminData);
-    return () => ctrl.registerRefreshHandler('settings:admin', null);
-  }, [ctrl, loadAdminData]);
-
-  useEffect(() => {
-    if (
-      ctrl.activeTab !== 'settings' ||
-      ctrl.settingsTab !== 'admin' ||
-      !ctrl.signedIn ||
-      !ctrl.trustedOrigin ||
-      loaded ||
-      startedRef.current
-    ) {
-      return;
-    }
-    startedRef.current = true;
-    let active = true;
-    setLoading(true);
-    setError('');
-    loadAdminData()
-      .catch((err) => {
-        if (!active || err instanceof SessionClosed) return;
-        setError(err instanceof RequestError ? err.message : 'Unable to load admin settings.');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [ctrl.activeTab, ctrl.settingsTab, ctrl.signedIn, ctrl.trustedOrigin, loaded, loadAdminData]);
+  const { loaded, loading, error, reload } = usePanelLoader(ctrl, {
+    active:
+      ctrl.activeTab === 'settings' &&
+      ctrl.settingsTab === 'admin' &&
+      ctrl.signedIn &&
+      ctrl.trustedOrigin,
+    handlerKey: 'settings:admin',
+    load: loadAdminData,
+    refreshMessage: 'Admin data refreshed.',
+    fallbackError: 'Unable to load admin settings.',
+  });
 
   const memberNameById = new Map(members.map((m) => [m.subject_id, m.external_subject]));
 
@@ -120,7 +104,7 @@ export function TeamPanel({ ctrl }: { ctrl: ConsoleController }) {
     const externalSubject = String(form.get('external_subject') ?? '').trim();
     const role = String(form.get('role') ?? 'member') as Role;
     if (!externalSubject || externalSubject.length > 128) {
-      ctrl.notice('Enter a member email or identifier (1–128 characters).', true);
+      ctrl.notice('Enter an Identity Platform user ID (1–128 characters).', true);
       return;
     }
     void ctrl.action(async () => {
@@ -131,14 +115,14 @@ export function TeamPanel({ ctrl }: { ctrl: ConsoleController }) {
         validIssuedInvitation,
         201,
       );
-      setIssued((prev) => [inv, ...prev]);
+      setIssued([inv]);
       formEl.reset();
       await loadAdminData();
       return 'Invitation issued.';
     });
   };
 
-  const cancelInvitation = (invitationId: string) => {
+  const cancelInvitation = (invitationId: string, onSuccess?: () => void) => {
     if (!validUuid(invitationId)) {
       ctrl.notice('Enter a valid invitation UUID.', true);
       return;
@@ -152,12 +136,13 @@ export function TeamPanel({ ctrl }: { ctrl: ConsoleController }) {
           'tenant/invitations/' + pathId(invitationId),
           undefined,
           false,
-          undefined,
+          (data) => Boolean(data) && typeof data === 'object',
           200,
           { method: 'DELETE' },
         );
         setIssued((prev) => prev.filter((item) => item.invitation_id !== invitationId));
         setInvitations((prev) => prev.filter((item) => item.invitation_id !== invitationId));
+        onSuccess?.();
         ctrl.refs.decisionDialogRef.current?.close();
         return 'Invitation cancelled.';
       },
@@ -166,8 +151,9 @@ export function TeamPanel({ ctrl }: { ctrl: ConsoleController }) {
 
   const cancelById = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    cancelInvitation(String(form.get('invitation_id') ?? '').trim());
+    const formEl = event.currentTarget;
+    const form = new FormData(formEl);
+    cancelInvitation(String(form.get('invitation_id') ?? '').trim(), () => formEl.reset());
   };
 
   const updateRole = (member: TenantMember) => {
@@ -182,7 +168,7 @@ export function TeamPanel({ ctrl }: { ctrl: ConsoleController }) {
           'tenant/members/' + pathId(member.subject_id),
           { role: nextRole },
           false,
-          undefined,
+          (data) => Boolean(data) && typeof data === 'object',
           200,
           { method: 'PATCH' },
         );
@@ -203,7 +189,7 @@ export function TeamPanel({ ctrl }: { ctrl: ConsoleController }) {
           'tenant/members/' + pathId(member.subject_id) + '?confirm=true',
           undefined,
           false,
-          undefined,
+          (data) => Boolean(data) && typeof data === 'object',
           200,
           { method: 'DELETE' },
         );
@@ -237,26 +223,38 @@ export function TeamPanel({ ctrl }: { ctrl: ConsoleController }) {
     );
   };
 
+  const pendingIds = new Set(invitations.map((item) => item.invitation_id));
+  const recentlyIssued = issued.filter((item) => !pendingIds.has(item.invitation_id));
+
   return (
     <section aria-labelledby="team-heading">
       <h2 id="team-heading">Admin</h2>
       <p>Manage workspace members, pending invitations, and tenant erasure requests.</p>
-      {error && <p className="warning">{error}</p>}
+      {error && (
+        <div className="warning-row">
+          <p className="warning">{error}</p>
+          <button type="button" disabled={disabled} onClick={reload}>
+            Retry
+          </button>
+        </div>
+      )}
       <div className="panel-grid">
         <div className="panel-stack">
           <form className="subcard" onSubmit={issueInvitation}>
             <h3>Issue invitation</h3>
-            <label htmlFor="invite-subject">Member email or ID</label>
+            <label htmlFor="invite-subject">Identity Platform user ID (UID)</label>
             <input
               id="invite-subject"
               name="external_subject"
               maxLength={128}
+              placeholder="Firebase / Identity Platform UID"
               required
               disabled={disabled}
             />
+            <small>Enter the recipient&apos;s Identity Platform UID (not an email address).</small>
             <label htmlFor="invite-role">Role</label>
             <select id="invite-role" name="role" defaultValue="member" disabled={disabled}>
-              {ROLES.map((r) => (
+              {assignableRoles.map((r) => (
                 <option key={r} value={r}>
                   {r}
                 </option>
@@ -269,11 +267,11 @@ export function TeamPanel({ ctrl }: { ctrl: ConsoleController }) {
               </button>
             </div>
           </form>
-          {issued.length > 0 && (
+          {recentlyIssued.length > 0 && (
             <div className="subcard">
               <h3>Recently issued</h3>
               <ul className="data-list" aria-label="Issued invitations">
-                {issued.map((inv) => (
+                {recentlyIssued.map((inv) => (
                   <li key={inv.invitation_id} className="data-item">
                     <div className="between">
                       <strong className="id-text">{inv.invitation_id}</strong>
@@ -297,8 +295,15 @@ export function TeamPanel({ ctrl }: { ctrl: ConsoleController }) {
           )}
           <div className="subcard">
             <h3>Pending invitations</h3>
+            <small>
+              {isOwner
+                ? 'Showing all active workspace invitations (up to 200).'
+                : 'Showing active invitations you issued (up to 200).'}
+            </small>
             {loading && !loaded ? (
               <p>Loading invitations…</p>
+            ) : !loaded ? (
+              <p>Open Admin or press Refresh to load pending invitations.</p>
             ) : !invitations.length ? (
               <p>No active pending invitations.</p>
             ) : (
@@ -355,11 +360,15 @@ export function TeamPanel({ ctrl }: { ctrl: ConsoleController }) {
             ) : !loaded ? (
               <p>Open Admin or press Refresh to review workspace access.</p>
             ) : !members.length ? (
-              <p>No active members found.</p>
+              <p>No members found.</p>
             ) : (
               <ul className="data-list" aria-label="Workspace members">
                 {members.map((member) => {
                   const isSelf = Boolean(selfId && member.subject_id === selfId);
+                  const isRevoked = member.status === 'revoked';
+                  const privilegedTarget =
+                    !isOwner && (member.role === 'admin' || member.role === 'owner');
+                  const controlsDisabled = disabled || isRevoked || privilegedTarget;
                   const selectedRole = pendingRoles[member.subject_id] ?? member.role;
                   return (
                     <li key={member.subject_id} className="data-item">
@@ -368,14 +377,16 @@ export function TeamPanel({ ctrl }: { ctrl: ConsoleController }) {
                           <strong>{member.external_subject}</strong>
                           {isSelf && <span className="badge badge-muted">You</span>}
                         </span>
-                        <span className="badge">{member.status}</span>
+                        <span className={isRevoked ? 'badge badge-muted' : 'badge'}>
+                          {member.status}
+                        </span>
                       </div>
                       <small>{member.subject_id}</small>
                       <div className="inline-controls">
                         <select
                           aria-label={`Role for ${member.external_subject}`}
                           value={selectedRole}
-                          disabled={disabled}
+                          disabled={controlsDisabled}
                           onChange={(event) => {
                             const nextRole = event.currentTarget.value as Role;
                             setPendingRoles((prev) => ({
@@ -384,7 +395,9 @@ export function TeamPanel({ ctrl }: { ctrl: ConsoleController }) {
                             }));
                           }}
                         >
-                          {ROLES.map((r) => (
+                          {ALL_ROLES.filter(
+                            (r) => isOwner || ADMIN_ASSIGNABLE_ROLES.includes(r) || r === member.role,
+                          ).map((r) => (
                             <option key={r} value={r}>
                               {r}
                             </option>
@@ -392,7 +405,7 @@ export function TeamPanel({ ctrl }: { ctrl: ConsoleController }) {
                         </select>
                         <button
                           type="button"
-                          disabled={disabled || selectedRole === member.role}
+                          disabled={controlsDisabled || selectedRole === member.role}
                           onClick={() => updateRole(member)}
                         >
                           Update role
@@ -400,7 +413,7 @@ export function TeamPanel({ ctrl }: { ctrl: ConsoleController }) {
                         <button
                           type="button"
                           className="plain danger"
-                          disabled={disabled || isSelf}
+                          disabled={controlsDisabled || isSelf}
                           title={isSelf ? 'You cannot revoke your own membership.' : undefined}
                           onClick={() => revokeMember(member)}
                         >
@@ -411,7 +424,7 @@ export function TeamPanel({ ctrl }: { ctrl: ConsoleController }) {
                         <button
                           type="button"
                           className="plain danger icon-btn"
-                          disabled={disabled}
+                          disabled={disabled || isRevoked || privilegedTarget}
                           onClick={() => requestMemberErasure(member)}
                         >
                           <TrashIcon />
@@ -428,6 +441,8 @@ export function TeamPanel({ ctrl }: { ctrl: ConsoleController }) {
             <h3>Admin erasure requests</h3>
             {loading && !loaded ? (
               <p>Loading erasure requests…</p>
+            ) : !loaded ? (
+              <p>Open Admin or press Refresh to load erasure requests.</p>
             ) : !erasureRequests.length ? (
               <p>No tenant erasure requests recorded.</p>
             ) : (
@@ -438,17 +453,7 @@ export function TeamPanel({ ctrl }: { ctrl: ConsoleController }) {
                     <li key={req.request_id} className="data-item">
                       <div className="between">
                         <strong>{memberLabel ?? req.subject_id}</strong>
-                        <span
-                          className={
-                            req.status === 'failed'
-                              ? 'badge badge-danger'
-                              : req.status === 'pending'
-                                ? 'badge badge-warn'
-                                : 'badge'
-                          }
-                        >
-                          {req.status}
-                        </span>
+                        <span className={erasureBadgeClass(req.status)}>{req.status}</span>
                       </div>
                       <small>
                         {memberLabel ? `${req.subject_id} · ` : ''}
@@ -456,7 +461,9 @@ export function TeamPanel({ ctrl }: { ctrl: ConsoleController }) {
                         {req.completed_at ? ` · Completed ${formatDate(req.completed_at)}` : ''}
                       </small>
                       {req.failure_code && (
-                        <small className="warning">Failure: {req.failure_code}</small>
+                        <small className="warning">
+                          Failure: {req.failure_code.replaceAll('_', ' ')}
+                        </small>
                       )}
                     </li>
                   );

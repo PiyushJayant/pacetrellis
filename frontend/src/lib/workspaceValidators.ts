@@ -10,7 +10,6 @@ import type {
   Role,
   SearchMatch,
   SkillTemplate,
-  TargetSummary,
   TenantMember,
   WatchNotification,
   WatchSettings,
@@ -80,7 +79,7 @@ export function validWatchNotification(value: unknown): value is WatchNotificati
     validId(n.entity_id) &&
     ['task_completed', 'event_scheduled', 'event_deleted'].includes(String(n.kind)) &&
     (n.source === 'task' || n.source === 'calendar') &&
-    typeof n.delivered_at === 'string'
+    validTime(n.delivered_at)
   );
 }
 
@@ -107,6 +106,10 @@ export function validMemoryRecord(value: unknown): value is MemoryRecord {
     ALL_MEMORY_TOPICS.includes(m.topic as MemoryTopic) &&
     typeof m.value === 'string' &&
     validMemoryValue(m.topic as MemoryTopic, m.value) &&
+    ['fact', 'preference', 'observation', 'inference'].includes(String(m.kind)) &&
+    ['user_confirmed', 'user_observations'].includes(String(m.source)) &&
+    Array.isArray(m.evidence_days) &&
+    m.evidence_days.every((day) => typeof day === 'string') &&
     validId(m.version) &&
     validTime(m.updated_at) &&
     validTime(m.expires_at)
@@ -126,22 +129,37 @@ export function validSkillTemplate(value: unknown): value is SkillTemplate {
 export function validWorkflowRun(value: unknown): value is WorkflowRun {
   if (!value || typeof value !== 'object') return false;
   const w = value as Partial<WorkflowRun>;
-  return (
-    validUuid(w.run_id) &&
-    validUuid(w.goal_id) &&
-    validId(w.version) &&
-    ['active', 'paused', 'completed', 'failed', 'cancelled'].includes(String(w.state)) &&
-    Array.isArray(w.steps) &&
-    w.steps.every(
-      (step) =>
-        step &&
-        typeof step === 'object' &&
-        validId(step.task_id) &&
-        Array.isArray(step.depends_on) &&
-        step.depends_on.every(validId) &&
-        (step.title === undefined || step.title === null || typeof step.title === 'string'),
-    )
-  );
+  if (
+    !validUuid(w.run_id) ||
+    !validUuid(w.goal_id) ||
+    !validId(w.version) ||
+    !['active', 'paused', 'completed', 'failed', 'cancelled'].includes(String(w.state)) ||
+    !Array.isArray(w.steps) ||
+    w.steps.length < 1 ||
+    w.steps.length > 32
+  ) {
+    return false;
+  }
+  const seen = new Set<number>();
+  return w.steps.every((step) => {
+    if (
+      !step ||
+      typeof step !== 'object' ||
+      !validId(step.task_id) ||
+      seen.has(step.task_id) ||
+      !Array.isArray(step.depends_on) ||
+      !step.depends_on.every(validId) ||
+      !(
+        step.title === undefined ||
+        step.title === null ||
+        (typeof step.title === 'string' && step.title.length <= 180)
+      )
+    ) {
+      return false;
+    }
+    seen.add(step.task_id);
+    return true;
+  });
 }
 
 export function validTenantMember(value: unknown): value is TenantMember {
@@ -151,7 +169,7 @@ export function validTenantMember(value: unknown): value is TenantMember {
     validUuid(m.subject_id) &&
     typeof m.external_subject === 'string' &&
     ROLES.includes(m.role as Role) &&
-    typeof m.status === 'string'
+    (m.status === 'active' || m.status === 'revoked')
   );
 }
 
@@ -178,15 +196,7 @@ export function validPendingInvitation(value: unknown): value is PendingInvitati
   );
 }
 
-export function validTargetSummary(value: unknown): value is TargetSummary {
-  if (!value || typeof value !== 'object') return false;
-  const t = value as Partial<TargetSummary>;
-  return (
-    validId(t.id) &&
-    (t.title === undefined || t.title === null || typeof t.title === 'string') &&
-    (t.kind === undefined || t.kind === null || ['task', 'note', 'event'].includes(String(t.kind)))
-  );
-}
+export { validTargetSummary } from './validators';
 
 export function validGoalTasks(value: unknown): value is GoalTasksResponse {
   if (!value || typeof value !== 'object') return false;
@@ -200,7 +210,7 @@ export function validGoalTasks(value: unknown): value is GoalTasksResponse {
         item &&
         typeof item === 'object' &&
         validId(item.task_id) &&
-        (item.title === null || typeof item.title === 'string') &&
+        (item.title === null || (typeof item.title === 'string' && item.title.length <= 180)) &&
         ['pending', 'in_progress', 'done', 'missing'].includes(String(item.status)),
     )
   );
@@ -212,8 +222,11 @@ export function validNoteDetail(value: unknown): value is NoteDetail {
   return (
     validId(n.note_id) &&
     typeof n.title === 'string' &&
+    n.title.length <= 256 &&
     typeof n.content === 'string' &&
+    n.content.length <= 65536 &&
     typeof n.tags === 'string' &&
+    n.tags.length <= 1024 &&
     validTime(n.created_at)
   );
 }
@@ -224,7 +237,7 @@ export function validErasureRecord(value: unknown): value is ErasureRequestRecor
   return (
     validUuid(r.request_id) &&
     validUuid(r.subject_id) &&
-    typeof r.status === 'string' &&
+    ['pending', 'processing', 'completed', 'failed'].includes(String(r.status)) &&
     validTime(r.requested_at)
   );
 }
