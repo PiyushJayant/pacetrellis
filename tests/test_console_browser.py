@@ -280,7 +280,8 @@ def test_goal_commands_require_exact_target_next_version_and_transition(tmp_path
         return response;
       };
       await signIn();
-      [...el('detail').querySelectorAll('button')].find(b => b.textContent === label).click();
+      [...el('detail').querySelectorAll('button')]
+        .find(b => (b.getAttribute('aria-label') || b.textContent) === label).click();
       for (response of invalid) {
         await click('agree');
         check(el('decision').open && el('decision').querySelector('[role=alert]').textContent &&

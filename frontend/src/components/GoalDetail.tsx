@@ -309,7 +309,8 @@ export function GoalDetail({
               <>
                 <button
                   type="button"
-                  className="icon-btn"
+                  className="icon-only"
+                  aria-label={focus.state === 'active' ? 'Pause goal' : 'Resume goal'}
                   disabled={
                     disabled ||
                     (focus.state === 'paused' &&
@@ -321,7 +322,9 @@ export function GoalDetail({
                     Boolean(focus.run_id) &&
                     ctrl.workflowRuns.get(focus.run_id!)?.state === 'failed'
                       ? 'Retry the failed workflow below to resume this goal.'
-                      : undefined
+                      : focus.state === 'active'
+                        ? 'Pause goal'
+                        : 'Resume goal'
                   }
                   onClick={() =>
                     transition(
@@ -332,7 +335,6 @@ export function GoalDetail({
                   }
                 >
                   {focus.state === 'active' ? <PauseIcon /> : <PlayIcon />}
-                  <span>{focus.state === 'active' ? 'Pause goal' : 'Resume goal'}</span>
                 </button>
                 <button
                   type="button"

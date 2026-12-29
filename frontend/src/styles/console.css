@@ -133,8 +133,7 @@ dialog .batch-footer { justify-content: space-between; gap: .6rem }
 @media (max-width: 690px) {
   #welcome, .layout { display: block; margin-top: 1rem }
   #chat { margin-top: 1rem }
-  #chat .chat-actions { width: 100% }
-  #chat #send { flex: 1 1 auto; width: auto }
+  #chat .chat-actions { margin-left: auto }
   .art { height: 140px }
   .art svg { width: 100%; max-width: 380px; transform: translateY(-31%) }
   .rail { border: 0; border-bottom: 1px solid var(--line) }
@@ -150,6 +149,7 @@ dialog .batch-footer { justify-content: space-between; gap: .6rem }
 @media (max-width: 410px) { .settings { grid-template-columns: 1fr } }
 .icon { flex: none; display: block }
 .icon-btn { display: inline-flex; align-items: center; justify-content: center; gap: .42rem }
+.icon-only { width: 44px; min-width: 44px; height: 44px; padding: 0; display: inline-flex; align-items: center; justify-content: center; flex: none }
 .inline-icon-text { display: inline-flex; align-items: center; gap: .4rem }
 .approval-group-title .icon { width: 15px; height: 15px }
 .section-lead { margin: 0 0 1rem; color: var(--muted) }

@@ -322,7 +322,7 @@ export function ChatPanel({ ctrl }: { ctrl: ConsoleController }) {
             <button
               type="button"
               id="dictate"
-              className={listening ? 'voice-active icon-btn' : 'icon-btn'}
+              className={listening ? 'voice-active icon-only' : 'icon-only'}
               aria-label={listening ? 'Stop voice dictation' : 'Dictate message'}
               aria-pressed={listening}
               title={
@@ -334,18 +334,18 @@ export function ChatPanel({ ctrl }: { ctrl: ConsoleController }) {
               onClick={startDictation}
             >
               {listening ? <SquareIcon /> : <MicIcon />}
-              <span>{listening ? 'Stop' : 'Dictate'}</span>
             </button>
           )}
           <button
             id="send"
             type="submit"
-            className="primary icon-btn"
+            className="primary icon-only"
+            aria-label="Send"
+            title="Send (Ctrl or ⌘ + Enter)"
             aria-keyshortcuts="Control+Enter Meta+Enter"
             disabled={disabled}
           >
             <SendIcon />
-            <span>Send</span>
           </button>
         </div>
       </div>

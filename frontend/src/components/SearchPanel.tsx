@@ -121,9 +121,14 @@ export function SearchPanel({ ctrl }: { ctrl: ConsoleController }) {
             required
             disabled={disabled}
           />
-          <button type="submit" className="primary icon-btn" disabled={disabled}>
+          <button
+            type="submit"
+            className="primary icon-only"
+            aria-label="Search"
+            title="Search"
+            disabled={disabled}
+          >
             <SearchIcon />
-            <span>Search</span>
           </button>
         </div>
         <details className="disclosure">
