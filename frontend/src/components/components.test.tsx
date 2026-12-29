@@ -284,9 +284,13 @@ describe('ChatPanel', () => {
     const replaceChatSession = vi.fn();
     const notice = vi.fn();
     const sessionId = 'session_alpha_1';
+    const shortId = 'chat-1';
     const authorized = vi.fn(async (path: string) => {
       if (path.endsWith('/sessions')) {
-        return [{ id: sessionId, lastUpdateTime: 1893456000 }];
+        return [
+          { id: sessionId, lastUpdateTime: 1893456000 },
+          { id: shortId, lastUpdateTime: 1893455000 },
+        ];
       }
       return {
         id: sessionId,
@@ -314,8 +318,13 @@ describe('ChatPanel', () => {
     expect(authorized).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Recent chats' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Resume' })).toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Resume' })).toHaveLength(2));
+    expect(screen.getByText(sessionId)).toBeInTheDocument();
+    expect(screen.getByText(shortId)).toBeInTheDocument();
+    expect(screen.getByTitle(sessionId)).toHaveTextContent(sessionId);
+    expect(screen.queryByText(/…/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Resume' })[0]);
     await waitFor(() =>
       expect(replaceChatSession).toHaveBeenCalledWith(sessionId, [
         { id: 1, prompt: 'Saved prompt', reply: 'Saved reply' },

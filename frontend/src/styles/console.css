@@ -102,13 +102,15 @@ dialog { width: min(92%, 470px); border: 0; border-radius: 16px; padding: 1.8rem
 dialog.note-dialog { width: min(92%, 640px); max-height: min(85vh, 720px); overflow-y: auto }
 .note-body { white-space: pre-wrap; color: var(--ink); margin: 1rem 0 0; padding-top: 1rem; border-top: 1px solid var(--line) }
 .tag-list { margin-top: .75rem; gap: .4rem }
-dialog#create { max-height: min(90vh, 760px); padding: 0; overflow: hidden }
-#new-goal { display: flex; flex-direction: column; max-height: inherit }
+dialog#create, dialog.batch-dialog { max-height: min(90vh, 760px); padding: 0; overflow: hidden }
+#new-goal, dialog.batch-dialog > form { display: flex; flex-direction: column; max-height: inherit }
 .dialog-body { overflow-y: auto; padding: 1.5rem 1.8rem .75rem; min-height: 0; flex: 1 1 auto }
 .dialog-footer { justify-content: flex-end; padding: .95rem 1.8rem; margin: 0; border-top: 1px solid var(--line); background: white; flex: none }
 dialog::backdrop { background: #052d28a8 }
 dialog .row { justify-content: flex-end; margin-top: 1.5rem }
 dialog .dialog-footer { margin-top: 0 }
+dialog .dialog-footer .row { margin-top: 0; justify-content: flex-start }
+dialog .batch-footer { justify-content: space-between; gap: .6rem }
 #picker { border: 0; min-width: 0; margin: 1rem 0 0; padding: 0 }
 #picker legend { font-weight: 600; padding: 0; margin-bottom: .55rem }
 #picker .between { gap: .3rem }
@@ -204,7 +206,11 @@ dialog .dialog-footer { margin-top: 0 }
 .settings-link:hover { background: var(--mist); color: var(--ink); border-color: transparent }
 .settings-link.active { background: #d9f1e8; color: var(--ink); border-color: transparent; box-shadow: inset 3px 0 var(--teal) }
 .settings-body { min-width: 0 }
-.chat-sessions { margin: .65rem 0; border: 1px solid var(--line); border-radius: 12px; padding: .75rem; background: #fafdfb; max-height: 220px; overflow-y: auto }
+.chat-sessions { margin: .65rem 0; border: 1px solid var(--line); border-radius: 12px; padding: .6rem .75rem; background: #fafdfb; max-height: 240px; overflow-y: auto }
+.chat-sessions .data-list { margin-top: 0; gap: .5rem }
+.chat-sessions .data-item { padding: .55rem .8rem }
+.chat-sessions .data-item .between { align-items: center }
+.chat-sessions .id-text { flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal }
 .batch-dialog { width: min(680px, calc(100% - 2rem)) }
 .batch-row { border: 1px solid var(--line); border-radius: 12px; padding: .9rem; margin: 0; background: #fafdfb; min-width: 0 }
 .batch-row legend { font-weight: 600; font-size: .88rem; color: var(--muted); padding: 0 .35rem }
