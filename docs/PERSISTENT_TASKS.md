@@ -67,7 +67,7 @@ creation or retry command. Reuse the same key on an identical retransmission.
 | `GET /api/skills` | Read the catalog, launch schema, permission and completion rule. The supervisor's `propose_task_plan` always returns `started=false`. |
 | `POST /api/skills/launch` | Send `{"goal_id":"<uuid>","skill":"learning-sequence/v1"}` for a chain or use `parallel-review/v1` for pairs followed by the last task after all prerequisites. |
 | `POST /api/workflows` | Explicit graph for a goal with no workflow yet. Example body `{"goal_id":"<uuid>","steps":[{"task_id":11},{"task_id":12,"depends_on":[11]}],"max_parallel":2,"max_attempts":3}`. Cycles, unknown parents and duplicates fail. |
-| `GET /api/workflows/{run_id}` | Read version, state and step results. Read the parent for progress and notices. |
+| `GET /api/workflows/{run_id}` | Read version, state and step results (including optional current task `title`, enriched on `get`, `start`, `retry`, `finish` and `skill_launch`). Read the parent for progress and notices. |
 | `POST /api/workflows/{run_id}/advance` | Submit an empty body for one manual batch. Inspect the run before repeating. The flat `check-due` route skips attached graphs. |
 | `POST /api/workflows/{run_id}/retry` | Send the current failed run version, for example `{"version":3}`. Up to two retries within the original budget. |
 

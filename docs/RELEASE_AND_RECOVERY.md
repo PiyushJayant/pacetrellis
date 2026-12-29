@@ -57,7 +57,7 @@ A fresh baseline records the embedding endpoint, model and vector width on
 `public.notes.embedding`. Before changing roles, an upgrade checks that
 binding, vector type, installed note commands and grants against the applied
 migration versions. A matching width alone cannot establish compatibility.
-Stop on an unmarked or mismatched database, including populated version 0038.
+Stop on an unmarked or mismatched database, including populated version 0038 (ahead of consecutive migrations 0039 and 0040).
 Do not stamp existing vectors with an assumed model. Establish their origin
 independently and review any forward migration and re-embedding separately.
 

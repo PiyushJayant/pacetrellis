@@ -239,7 +239,7 @@ export function validUnzonedEventPage(
   }
   if (
     p.next_before_id !== null &&
-    (p.events.length !== 20 || p.next_before_id !== p.events[p.events.length - 1].event_id)
+    (!p.events.length || p.next_before_id !== p.events[p.events.length - 1].event_id)
   ) {
     return false;
   }

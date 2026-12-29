@@ -19,8 +19,9 @@ describes sign-in, invitations and the separate service and user credentials.
    A study preview leaves the calendar unchanged. It checks at most 30 local
    dates and stops at the deadline. A capacity warning applies only until
    the displayed cutoff. If a calendar needs confirmation, open **Settings →
-   Calendar time zones** (or follow the link from Approvals) and select
-   **Review missing time zones** before running the preview again.
+   Calendar time zones** (linked from Approvals as **Fix missing event time
+   zones**) and select **Review missing time zones** before running the preview
+   again.
    Check the proposed time,
    duration and zone, then find the matching pending proposal in the inbox.
 4. Inspect each proposal before deciding. Confirm only the displayed slot,
@@ -64,7 +65,8 @@ Use a synthetic member, a fake identity provider and local browser and API fixtu
 3. Preview a study plan, then select **Propose this slot**. Match the UTC instant,
    displayed zone, duration and title in the inbox. Use **Book event** or **Decline**.
    Preview again if the calendar changes or the proposal expires.
-4. Ask for a task status change. Verify the target IDs in `GET /api/approvals`
+4. Ask for a task status change. Verify the target IDs and optional `targets`
+   summaries (`id`, `title`, `kind`) in `GET /api/approvals`
    and confirm that chat alone leaves the task unchanged. Test a lost decision
    response using the same request key.
 5. Check [context search](ARCHITECTURE.md#evidence-and-reporting) with a private

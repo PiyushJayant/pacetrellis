@@ -46,7 +46,9 @@ def verify_operator_guard(path: Path, entry: str) -> None:
             for node in _executable_nodes(function)
         )
     else:
-        guarded = bool(re.search(r"(?m)^\s*require_cloud_approval(?:\s|$)", source))
+        guarded = bool(
+            re.search(r"(?m)(?:^\s*|^\s*[\w|*-]+\)\s+)require_cloud_approval(?:\s|$)", source)
+        )
     if not guarded:
         raise RuntimeError(f"billable execution gate missing from {path.name}")
 
@@ -73,7 +75,8 @@ def build_evidence(root: Path) -> dict[str, object]:
         "load_test.py", "dr_drill.sh", "monitoring.sh", "monitoring_inventory.py",
         "bigquery_setup.py", "native_bigquery_setup.py", "identity_setup.py",
         "smoke_test.py", "cdc_reconcile.py", "candidate_probe.py", "monitoring_apply.py",
-        "rollout_stage_gate.py", "staging_probe.py",
+        "rollout_stage_gate.py", "staging_probe.py", "provision.sh", "security_setup.sh",
+        "datastream_setup.sh",
     )]
     for script in guarded_scripts:
         entry = {
@@ -84,12 +87,19 @@ def build_evidence(root: Path) -> dict[str, object]:
     guarded_scripts.extend(root / "setup" / name for name in (
         "cloud_guard.py", "maintainer.py", "hosted_evidence.py",
         "job_guard.py", "cloud_operations.sh", "common.sh",
-        "monitoring_spec.py",
-        "monitoring_contract.py", "monitoring_render.py", "validate_config.py", "env_values.py",
-        "job_ownership.py", "teardown_inventory.py", "deploy.sh", "dispatch_plan.py",
+        "monitoring_spec.py", "monitoring_contract.py", "monitoring_render.py",
+        "validate_config.py", "env_values.py", "job_ownership.py",
+        "teardown_inventory.py", "deploy.sh", "dispatch_plan.py",
+        "offline_images.py", "image_contract.py", "runtime_release.py",
+        "rollout.py", "shutdown.py",
     ))
     guarded_scripts.extend(root / "pacetrellis" / name for name in (
         "resource_names.py", "config_values.py",
+        "console/index.html", "console/console.css", "console/console.js",
+    ))
+    guarded_scripts.extend(root / name for name in (
+        "Dockerfile", "Dockerfile.migrate", "Dockerfile.toolbox",
+        "Dockerfile.dispatch-toolbox", "frontend/package.json", "frontend/package-lock.json",
     ))
     guarded_scripts.append(root / "cleanup" / "teardown_platform.sh")
     return {

@@ -149,10 +149,30 @@ def test_unauthorized_and_disabled_mode_denied_before_storage(api, monkeypatch):
 
 def test_workflow_get_accepts_optional_step_titles_and_rejects_oversized(api):
     client, _, replies = api
-    titled_steps = [{"task_id": 1, "depends_on": [], "title": "Read Raft paper"}]
-    replies.append({**SNAPSHOT, "steps": titled_steps})
+    titled_steps = [
+        {"task_id": 1, "depends_on": [], "title": "x" * 180},
+        {"task_id": 2, "depends_on": [1], "title": None},
+    ]
+    titled = {**SNAPSHOT, "steps": titled_steps}
+    replies.append(titled)
     ok = client.get(PATH)
     assert ok.status_code == 200
-    assert ok.json()["steps"][0]["title"] == "Read Raft paper"
-    replies.append({**SNAPSHOT, "steps": [{"task_id": 1, "depends_on": [], "title": "x" * 181}]})
-    assert client.get(PATH).status_code == 503
+    assert ok.json()["steps"][0]["title"] == "x" * 180
+    assert ok.json()["steps"][1]["title"] is None
+
+    replies.append(titled)
+    created = client.post(BASE, json=PLAN, headers=HEADERS)
+    assert created.status_code == 201 and created.json()["steps"][0]["title"] == "x" * 180
+
+    replies.append(titled)
+    retried = client.post(f"{PATH}/retry", json={"version": 1}, headers=HEADERS)
+    assert retried.status_code == 200 and retried.json()["steps"][0]["title"] == "x" * 180
+
+    replies.extend([CLAIM, titled])
+    advanced = client.post(f"{PATH}/advance")
+    assert advanced.status_code == 200 and advanced.json()["steps"][0]["title"] == "x" * 180
+
+    for bad_title in ("x" * 181, 42):
+        bad_step = [{"task_id": 1, "depends_on": [], "title": bad_title}]
+        replies.append({**SNAPSHOT, "steps": bad_step})
+        assert client.get(PATH).status_code == 503

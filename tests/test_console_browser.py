@@ -510,8 +510,13 @@ def test_approval_labels_describe_each_action_without_changing_wire_values(tmp_p
       && actions.every(([, , label]) => rows.includes(label)), 'wrong approval label');
     const delGroup = el('inbox').querySelector('[aria-label="Destructive deletions"]');
     const updGroup = el('inbox').querySelector('[aria-label="Task updates"]');
-    check(delGroup && delGroup.querySelectorAll('section').length === 6
-      && updGroup && updGroup.querySelectorAll('section').length === 2, 'wrong approval groups');
+    const delLabels = [...delGroup.querySelectorAll('strong')].map(node => node.textContent);
+    const updLabels = [...updGroup.querySelectorAll('strong')].map(node => node.textContent);
+    check(
+      JSON.stringify(delLabels) === JSON.stringify(actions.slice(0, 6).map(([, , l]) => l))
+      && JSON.stringify(updLabels) === JSON.stringify(actions.slice(6).map(([, , l]) => l)),
+      'wrong approval groups or order',
+    );
     """)
 
 
@@ -626,7 +631,7 @@ def test_study_proposal_must_match_preview_and_remain_pending(tmp_path):
       await preview();
       const notice = el('notice').textContent;
       const expected = code === 'unresolved_calendar' ?
-        'Review missing time zones' : 'changed or expired';
+        'Open Settings → Calendar time zones to review missing time zones' : 'changed or expired';
       check(notice.includes(expected) && !notice.includes('private'), 'wrong calendar recovery');
     }
     const horizon_end = plan.horizon_end;
@@ -1005,4 +1010,48 @@ def test_error_focus_and_live_status_announcements(tmp_path):
     await click('refresh');
     check(el('notice').getAttribute('role') === 'status'
       && el('notice').getAttribute('aria-live') === 'polite', 'status stayed assertive');
+    """)
+
+
+def test_profile_dropdown_keyboard_outside_click_and_aria(tmp_path):
+    run_console(tmp_path, """
+    await signIn();
+    const toggle = el('profile-toggle');
+    const menu = el('profile-menu');
+    check(toggle.getAttribute('aria-expanded') === 'false' && menu.hidden, 'menu started open');
+    toggle.click();
+    check(toggle.getAttribute('aria-expanded') === 'true' && !menu.hidden, 'menu did not open');
+    check(menu.getAttribute('role') === 'menu', 'missing menu role');
+    check(menu.textContent.includes(login.subject_id) && menu.textContent.includes(login.tenant_id),
+      'missing account or workspace ID');
+    const items = [...menu.querySelectorAll('[role="menuitem"]')];
+    check(items.length === 3, 'expected 3 menu items');
+    toggle.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true}));
+    items[0].focus();
+    items[0].dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true}));
+    check(document.activeElement === items[1], 'ArrowDown did not advance menu focus');
+    items[1].dispatchEvent(new KeyboardEvent('keydown', {key: 'End', bubbles: true}));
+    check(document.activeElement === items[2], 'End did not focus last menu item');
+    items[2].dispatchEvent(new KeyboardEvent('keydown', {key: 'Home', bubbles: true}));
+    check(document.activeElement === items[0], 'Home did not focus first menu item');
+    document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+    check(menu.hidden && toggle.getAttribute('aria-expanded') === 'false'
+      && document.activeElement === toggle, 'Escape did not close and return focus');
+    toggle.click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    el('main').dispatchEvent(new PointerEvent('pointerdown', {bubbles: true}));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    check(menu.hidden && toggle.getAttribute('aria-expanded') === 'false',
+      'outside click did not close menu');
+    toggle.click();
+    toggle.click();
+    check(menu.hidden && toggle.getAttribute('aria-expanded') === 'false',
+      'second toggle click did not close menu');
+    const tabs = [...document.querySelectorAll('[role="tab"]')];
+    check(tabs.length === 3 && tabs.every(t => t.hasAttribute('aria-controls')),
+      'primary tabs missing aria-controls');
+    tabs[0].focus();
+    tabs[0].dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true}));
+    check(document.activeElement === tabs[1] && tabs[1].getAttribute('aria-selected') === 'true',
+      'ArrowRight did not switch primary tab');
     """)

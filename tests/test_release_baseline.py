@@ -33,7 +33,22 @@ def test_ci_requires_the_release_interpreter_and_full_checks():
     assert commands.index(check) < commands.index("python -m pip install -r requirements-dev.txt")
     assert "python -m pip check" in commands
     assert "python -m setup.verify_environment" in commands
+    assert "ruff check ." in commands
     assert "mypy main.py pacetrellis setup" in commands
+    assert "python setup/evaluate_contracts.py" in commands
+    assert "pip-audit --strict -r requirements-dev.txt" in commands
+    assert "python -m setup.image_contract" in commands
+    secret_scan, = [s for s in steps if s.get("name") == "Secret scan"]
+    assert "gitleaks" in secret_scan["run"]
+    assert "scan git --log-opts=\"--all HEAD\"" in secret_scan["run"]
+    assert "scan dir" in secret_scan["run"]
+    frontend_step, = [s for s in steps if s.get("working-directory") == "frontend"]
+    for item in (
+        "npm ci", "npm run lint", "npm run typecheck", "npm test",
+        "npm audit --omit=dev --audit-level=high", "npm run build",
+        "git diff --exit-code -- ../pacetrellis/console",
+    ):
+        assert item in frontend_step["run"]
     regression, = [s for s in steps if "python -m pytest" in s.get("run", "")]
     run = regression["run"]
     assert run in commands and regression["shell"] == "bash"

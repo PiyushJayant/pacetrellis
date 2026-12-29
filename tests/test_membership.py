@@ -125,11 +125,13 @@ def test_invitation_subject_ids_are_mapped_only_for_sql(monkeypatch):
     store.invitation("prepare", target_subject_id=target, invitation_id=invite)
     store.invitation("accept", target_subject_id=target, invitation_id=invite, authenticated_at="7")
     store.invitation("cancel", actor_subject_id=actor, tenant_id=tenant, invitation_id=invite)
+    store.invitation("list", actor_subject_id=actor, tenant_id=tenant)
     assert commands == [
         ("issue", {"tenant_id": tenant, "role": "member", "actor": actor, "target": target}),
         ("prepare", {"target": target, "invitation_id": invite}),
         ("accept", {"target": target, "invitation_id": invite, "authenticated_at": "7"}),
         ("cancel", {"tenant_id": tenant, "actor": actor, "invitation_id": invite}),
+        ("list", {"tenant_id": tenant, "actor": actor}),
     ]
     with pytest.raises(TypeError):
         store.invitation("issue", actor=target)
