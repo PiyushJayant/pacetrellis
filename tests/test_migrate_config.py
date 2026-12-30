@@ -118,8 +118,8 @@ def test_only_emit_verified_evidence_after_postchecks(
     connector = MagicMock()
     connection = connector.connect.return_value
     cursor = connection.cursor.return_value
-    # Inspect note dimensions, then four logins and the NOLOGIN group.
-    cursor.fetchone.side_effect = [None] * 6 + ([None, [dimensions]] if dimensions else [[1]])
+    cursor.fetchall.return_value = []
+    cursor.fetchone.side_effect = [None, None, [dimensions]] if dimensions else [None, [1]]
     monkeypatch.setattr(migrate, "Connector", lambda: connector)
     monkeypatch.setattr(migrate, "discover_migrations", lambda _: [])
     monkeypatch.setattr(migrate, "plan_migrations", lambda *_: MigrationPlan((), (), (), "test"))
@@ -156,8 +156,10 @@ def test_only_new_logins_receive_credentials(monkeypatch, migration_settings, ne
     connector = MagicMock()
     cursor = connector.connect.return_value.cursor.return_value
     roles = ("app", "analytics", "privacy", "cdc", "pacetrellis_dispatch")
-    existing = [None if role == new_login else [1] for role in roles]
-    cursor.fetchone.side_effect = [None, *existing, None, [3072]]
+    cursor.fetchall.return_value = [
+        (role, role != "pacetrellis_dispatch") for role in roles if role != new_login
+    ]
+    cursor.fetchone.side_effect = [None, None, [3072]]
     monkeypatch.setattr(migrate, "Connector", lambda: connector)
     monkeypatch.setattr(migrate, "discover_migrations", lambda _: [])
     monkeypatch.setattr(migrate, "plan_migrations", lambda *_: MigrationPlan((), (), (), "test"))
@@ -178,6 +180,18 @@ def test_overlapping_database_logins_stop_before_connection(monkeypatch, migrati
     with pytest.raises(ValueError, match="distinct"):
         migrate.main()
     connector.assert_not_called()
+
+
+def test_disabled_login_stops_before_creating_missing_roles(monkeypatch, migration_settings):
+    connector = MagicMock()
+    cursor = connector.connect.return_value.cursor.return_value
+    cursor.fetchone.return_value = None
+    cursor.fetchall.return_value = [("cdc", False)]
+    monkeypatch.setattr(migrate, "Connector", lambda: connector)
+    monkeypatch.setattr(migrate, "plan_migrations", lambda *_: MigrationPlan((), (), (), "test"))
+    with pytest.raises(RuntimeError, match="cdc has NOLOGIN"):
+        migrate.main()
+    assert not any("ROLE" in call.args[0] for call in cursor.execute.call_args_list)
 
 
 @pytest.mark.parametrize(
@@ -208,6 +222,8 @@ def migration_job(monkeypatch, migration_settings):
         admin.execute("SET fixture.note_width = '3072'")
         for role in ("app", "analytics", "privacy", "cdc"):
             migration_settings[f"{role.upper()}_DB_USER"] = f"pacetrellis_{role}"
+            # Let the migration job bootstrap the fixture's four service logins.
+            admin.execute(f"DROP ROLE pacetrellis_{role}")
         migration_settings["SEED_DEMO"] = "true"
         raw = database.cursor()
         statements = []
@@ -260,13 +276,79 @@ def test_replay_keeps_passwords_login_states_and_grants(populated_install, migra
     for role in ("app", "analytics", "privacy", "cdc"):
         admin.execute(f"ALTER ROLE pacetrellis_{role} LOGIN PASSWORD 'synthetic-{role}'")
         migration_settings[f"{role.upper()}_DB_PASSWORD"] = "different-secret-version"
+    before = snapshot()
+    migrate.main()
+    assert snapshot() == before
     for role in ("app", "analytics", "privacy", "cdc"):
         admin.execute(f"ALTER ROLE pacetrellis_{role} NOLOGIN")
         before = snapshot()
-        migrate.main()
+        with pytest.raises(RuntimeError, match=f"pacetrellis_{role} has NOLOGIN"):
+            migrate.main()
         assert snapshot() == before
         admin.execute(f"ALTER ROLE pacetrellis_{role} LOGIN")
     assert not any("PASSWORD" in sql or "LOGIN" in sql for sql in statements)
+
+
+@pytest.mark.postgres
+def test_interrupted_bootstrap_cannot_report_success(monkeypatch, migration_settings, tmp_path):
+    evidence = tmp_path / "evidence.json"
+    monkeypatch.setenv("MIGRATION_EVIDENCE_PATH", str(evidence))
+    with migration_job(monkeypatch, migration_settings) as (admin, statements):
+        admin.execute("CREATE OR REPLACE FUNCTION vector_dims(text) RETURNS int "
+                      "AS $$ SELECT 768 $$ LANGUAGE sql")
+        with pytest.raises(RuntimeError, match="Unexpected embedding dimension"):
+            migrate.main()
+        admin.execute("CREATE OR REPLACE FUNCTION vector_dims(text) RETURNS int "
+                      "AS $$ SELECT 3072 $$ LANGUAGE sql")
+        statements.clear()
+        with pytest.raises(RuntimeError, match="NOLOGIN"):
+            migrate.main()
+        assert not evidence.exists()
+        assert not any("ALTER ROLE" in sql or "health check" in sql for sql in statements)
+        admin.execute("SELECT count(*) FROM pg_authid WHERE rolname IN "
+                      "('pacetrellis_app','pacetrellis_analytics','pacetrellis_privacy',"
+                      "'pacetrellis_cdc') AND NOT rolcanlogin AND rolpassword IS NULL")
+        assert admin.fetchone()[0] == 4
+
+
+@pytest.mark.postgres
+def test_privacy_login_drift_stops_before_upgrade(monkeypatch, migration_settings):
+    with migration_job(monkeypatch, migration_settings) as (admin, statements):
+        prefix = migrate.discover_migrations(Path("setup"))[:38]
+        with monkeypatch.context() as patch:
+            patch.setattr(migrate, "discover_migrations", lambda _: prefix)
+            migrate.main()
+        statements.clear()
+        migration_settings["PRIVACY_DB_USER"] = "other_privacy"
+        with pytest.raises(RuntimeError, match="PRIVACY_DB_USER"):
+            migrate.main()
+        assert not any("CREATE ROLE" in sql or "ALTER ROLE" in sql for sql in statements)
+        admin.execute("SELECT count(*) FROM schema_migrations WHERE version LIKE '0039_%'")
+        assert admin.fetchone()[0] == 0
+        migration_settings["PRIVACY_DB_USER"] = "pacetrellis_privacy"
+        migration_settings["SEED_DEMO"] = "false"
+        migrate.main()
+
+
+@pytest.mark.postgres
+def test_replay_rejects_privacy_grant_drift(populated_install):
+    admin, statements = populated_install
+    for change in (
+        "REVOKE EXECUTE ON FUNCTION list_pending_analytics_export(integer,integer) "
+        "FROM pacetrellis_privacy",
+        "GRANT EXECUTE ON FUNCTION list_pending_analytics_export(integer) TO pacetrellis_privacy",
+        "GRANT EXECUTE ON FUNCTION list_pending_analytics_export(integer) TO pacetrellis_analytics",
+        "GRANT EXECUTE ON FUNCTION apply_activity_export_tokens(jsonb) TO PUBLIC",
+    ):
+        statements.clear()
+        admin.execute("BEGIN")
+        try:
+            admin.execute(change)
+            with pytest.raises(RuntimeError, match="PRIVACY_DB_USER"):
+                migrate.main()
+            assert not any("CREATE ROLE" in sql or "ALTER ROLE" in sql for sql in statements)
+        finally:
+            admin.execute("ROLLBACK")
 
 
 @pytest.mark.postgres

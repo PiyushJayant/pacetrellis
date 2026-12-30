@@ -60,6 +60,23 @@ def test_probe_plans_reflect_configured_limit_and_fail_closed(settings, plan, mo
     assert not plan()["cloud_accessed"]
 
 
+@pytest.mark.parametrize("base,maximum", [
+    ("-1", "1"), ("1", "0.5"), ("nan", "2"), ("0", "inf"), ("bad", "2"), ("0", ""),
+])
+def test_deployment_rejects_invalid_retry_delays(settings, monkeypatch, base, maximum):
+    monkeypatch.setenv("ANALYTICS_RETRY_BASE_SECONDS", base)
+    monkeypatch.setenv("ANALYTICS_RETRY_MAX_SECONDS", maximum)
+    with pytest.raises(ValueError, match="ANALYTICS_RETRY"):
+        validate_config.validate()
+
+
+@pytest.mark.parametrize("base,maximum", [("0", "0"), ("0.25", "2"), ("0.5", "0.5")])
+def test_deployment_accepts_bounded_retry_delays(settings, monkeypatch, base, maximum):
+    monkeypatch.setenv("ANALYTICS_RETRY_BASE_SECONDS", base)
+    monkeypatch.setenv("ANALYTICS_RETRY_MAX_SECONDS", maximum)
+    assert validate_config.validate() == "app=demo,environment=demo"
+
+
 def test_deployment_derives_environment_label_and_rejects_conflicts():
     labels = validate_config.resource_labels("staging", "app=platform")
     assert labels == "app=platform,environment=staging"

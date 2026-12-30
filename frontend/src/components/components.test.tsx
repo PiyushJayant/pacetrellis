@@ -421,6 +421,16 @@ describe('ChatPanel', () => {
 
       fireEvent.click(screen.getByRole('button', { name: 'Stop voice dictation' }));
       expect(instances[0].stop).toHaveBeenCalledOnce();
+      expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+      act(() => {
+        instances[0].onresult?.({
+          resultIndex: 0,
+          results: [{ isFinal: true, length: 1, 0: { transcript: 'please' } }],
+        });
+        instances[0].onend?.();
+      });
+      expect(input.value).toBe('Plan my study week please');
+      expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
       expect(screen.getByRole('button', { name: 'Dictate message' })).toHaveAttribute(
         'aria-pressed',
         'false',
@@ -448,6 +458,16 @@ describe('ChatPanel', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Dictate message' }));
       rerender(<ChatPanel ctrl={{ ...baseCtrl, resetEpoch: 1 }} />);
       await waitFor(() => expect(instances[4].abort).toHaveBeenCalledOnce());
+
+      fireEvent.click(screen.getByRole('button', { name: 'Dictate message' }));
+      const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+      try {
+        fireEvent(document, new Event('visibilitychange'));
+        expect(instances[5].abort).toHaveBeenCalledOnce();
+        expect(instances[5].onresult).toBeNull();
+      } finally {
+        hidden.mockRestore();
+      }
     } finally {
       if (orig === undefined) delete win.SpeechRecognition;
       else win.SpeechRecognition = orig;

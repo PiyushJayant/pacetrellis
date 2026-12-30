@@ -274,6 +274,7 @@ def test_independent_staging_inventory_precedes_transport(review, monkeypatch, k
     ("PROBE_MAX_READ_LATENCY_MS=5001", "PROBE_MAX_READ_LATENCY_MS"),
     ("MODEL_TEMPERATURE=1e-1", "MODEL_TEMPERATURE"),
     ("MODEL_TEMPERATURE=3", "MODEL_TEMPERATURE"),
+    ("ANALYTICS_RETRY_BASE_SECONDS=5\nANALYTICS_RETRY_MAX_SECONDS=1", "ANALYTICS_RETRY"),
     ("PSEUDONYMIZATION_KEY=your-012345678901234567890123456789012", "PSEUDONYMIZATION_KEY"),
     ("ENABLE_CONTEXT_EMBEDDINGS=True", "ENABLE_CONTEXT_EMBEDDINGS"),
     ("ENABLE_STRUCTURED_LOGGING=False", "ENABLE_STRUCTURED_LOGGING"),
@@ -301,7 +302,7 @@ def test_real_wrapper_rejects_before_any_provider(tmp_path, optimized, override,
         shutil.copyfile(Path("setup") / source, directory / source)
     package = tmp_path / "pacetrellis"
     package.mkdir()
-    for source in ("__init__.py", "config_values.py", "resource_names.py"):
+    for source in ("__init__.py", "config_values.py", "resource_names.py", "resilience.py"):
         shutil.copyfile(Path("pacetrellis") / source, package / source)
     config = Path(".env.example").read_text(encoding="utf8")
     config = config.replace("your-project-id", "test-project").replace("change-me", "fake")

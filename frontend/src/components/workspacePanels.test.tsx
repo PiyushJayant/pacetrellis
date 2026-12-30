@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import type { WorkflowRun } from '../lib/types';
+import { useConsoleState } from '../state/useConsoleState';
 import {
   TEST_GOAL_ID as GOAL_ID,
   TEST_OTHER_SUBJECT_ID as OTHER_SUBJECT_ID,
@@ -509,6 +510,44 @@ describe('PrivacyPanel', () => {
 });
 
 describe('TeamPanel (Admin)', () => {
+  it('shares one token refresh across all three concurrent admin requests', async () => {
+    const account = {
+      subject_id: SUBJECT_ID,
+      tenant_id: TENANT_ID,
+      role: 'admin' as const,
+      id_token: 'old',
+      refresh_token: 'original',
+      expires_in: 20,
+    };
+    const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
+      if (url === '/auth/refresh') {
+        return Response.json({ ...account, id_token: 'renewed', refresh_token: 'next', expires_in: 3600 });
+      }
+      expect(init.headers).toMatchObject({ Authorization: 'Bearer renewed' });
+      if (url === '/api/tenant/members') return Response.json({ members: [] });
+      if (url === '/api/tenant/invitations') return Response.json({ invitations: [] });
+      if (url === '/api/privacy/erasure-requests') return Response.json({ requests: [] });
+      throw new Error('Unexpected request');
+    });
+    const restore = stubAbortSignalHelpers();
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const { result } = renderHook(useConsoleState);
+      result.current.accountRef.current = { ...account, until: Date.now() + 20_000 };
+      render(
+        <TeamPanel
+          ctrl={{ ...result.current, activeTab: 'settings', settingsTab: 'admin', signedIn: true, role: 'admin' }}
+        />,
+      );
+      expect(await screen.findByText('No active pending invitations.')).toBeInTheDocument();
+      expect(fetchMock.mock.calls.filter(([url]) => url === '/auth/refresh')).toHaveLength(1);
+      expect(result.current.accountRef.current?.refresh_token).toBe('next');
+    } finally {
+      restore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('auto-loads members, pending invitations, and admin erasure requests with self-protection', async () => {
     const members = [
       {
@@ -1001,11 +1040,20 @@ describe('Option 1 console flows', () => {
     const titles = dialog.querySelectorAll('input[id^="batch-title-"]');
     expect(titles[1]).toHaveFocus();
     fireEvent.change(titles[1], { target: { value: 'Practice task' } });
+    fireEvent.change(dialog.querySelector('input[type="date"]')!, {
+      target: { value: '2027-12-31' },
+    });
+    fireEvent.change(dialog.querySelector('input[type="datetime-local"]')!, {
+      target: { value: '2027-12-31T23:30' },
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Create batch' }));
 
     await waitFor(() => expect(screen.getByText('Replayed previous receipt.')).toBeInTheDocument());
     expect(screen.getByText('Note #21')).toBeInTheDocument();
     expect(screen.getByText('Task #22')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create batch' })).toBeDisabled();
+    fireEvent.submit(dialog.querySelector('form')!);
+    expect(spy).toHaveBeenCalledOnce();
     expect(spy).toHaveBeenCalledWith(
       'creations',
       {
@@ -1018,7 +1066,7 @@ describe('Option 1 console flows', () => {
               description: '',
               priority: 'medium',
               due_date: '',
-              due_at: '',
+              due_at: new Date('2027-12-31T23:30').toISOString(),
             },
           },
         ],
@@ -1027,5 +1075,9 @@ describe('Option 1 console flows', () => {
       expect.any(Function),
       200,
     );
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create tasks & notes' }));
+    expect(screen.getByRole('button', { name: 'Create batch' })).toBeEnabled();
+    expect(screen.getByLabelText('Title')).toHaveValue('');
   });
 });

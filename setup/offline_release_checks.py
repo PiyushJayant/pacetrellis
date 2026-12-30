@@ -94,7 +94,7 @@ def build_evidence(root: Path) -> dict[str, object]:
         "rollout.py", "shutdown.py",
     ))
     guarded_scripts.extend(root / "pacetrellis" / name for name in (
-        "resource_names.py", "config_values.py",
+        "resource_names.py", "config_values.py", "resilience.py",
         "console/index.html", "console/console.css", "console/console.js",
     ))
     guarded_scripts.extend(root / name for name in (

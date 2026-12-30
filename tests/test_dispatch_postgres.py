@@ -3,6 +3,7 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 from threading import Barrier
 from uuid import UUID
@@ -200,8 +201,12 @@ def test_no_new_delivery_or_extra_charge_during_a_manual_batch(db):
     # Adopt the step schedule without spending a second check.
     (job,) = scan(db)
     assert dispatch(db, "work", job) == {"status": "completed"}
+    # The workflow emits UTC while the parent uses the database session's time zone.
+    db.cursor().execute("SET LOCAL TIME ZONE 'Asia/Kolkata'")
     current = call(db, "get", parent)
-    assert current["next_check_at"] == waiting["steps"][0]["next_check_at"]
+    scheduled = datetime.fromisoformat(waiting["steps"][0]["next_check_at"])
+    assert scheduled.tzinfo is not None
+    assert datetime.fromisoformat(current["next_check_at"]) == scheduled
     assert current["checks_used"] == 1 and current["state"] == "active"
     assert scan(db) == []
     db.cursor().execute("UPDATE tasks SET status='done'")

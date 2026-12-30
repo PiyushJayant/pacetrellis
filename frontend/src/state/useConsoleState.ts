@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import {
   type ApiContext,
@@ -310,8 +310,9 @@ export function useConsoleState() {
     [],
   );
 
-  const apiContext = useCallback(
-    (): ApiContext => ({
+  // Concurrent requests share one refresh per session, keyed by context identity.
+  const apiContext = useMemo<ApiContext>(
+    () => ({
       getSession: () => sessionRef.current,
       getSignal: () => controllerRef.current.signal,
       getAccount: () => accountRef.current,
@@ -330,7 +331,7 @@ export function useConsoleState() {
   );
 
   const authenticate = useCallback(
-    (credentials?: Credentials) => authenticateRequest(apiContext(), credentials),
+    (credentials?: Credentials) => authenticateRequest(apiContext, credentials),
     [apiContext],
   );
 
@@ -345,7 +346,7 @@ export function useConsoleState() {
       options?: AuthorizedOptions,
     ) =>
       authorizedRequest<T>(
-        apiContext(),
+        apiContext,
         path,
         body,
         keyed,

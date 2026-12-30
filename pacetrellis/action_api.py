@@ -324,7 +324,7 @@ async def intercept_mutations(tool: Any, args: dict[str, Any], tool_context: Any
 
 @router.get("")
 async def list_approvals():
-    return await _command("action_list", {})
+    return await _command("action_list", {"include_targets": True})
 
 
 @router.post("/{approval_id}/approve")

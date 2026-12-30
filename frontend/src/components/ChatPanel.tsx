@@ -26,25 +26,35 @@ export function ChatPanel({ ctrl }: { ctrl: ConsoleController }) {
   const speechCtor = useMemo(() => getSpeechRecognitionConstructor(), []);
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
-  const [listening, setListening] = useState(false);
+  const [voice, setVoice] = useState<'idle' | 'listening' | 'stopping'>('idle');
+  const listening = voice === 'listening';
   const [interimText, setInterimText] = useState('');
   const disabled = ctrl.busy || !ctrl.trustedOrigin;
 
   const stopDictation = useCallback((mode: 'stop' | 'abort') => {
     const active = recognitionRef.current;
+    if (active && mode === 'stop') {
+      // stop() can deliver one last final result before the end event.
+      setVoice('stopping');
+      try {
+        active.stop();
+        return;
+      } catch {
+        // If the browser has already stopped, release the recognizer below.
+      }
+    }
     recognitionRef.current = null;
     if (active) {
       active.onresult = null;
       active.onerror = null;
       active.onend = null;
       try {
-        if (mode === 'abort') active.abort();
-        else active.stop();
+        active.abort();
       } catch {
         // Ignore browser state errors when recognition has already ended.
       }
     }
-    setListening(false);
+    setVoice('idle');
     setInterimText('');
   }, []);
 
@@ -55,14 +65,23 @@ export function ChatPanel({ ctrl }: { ctrl: ConsoleController }) {
   }, [ctrl.resetEpoch, ctrl.signedIn, stopDictation]);
 
   useEffect(() => {
-    if (ctrl.busy || !ctrl.trustedOrigin) stopDictation('abort');
-  }, [ctrl.busy, ctrl.trustedOrigin, stopDictation]);
+    if (disabled || ctrl.activeTab !== 'goals') stopDictation('abort');
+  }, [disabled, ctrl.activeTab, stopDictation]);
 
-  useEffect(() => () => stopDictation('abort'), [stopDictation]);
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.hidden) stopDictation('abort');
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      stopDictation('abort');
+    };
+  }, [stopDictation]);
 
   const startDictation = () => {
     const activeCtor = getSpeechRecognitionConstructor();
-    if (!activeCtor || disabled) return;
+    if (!activeCtor || disabled || document.hidden || ctrl.activeTab !== 'goals') return;
     if (recognitionRef.current) {
       stopDictation('stop');
       return;
@@ -114,14 +133,14 @@ export function ChatPanel({ ctrl }: { ctrl: ConsoleController }) {
     recognition.onend = () => {
       if (recognitionRef.current !== recognition) return;
       recognitionRef.current = null;
-      setListening(false);
+      setVoice('idle');
       setInterimText('');
     };
     recognitionRef.current = recognition;
     setInterimText('');
     try {
       recognition.start();
-      setListening(true);
+      setVoice('listening');
     } catch {
       stopDictation('abort');
       ctrl.notice('Unable to start voice dictation. Check microphone permissions and try again.', true);
@@ -185,6 +204,7 @@ export function ChatPanel({ ctrl }: { ctrl: ConsoleController }) {
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (voice === 'stopping') return;
     stopDictation('abort');
     const messageEl = ctrl.refs.messageRef.current;
     const account = ctrl.accountRef.current;
@@ -300,9 +320,11 @@ export function ChatPanel({ ctrl }: { ctrl: ConsoleController }) {
         disabled={disabled}
         onKeyDown={onKeyDown}
       />
-      {listening && (
+      {voice !== 'idle' && (
         <small className="voice-status" role="status" aria-live="polite">
-          {interimText ? (
+          {voice === 'stopping' ? (
+            'Finishing dictation\u2026'
+          ) : interimText ? (
             <>
               Listening: <bdi>{interimText}</bdi>
             </>
@@ -330,7 +352,7 @@ export function ChatPanel({ ctrl }: { ctrl: ConsoleController }) {
                   ? 'Stop listening'
                   : 'Dictate into message box (uses browser speech recognition)'
               }
-              disabled={disabled && !listening}
+              disabled={voice === 'stopping' || (disabled && !listening)}
               onClick={startDictation}
             >
               {listening ? <SquareIcon /> : <MicIcon />}
@@ -343,7 +365,7 @@ export function ChatPanel({ ctrl }: { ctrl: ConsoleController }) {
             aria-label="Send"
             title="Send (Ctrl or ⌘ + Enter)"
             aria-keyshortcuts="Control+Enter Meta+Enter"
-            disabled={disabled}
+            disabled={disabled || voice === 'stopping'}
           >
             <SendIcon />
           </button>

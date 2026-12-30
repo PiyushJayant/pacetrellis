@@ -1107,7 +1107,10 @@ def test_recent_chats_batch_create_and_goal_details(tmp_path):
         goal_id, version: 3, state: 'active', outcome: goal.outcome, deadline: goal.deadline,
       };
     };
+    const batchKeys = [];
     routes['/api/creations'] = options => {
+      batchKeys.push(options.headers['Idempotency-Key']);
+      if (batchKeys.length === 1) return new Response(null, {status: 503});
       const body = JSON.parse(options.body);
       check(body.items.length === 1 && body.items[0].operation === 'create_note', 'wrong batch');
       return {items: [{operation: 'create_note', id: 44}], replayed: false};
@@ -1145,8 +1148,18 @@ def test_recent_chats_batch_create_and_goal_details(tmp_path):
     setReactVal(titleInput, 'Batch note');
     setReactVal(contentInput, 'Atomic content');
     dialog.querySelector('form').requestSubmit();
+    await waitForAction('batch error');
+    await new Promise(r => setTimeout(r, 40));
+    check(dialog.querySelector('[role=alert]')?.textContent.includes('unavailable'),
+      'missing batch error inside active dialog');
+    check(titleInput.value === 'Batch note', 'lost draft after failed creation');
+    dialog.querySelector('form').requestSubmit();
     await waitForAction('batch');
     check(dialog.textContent.includes('Note #44'), 'missing batch receipt');
+    check(batchKeys[0] && batchKeys[0] === batchKeys[1], 'retry changed operation key');
+    dialog.querySelector('form').requestSubmit();
+    await waitForAction('duplicate');
+    check(batchKeys.length === 2, 'resubmitted a completed batch');
     """)
 
 
@@ -1191,14 +1204,29 @@ def test_chat_voice_dictation_fills_draft_without_auto_send(tmp_path):
     check(document.body.textContent.includes('Listening: check goals'), 'missing interim status');
     check(el('message').value === '', 'interim should not modify textarea');
 
+    el('dictate').click();
+    await new Promise(r => setTimeout(r, 0));
+    check(stopped === 1 && el('send').disabled, 'did not wait for the final transcript');
     lastRec.onresult({
       resultIndex: 0,
       results: [{ isFinal: true, length: 1, 0: { transcript: 'check goals today' } }],
     });
+    lastRec.onend();
+    await new Promise(r => setTimeout(r, 40));
     check(el('message').value === 'check goals today', 'final transcript missing');
     check(!sseCalled, 'dictation must not auto-send');
 
+    check(!el('send').disabled && el('dictate').getAttribute('aria-pressed') === 'false',
+      'did not stop');
     el('dictate').click();
     await new Promise(r => setTimeout(r, 0));
-    check(stopped === 1 && el('dictate').getAttribute('aria-pressed') === 'false', 'did not stop');
+    check(started === 2, 'could not restart dictation');
+    const lateResult = lastRec.onresult;
+    await click('tab-notes');
+    check(stopped === 2 && !lastRec.onresult, 'kept listening outside Goals');
+    lateResult({
+      resultIndex: 0,
+      results: [{ isFinal: true, length: 1, 0: { transcript: 'private' } }],
+    });
+    check(el('message').value === 'check goals today', 'kept hidden transcript');
     """)

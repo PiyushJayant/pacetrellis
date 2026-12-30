@@ -10,6 +10,7 @@ from migration_fixtures import UPGRADE_BASELINES, FakeCursor
 
 from setup import check_python, ci_pytest, verify_environment
 from setup.migration_runner import (
+    REVIEWED_COUNT,
     apply_migrations,
     discover_migrations,
     migration_manifest_sha256,
@@ -171,32 +172,36 @@ def test_migration_prefixes_match_reviewed_manifests():
 def released_setup(tmp_path):
     # Keep synthetic suffix tests independent of any later real migrations.
     (tmp_path / "migrations").mkdir()
-    for item in discover_migrations(Path("setup"))[:38]:
+    for item in discover_migrations(Path("setup"))[:REVIEWED_COUNT]:
         shutil.copyfile(item.path, tmp_path / item.path.relative_to("setup"))
     return tmp_path
 
 
-@pytest.mark.parametrize("change", ["edit", "remove"])
-def test_fresh_install_rejects_damaged_release_templates(released_setup, change):
-    last = released_setup / "migrations/0038_session_summaries.sql"
+@pytest.mark.parametrize("version", [38, 39, 40, 41])
+@pytest.mark.parametrize("change", ["edit", "truncate"])
+def test_fresh_install_rejects_damaged_release_templates(released_setup, version, change):
+    templates = discover_migrations(released_setup)
     if change == "edit":
-        last.write_text("SELECT 1;", encoding="utf-8")
+        templates[version - 1].path.write_text("SELECT 1;", encoding="utf-8")
     else:
-        last.unlink()
-    with pytest.raises(ValueError, match="history through 0038"):
+        for item in templates[version - 1:]:
+            item.path.unlink()
+    with pytest.raises(ValueError, match=f"history through {REVIEWED_COUNT:04d}"):
         discover_migrations(released_setup)
 
 
 def test_only_a_consecutive_suffix_can_follow_the_release(released_setup):
     folder = released_setup / "migrations"
-    (folder / "0040_second.sql").write_text("SELECT 2;", encoding="utf-8")
-    with pytest.raises(ValueError, match="expected migration 0039"):
+    first = f"{REVIEWED_COUNT + 1:04d}_first"
+    second = f"{REVIEWED_COUNT + 2:04d}_second"
+    (folder / f"{second}.sql").write_text("SELECT 2;", encoding="utf-8")
+    with pytest.raises(ValueError, match=f"expected migration {REVIEWED_COUNT + 1:04d}"):
         discover_migrations(released_setup)
-    (folder / "0039_first.sql").write_text("SELECT 1;", encoding="utf-8")
+    (folder / f"{first}.sql").write_text("SELECT 1;", encoding="utf-8")
     migrations = discover_migrations(released_setup)
-    cursor = FakeCursor({item.version: item.checksum for item in migrations[:38]})
+    cursor = FakeCursor({item.version: item.checksum for item in migrations[:REVIEWED_COUNT]})
     plan = plan_migrations(cursor, migrations)
-    assert plan.pending == ("0039_first", "0040_second")
+    assert plan.pending == (first, second)
     assert plan.manifest_sha256 == migration_manifest_sha256(migrations)
     assert apply_migrations(cursor, migrations) == list(plan.pending)
     assert apply_migrations(cursor, migrations) == []

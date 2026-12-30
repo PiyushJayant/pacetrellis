@@ -10,8 +10,8 @@ from pathlib import Path
 from typing import Protocol
 
 # Verify the packaged templates before substitution, including on an empty database.
-REVIEWED_COUNT = 38
-REVIEWED_MANIFEST_SHA256 = "3e162b2851ceb5d5b1d65d81b6a2fc9b6123e7e60d1d9e271e9bc09f0fc37243"
+REVIEWED_COUNT = 41
+REVIEWED_MANIFEST_SHA256 = "bf1d7e1a2ea5b2503548f1ed8a0cede015f7b6b69a9f8966b216e082d81bc455"
 DISPATCH_ROLE = "pacetrellis_dispatch"
 # Marker rows inserted directly by setup/alloydb_schema.sql.
 BASELINE_SCHEMA_MARKERS = frozenset(
