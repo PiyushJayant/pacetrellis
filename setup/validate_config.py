@@ -19,6 +19,7 @@ from pacetrellis.config_values import (
     pseudonymization_key,
     timezone_name,
 )
+from pacetrellis.resilience import validate_retry_config
 from pacetrellis.resource_names import validate_inventory
 from setup.cloud_guard import validate_staging_profile
 from setup.env_values import bounded_integer, identity_settings, probe_max_read_latency_ms
@@ -61,7 +62,18 @@ def validate() -> str:
         "AUTH_CLOCK_SKEW_SECONDS",
     ):
         bounded_integer(name, 0, 1_000_000)
-    bounded_integer("ANALYTICS_RETRY_ATTEMPTS", 1, 100)
+    attempts = bounded_integer("ANALYTICS_RETRY_ATTEMPTS", 1, 100)
+    try:
+        validate_retry_config(
+            attempts,
+            float(os.environ["ANALYTICS_RETRY_BASE_SECONDS"]),
+            float(os.environ["ANALYTICS_RETRY_MAX_SECONDS"]),
+        )
+    except ValueError as exc:
+        raise ValueError(
+            "ANALYTICS_RETRY_BASE_SECONDS and ANALYTICS_RETRY_MAX_SECONDS must be finite "
+            "and satisfy 0 <= base <= max"
+        ) from exc
     bounded_integer("PRIVACY_RETENTION_DAYS", 1, 3650)
     pseudonymization_key(os.environ["PSEUDONYMIZATION_KEY"])
     for name in ("DEFAULT_TIMEZONE", "LIFECYCLE_TIMEZONE", "PRIVACY_TIMEZONE"):

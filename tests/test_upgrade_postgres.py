@@ -81,7 +81,7 @@ def public_grants(db):
     return cursor.fetchall()
 
 
-def test_fresh_and_both_upgraded_schemas_have_matching_grants():
+def test_fresh_and_upgraded_schemas_have_matching_grants():
     # These fixtures own fixed cluster roles. Close each before starting the next.
     with operational_database() as db:
         expected = public_grants(db)
@@ -120,6 +120,7 @@ def test_upgrade_from_merged_release_preserves_data_and_pending_actions(count, m
         proposal = invoke(db, "propose", {
             "operation": "update_task_status", "ids": [task_id], "status": "done",
         })
+        serving_inbox = invoke(db, "list", {})
         created = session(db, "session_create", state={"user:preference": "morning"})
         session(db, "session_append", version=created["version"], state={"lesson": 1},
                 event={"id": "turn-1", "timestamp": 1, "author": "user"})
@@ -150,19 +151,19 @@ def test_upgrade_from_merged_release_preserves_data_and_pending_actions(count, m
         assert datetime.fromisoformat(returned["expires_at"]) == datetime.fromisoformat(
             proposal["expires_at"]
         )
-        assert inbox == {
-            "approvals": [
-                dict(
-                    proposal,
-                    expires_at=returned["expires_at"],
-                    targets=[{
-                        "id": task_id,
-                        "kind": "task",
-                        "title": scalar(db, "SELECT title FROM tasks WHERE id=%s", (task_id,)),
-                    }],
-                )
-            ]
+        # Strict serving clients reject extra keys. Only the new client requests titles.
+        assert returned == dict(proposal, expires_at=returned["expires_at"])
+        enriched = invoke(db, "list", {"include_targets": True})
+        target = {
+            "id": task_id,
+            "kind": "task",
+            "title": scalar(db, "SELECT title FROM tasks WHERE id=%s", (task_id,)),
         }
+        assert enriched == {"approvals": [dict(returned, targets=[target])]}
+        if count in (39, 40):
+            assert serving_inbox == enriched
+        else:
+            assert serving_inbox == {"approvals": [proposal]}
         decision = decide(proposal)
         assert invoke(db, "approve", decision)["state"] == "approved"
         assert invoke(db, "approve", decision)["state"] == "approved"

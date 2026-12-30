@@ -100,7 +100,7 @@ def test_user_decides_from_exact_pending_request(service, verb, state):
     client, store = service
     store.return_value = {"approvals": [PENDING]}
     assert client.get(BASE).json() == store.return_value
-    store.assert_awaited_once_with("action_list", {})
+    store.assert_awaited_once_with("action_list", {"include_targets": True})
     store.reset_mock()
     url = f"{BASE}/{ID}/{verb}"
     headers = {"Idempotency-Key": KEY}

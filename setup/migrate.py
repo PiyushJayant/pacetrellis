@@ -134,6 +134,40 @@ def verify_note_binding(
             raise RuntimeError(f"Existing note command or grants do not match: {installed}")
 
 
+def verify_privacy_binding(cursor: Cursor, applied: tuple[str, ...], privacy_user: str) -> None:
+    """Check the installed privacy job grants before rendering new grants for this login."""
+    # History is a consecutive prefix. Template checksums omit the configured role.
+    for version, signature, allowed in (
+        (5, "erase_subject_data(uuid)", True),
+        (5, "mark_erasure_request_failed(uuid,text)", True),
+        (6, "apply_activity_export_tokens(jsonb)", True),
+        (25, "rollup_and_purge_activity(integer,integer)", True),
+        (25, "list_pending_analytics_export(integer,integer)", True),
+        (33, "purge_expired_state(integer)", True),
+        (40, "list_pending_analytics_export(integer)", False),
+        (40, "apply_activity_subject_tokens(jsonb)", False),
+    ):
+        if len(applied) < version:
+            continue
+        cursor.execute(
+            """
+            SELECT 1 FROM pg_catalog.pg_proc p, pg_catalog.pg_roles r
+            WHERE p.oid = to_regprocedure(%s) AND r.rolname = %s
+              AND p.proowner <> r.oid AND p.proacl IS NOT NULL
+              AND has_schema_privilege(r.oid, p.pronamespace, 'USAGE')
+              AND has_function_privilege(r.oid, p.oid, 'EXECUTE') = %s
+              AND EXISTS (SELECT FROM aclexplode(p.proacl) a WHERE a.grantee = r.oid) = %s
+              AND NOT EXISTS (
+                SELECT FROM aclexplode(p.proacl) a
+                WHERE a.grantee NOT IN (p.proowner, r.oid) OR a.is_grantable
+              )
+            """,
+            (f"public.{signature}", privacy_user, allowed, allowed),
+        )
+        if cursor.fetchone() is None:
+            raise RuntimeError(f"Existing PRIVACY_DB_USER or grants do not match: {signature}")
+
+
 def main() -> None:
     instance_uri = approved_instance_uri("migrate")
     # Check the exact templates we will render before credentials or bootstrap DDL.
@@ -273,11 +307,21 @@ def main() -> None:
         verify_note_binding(
             cursor, initial_plan.applied, migrations, app_user, embedding_dimensions, binding
         )
+        verify_privacy_binding(cursor, initial_plan.applied, privacy_user)
 
+        # A previous bootstrap may have stopped before activation. Preserve any
+        # deliberate suspension and require explicit recovery before proceeding.
+        cursor.execute(
+            "SELECT rolname, rolcanlogin FROM pg_roles WHERE rolname IN (%s,%s,%s,%s,%s)",
+            tuple(role_identifiers),
+        )
+        existing = dict(cursor.fetchall())
+        for role in login_passwords:
+            if existing.get(role) is False:
+                raise RuntimeError(f"Required role {role} has NOLOGIN; review account recovery")
         created_logins = []
         for role, identifier in role_identifiers.items():
-            cursor.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,))
-            if cursor.fetchone() is None:
+            if role not in existing:
                 cursor.execute(f"CREATE ROLE {identifier} NOLOGIN")
                 if role in login_passwords:
                     created_logins.append(role)
@@ -304,6 +348,7 @@ def main() -> None:
             verify_note_binding(
                 cursor, final_plan.applied, migrations, app_user, embedding_dimensions, binding
             )
+            verify_privacy_binding(cursor, final_plan.applied, privacy_user)
         analytics_timeout = quote_literal(f"{analytics_timeout_ms}ms")
         cursor.execute(
             f"ALTER ROLE {role_identifiers[analytics_user]} "

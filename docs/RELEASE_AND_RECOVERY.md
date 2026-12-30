@@ -36,7 +36,7 @@ Verify both the serving and candidate clients against the shared schema, Toolbox
 ### Database replay
 
 The [runner](../setup/migration_runner.py) holds an advisory lock, checks the
-packaged template checksums before connecting and rejects mixed histories,
+packaged template checksums through `0041` before connecting and rejects mixed histories,
 gaps, unknown versions or drift. Keep applied checksums and timestamps
 unchanged and never replay an installed prefix.
 
@@ -49,15 +49,26 @@ populated upgrades and replay safety.
 The [migration job](../setup/migrate.py) creates new roles with login disabled.
 Only the application, reporting, privacy and CDC accounts created by that run
 receive passwords and login access after the checks pass. Replay preserves
-existing passwords and login state even if a secret version changed. Review
-rotation, reactivation and interrupted account creation separately. Verify
-that the serving clients can still connect before any traffic change.
+existing passwords. A required account with `NOLOGIN` stops the job, including
+after an interrupted first install. Reconcile the failed checks, account ownership
+and pinned credentials before separately authorizing any reactivation. The
+dispatch group must remain `NOLOGIN`.
+
+Keep `PRIVACY_DB_USER` bound to the role that owns the installed privacy job
+grants. A changed role name, unexpected grants or missing access stops migration.
+Verify that the serving clients can still connect before changing traffic.
+
+Apply [migration 0041](../setup/migrations/0041_approval_list_compatibility.sql)
+before rolling out the new client. An empty `action_list` payload (`{}`) preserves
+the original approval fields for serving and rollback clients. The updated
+application requests target summaries with `{"include_targets":true}`. Check
+both responses with pending approvals on the shared database.
 
 A fresh baseline records the embedding endpoint, model and vector width on
 `public.notes.embedding`. Before changing roles, an upgrade checks that
 binding, vector type, installed note commands and grants against the applied
 migration versions. A matching width alone cannot establish compatibility.
-Stop on an unmarked or mismatched database, including populated version 0038 (ahead of consecutive migrations 0039 and 0040).
+Stop on an unmarked or mismatched database.
 Do not stamp existing vectors with an assumed model. Establish their origin
 independently and review any forward migration and re-embedding separately.
 

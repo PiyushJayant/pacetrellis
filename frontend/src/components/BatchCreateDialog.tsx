@@ -1,5 +1,6 @@
-import { type FormEvent, useCallback, useEffect, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { RequestError } from '../lib/errors';
 import { validateLocalDeadline } from '../lib/time';
 import type { BatchCreationReceipt, BatchCreationResultItem, CreateBatchItem } from '../lib/types';
 import { validBatchReceipt } from '../lib/workspaceValidators';
@@ -46,11 +47,13 @@ export function BatchCreateDialog({
   heading?: string;
   onCreated?: (items: BatchCreationResultItem[]) => void;
 }) {
-  const disabled = ctrl.busy || !ctrl.trustedOrigin;
+  const dialogId = useId();
+  const feedbackRef = useRef<HTMLDivElement>(null);
   const [seq, setSeq] = useState(1);
   const [rows, setRows] = useState<DraftRow[]>(() => [blankRow(1, defaultKind)]);
   const [error, setError] = useState('');
   const [receipt, setReceipt] = useState<BatchCreationReceipt | null>(null);
+  const disabled = ctrl.busy || !ctrl.trustedOrigin || receipt !== null;
   const [pendingFocusKey, setPendingFocusKey] = useState<number | null>(null);
 
   useEffect(() => {
@@ -63,10 +66,14 @@ export function BatchCreateDialog({
 
   useEffect(() => {
     if (pendingFocusKey === null) return;
-    const input = document.getElementById(`batch-title-${pendingFocusKey}`);
+    const input = document.getElementById(`batch-title-${dialogId}-${pendingFocusKey}`);
     if (input instanceof HTMLInputElement) input.focus();
     setPendingFocusKey(null);
-  }, [pendingFocusKey, rows.length]);
+  }, [dialogId, pendingFocusKey, rows.length]);
+
+  useEffect(() => {
+    if (error || receipt) feedbackRef.current?.focus();
+  }, [error, receipt]);
 
   const resetForm = useCallback(() => {
     setSeq(1);
@@ -153,7 +160,8 @@ export function BatchCreateDialog({
             title,
             description: row.description,
             priority: row.priority,
-            due_date: dueDate,
+            // The server derives the date of a timed task in the workspace time zone.
+            due_date: dueAt ? '' : dueDate,
             due_at: dueAt,
           },
         });
@@ -181,21 +189,26 @@ export function BatchCreateDialog({
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    flushSync(() => {
-      setError('');
-      setReceipt(null);
-    });
+    if (disabled || ctrl.busyRef.current) return;
+    setError('');
     const items = buildPayload();
     if (!items) return;
     const ops = items.map((item) => item.operation);
     void ctrl.action(async () => {
-      const result = await ctrl.api<BatchCreationReceipt>(
-        'creations',
-        { items },
-        true,
-        (res) => validBatchReceipt(res, ops),
-        200,
-      );
+      let result: BatchCreationReceipt;
+      try {
+        result = await ctrl.api<BatchCreationReceipt>(
+          'creations',
+          { items },
+          true,
+          (res) => validBatchReceipt(res, ops),
+          200,
+        );
+      } catch (err) {
+        if (!(err instanceof RequestError)) throw err;
+        setError(err.message);
+        return;
+      }
       flushSync(() => setReceipt(result));
       onCreated?.(result.items);
       return result.replayed
@@ -208,7 +221,8 @@ export function BatchCreateDialog({
     <dialog
       ref={dialogRef}
       className="batch-dialog"
-      aria-labelledby="batch-create-heading"
+      onClose={resetForm}
+      aria-labelledby={`batch-create-heading-${dialogId}`}
       onCancel={(event) => {
         if (ctrl.busyRef.current) event.preventDefault();
       }}
@@ -216,7 +230,7 @@ export function BatchCreateDialog({
       <form onSubmit={onSubmit}>
         <div className="dialog-body">
           <div className="between">
-            <h2 id="batch-create-heading">{heading}</h2>
+            <h2 id={`batch-create-heading-${dialogId}`}>{heading}</h2>
             <small>{rows.length} of 32 items</small>
           </div>
           <p>
@@ -267,9 +281,9 @@ export function BatchCreateDialog({
                     </button>
                   </div>
                 </div>
-                <label htmlFor={`batch-title-${row.key}`}>Title</label>
+                <label htmlFor={`batch-title-${dialogId}-${row.key}`}>Title</label>
                 <input
-                  id={`batch-title-${row.key}`}
+                  id={`batch-title-${dialogId}-${row.key}`}
                   maxLength={256}
                   required
                   value={row.title}
@@ -278,9 +292,9 @@ export function BatchCreateDialog({
                 />
                 {row.operation === 'create_task' ? (
                   <>
-                    <label htmlFor={`batch-desc-${row.key}`}>Description (optional)</label>
+                    <label htmlFor={`batch-desc-${dialogId}-${row.key}`}>Description (optional)</label>
                     <textarea
-                      id={`batch-desc-${row.key}`}
+                      id={`batch-desc-${dialogId}-${row.key}`}
                       rows={2}
                       maxLength={4096}
                       value={row.description}
@@ -291,9 +305,9 @@ export function BatchCreateDialog({
                     />
                     <div className="settings">
                       <div>
-                        <label htmlFor={`batch-prio-${row.key}`}>Priority</label>
+                        <label htmlFor={`batch-prio-${dialogId}-${row.key}`}>Priority</label>
                         <select
-                          id={`batch-prio-${row.key}`}
+                          id={`batch-prio-${dialogId}-${row.key}`}
                           value={row.priority}
                           disabled={disabled}
                           onChange={(event) =>
@@ -308,9 +322,9 @@ export function BatchCreateDialog({
                         </select>
                       </div>
                       <div>
-                        <label htmlFor={`batch-date-${row.key}`}>Due date (optional)</label>
+                        <label htmlFor={`batch-date-${dialogId}-${row.key}`}>Due date (optional)</label>
                         <input
-                          id={`batch-date-${row.key}`}
+                          id={`batch-date-${dialogId}-${row.key}`}
                           type="date"
                           value={row.dueDate}
                           disabled={disabled}
@@ -320,11 +334,11 @@ export function BatchCreateDialog({
                         />
                       </div>
                     </div>
-                    <label htmlFor={`batch-dueat-${row.key}`}>
+                    <label htmlFor={`batch-dueat-${dialogId}-${row.key}`}>
                       Due date &amp; time (optional, {ctrl.deadlineZone || 'local zone'})
                     </label>
                     <input
-                      id={`batch-dueat-${row.key}`}
+                      id={`batch-dueat-${dialogId}-${row.key}`}
                       type="datetime-local"
                       value={row.dueAt}
                       disabled={disabled}
@@ -335,9 +349,9 @@ export function BatchCreateDialog({
                   </>
                 ) : (
                   <>
-                    <label htmlFor={`batch-content-${row.key}`}>Content</label>
+                    <label htmlFor={`batch-content-${dialogId}-${row.key}`}>Content</label>
                     <textarea
-                      id={`batch-content-${row.key}`}
+                      id={`batch-content-${dialogId}-${row.key}`}
                       rows={3}
                       maxLength={65536}
                       required
@@ -347,9 +361,9 @@ export function BatchCreateDialog({
                         updateRow(row.key, { content: event.currentTarget.value })
                       }
                     />
-                    <label htmlFor={`batch-tags-${row.key}`}>Tags (comma-separated, optional)</label>
+                    <label htmlFor={`batch-tags-${dialogId}-${row.key}`}>Tags (comma-separated, optional)</label>
                     <input
-                      id={`batch-tags-${row.key}`}
+                      id={`batch-tags-${dialogId}-${row.key}`}
                       maxLength={1024}
                       placeholder="systems,notes"
                       value={row.tags}
@@ -362,12 +376,12 @@ export function BatchCreateDialog({
             ))}
           </div>
           {error && (
-            <p className="warning" role="alert">
+            <div ref={feedbackRef} tabIndex={-1} className="warning" role="alert">
               {error}
-            </p>
+            </div>
           )}
           {receipt && (
-            <div className="subcard" role="status">
+            <div ref={feedbackRef} tabIndex={-1} className="subcard" role="status">
               <strong>
                 {receipt.replayed ? 'Replayed previous receipt.' : 'Batch created.'}
               </strong>
@@ -401,11 +415,8 @@ export function BatchCreateDialog({
           <div className="row">
             <button
               type="button"
-              disabled={disabled}
-              onClick={() => {
-                resetForm();
-                dialogRef.current?.close();
-              }}
+              disabled={ctrl.busy}
+              onClick={() => dialogRef.current?.close()}
             >
               Close
             </button>

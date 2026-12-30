@@ -4,6 +4,7 @@ import json
 from datetime import datetime, timedelta
 
 import pytest
+from test_action_approvals_postgres import invoke as approval
 from test_release_postgres import OWNER, TENANT, add_member_and_tenant, operational_database
 from test_task_goals_postgres import call, key, plan, scalar, task
 from test_workflows_postgres import definition, workflow
@@ -171,12 +172,7 @@ def test_migration_0039_console_enrichment_and_invitation_listing():
             "SELECT public.action_command(%s,%s,'action_propose',%s::jsonb)",
             (TENANT, OWNER, json.dumps({"operation": "delete_note", "ids": [note_id]})),
         )
-        listed = scalar(
-            db,
-            "SELECT public.action_command(%s,%s,'action_list','{}'::jsonb)",
-            (TENANT, OWNER),
-        )
-        db.commit()
+        listed = approval(db, "list", {"include_targets": True})
         assert listed["approvals"][0]["targets"] == [
             {"id": note_id, "title": "Study notes", "kind": "note"}
         ]
@@ -349,18 +345,11 @@ def test_migration_0040_audit_fixes_and_0039_edge_cases():
             db, "SELECT public.action_command(%s,%s,'action_propose',%s::jsonb)",
             (TENANT, OWNER, json.dumps({"operation": "delete_event", "ids": [event_id]})),
         )
-        event_list = scalar(
-            db, "SELECT public.action_command(%s,%s,'action_list','{}'::jsonb)", (TENANT, OWNER)
-        )["approvals"]
-        db.commit()
+        event_list = approval(db, "list", {"include_targets": True})["approvals"]
         assert event_list[0]["targets"] == [{"id": event_id, "title": "E" * 180, "kind": "event"}]
         cursor.execute("DELETE FROM events WHERE id=%s", (event_id,))
         db.commit()
-        cursor.execute("SET LOCAL ROLE pacetrellis_app")
-        deleted_list = scalar(
-            db, "SELECT public.action_command(%s,%s,'action_list','{}'::jsonb)", (TENANT, OWNER)
-        )["approvals"]
-        db.commit()
+        deleted_list = approval(db, "list", {"include_targets": True})["approvals"]
         assert deleted_list[0]["targets"] == [{"id": event_id, "title": None, "kind": None}]
 
         # 5. NULL-bypass rejected in apply_activity_export_tokens & 1-arg export overload revoked.

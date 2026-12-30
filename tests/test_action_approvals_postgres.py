@@ -3,11 +3,20 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from dataclasses import replace
+from pathlib import Path
 from threading import Barrier
+from uuid import UUID
 
 import pytest
+import yaml
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from test_release_postgres import OWNER, TENANT, add_member_and_tenant, connect
 from test_task_goals_postgres import key, scalar, task
+
+from pacetrellis import action_api, runtime_store
+from pacetrellis.identity import RequestIdentity, identity_scope
 
 pytestmark = pytest.mark.postgres
 
@@ -24,6 +33,38 @@ def invoke(db, action, params, *, tenant=TENANT, owner=OWNER):
 
 def decide(proposal, confirmation="APPROVE"):
     return {"approval_id": proposal["approval_id"], "key": key(), "confirmation": confirmation}
+
+
+def test_http_inbox_requests_targets_through_private_toolbox_statement(db, monkeypatch):
+    tid = task(db, title="Prepare report")
+    proposal = invoke(db, "propose", {"operation": "delete_task", "ids": [tid]})
+    tools = yaml.safe_load(Path("mcp_toolbox/tools.yaml").read_text(encoding="utf-8"))["tools"]
+    spec = tools["action_command"]
+
+    def tool(name):
+        assert name == "action_command"
+
+        def call(**fields):
+            args = tuple(fields[p["name"]] for p in spec["parameters"])
+            db.cursor().execute("SET LOCAL ROLE pacetrellis_app")
+            result = scalar(db, spec["statement"], args)
+            db.commit()
+            return json.dumps([{"result": result}])
+
+        return call
+
+    monkeypatch.setattr(runtime_store, "_tool", tool)
+    settings = replace(action_api.settings, app_mode="full", auth_mode="identity_platform")
+    monkeypatch.setattr(action_api, "settings", settings)
+    app = FastAPI()
+    app.include_router(action_api.router)
+    actor = RequestIdentity(UUID(TENANT), UUID(OWNER), "owner", "test", "owner")
+    with identity_scope(actor), TestClient(app) as client:
+        response = client.get("/api/approvals")
+    assert response.status_code == 200
+    entry, = response.json()["approvals"]
+    assert entry["approval_id"] == proposal["approval_id"]
+    assert entry["targets"] == [{"id": tid, "kind": "task", "title": "Prepare report"}]
 
 
 def test_exact_approved_targets_no_duplicate_effect_or_model_overrides(db):
@@ -45,7 +86,8 @@ def test_exact_approved_targets_no_duplicate_effect_or_model_overrides(db):
         state="pending",
     )
     assert invoke(db, "propose", payload) == proposal
-    listed = invoke(db, "list", {})
+    assert invoke(db, "list", {}) == {"approvals": [proposal]}
+    listed = invoke(db, "list", {"include_targets": True})
     titles = {tid: scalar(db, "SELECT title FROM tasks WHERE id=%s", (tid,)) for tid in (b, a)}
     assert listed == {
         "approvals": [
@@ -55,7 +97,11 @@ def test_exact_approved_targets_no_duplicate_effect_or_model_overrides(db):
             )
         ]
     }
-    assert invoke(db, "list", {"tenant_id": TENANT}) == {"error": "invalid"}
+    for invalid in (
+        {"tenant_id": TENANT}, {"include_targets": True, "owner_id": OWNER},
+        {"include_targets": "true"}, {"include_targets": 1}, {"include_targets": None},
+    ):
+        assert invoke(db, "list", invalid) == {"error": "invalid"}
     approval = decide(proposal)
     for override in ({"status": "pending"}, {"ids": [a]}, {"confirmation": "yes"}, {"key": None}):
         assert invoke(db, "approve", approval | override) == {"error": "invalid"}
@@ -113,10 +159,12 @@ def test_membership_revocation_and_reactivation_do_not_restore_authority(db):
     proposal = invoke(db, "propose", request, owner=learner)
     approval = decide(proposal)
     assert invoke(db, "list", {}) == {"approvals": []}
+    assert invoke(db, "list", {"include_targets": True}) == {"approvals": []}
     assert invoke(db, "approve", approval) == {"error": "not_found"}
     assert invoke(db, "approve", approval, tenant=other, owner=learner) == {"error": "not_found"}
     cursor.execute("SELECT * FROM revoke_tenant_member(%s,%s,%s)", (TENANT, OWNER, learner))
     assert invoke(db, "approve", approval, owner=learner) == {"error": "forbidden"}
+    assert invoke(db, "list", {"include_targets": True}, owner=learner) == {"error": "forbidden"}
     cursor.execute(
         "SELECT * FROM provision_tenant_member(%s,%s,%s,'test','student','member')",
         (TENANT, OWNER, learner),

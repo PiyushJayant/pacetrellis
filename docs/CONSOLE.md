@@ -83,6 +83,12 @@ Use a synthetic member, a fake identity provider and local browser and API fixtu
 
 ## Session and retry behavior
 
+- **Create tasks & notes** and **Create tasks first** show errors in the dialog.
+  Retry an unverified batch without changing its entries to reuse the operation
+  key. A verified receipt locks that batch. Close the dialog and reopen it to
+  create another batch. Date-only tasks keep the chosen date. For timed tasks,
+  enter the time in the displayed browser zone. The server derives the task date
+  from that instant in the workspace zone, which may be a different calendar day.
 - Goal creation requires HTTP 201 and a matching active goal at version 1,
   including the selected tasks in order. A transition requires HTTP 200,
   the same goal, the next version and the requested state. If a receipt is
@@ -96,14 +102,15 @@ Use a synthetic member, a fake identity provider and local browser and API fixtu
 - The task picker reads 20 open tasks per page from `GET /api/console/tasks`
   with `before_id`. Events missing time zones load only on explicit review.
 - The browser keeps tokens in page memory. Within 30 seconds of expiry,
-  the next request first calls `POST /auth/refresh` and checks tenant and
-  subject. A rejected identity or sign-out clears the workspace. An aborted
+  concurrent requests share one `POST /auth/refresh` call per session.
+  The console checks the returned tenant and subject. A rejected identity or sign-out clears the workspace. An aborted
   request can still have committed.
 - Use **Send** or **Ctrl/⌘ + Enter** to start a turn. In browsers that support
   the Web Speech API, **Dictate** fills the message box for review using the
   browser's speech recognition service (audio may be sent to the browser vendor)
-  and never sends automatically. It is hidden where unsupported, and stops on
-  **Stop**, **Send**, **New chat**, **Resume**, or sign-out. The browser creates
+  and never sends automatically. **Stop** waits for the final transcript.
+  Leaving Goals, hiding the page, starting a new chat, resuming a chat,
+  sending or signing out cancels dictation and ignores late results. The browser creates
   the chat session under the authenticated user and sends `POST /run_sse`.
   It limits the stream to 120 seconds and 1 MiB, then refreshes the inbox
   after a complete answer. A progress marker after an earlier answer requires
